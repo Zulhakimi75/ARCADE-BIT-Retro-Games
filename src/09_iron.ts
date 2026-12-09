@@ -152,10 +152,46 @@ namespace Iron {
 
     function buildArt() {
         tileImg = [null,
-            OS.pic(["88988898", "89898989", "a9aa8a9a", "aaaaaaaa", "abaaaaba", "aaaaaaaa", "aaabaaaa", "aaaaaaba"]),
-            OS.pic(["aaaaaaaa", "abaaaaba", "aaaabaaa", "abaaaaaa", "aaaaaaaa", "baaaabab", "aaaaaaaa", "aabaaaaa"]),
-            OS.pic(["cccccccc", "1c1c1c1c", "dcdddcdd", "d..d..d.", "d..d..d.", "........", "........", "........"]),
-            OS.pic(["cccccccc", "c1dddddd", "cdcccccd", "cdc12ccd", "cdcddccd", "cdcccccd", "cddddddd", "dddddddd"])
+            img`
+8 8 9 8 8 8 9 8
+8 9 8 9 8 9 8 9
+a 9 a a 8 a 9 a
+a a a a a a a a
+a b a a a a b a
+a a a a a a a a
+a a a b a a a a
+a a a a a a b a
+`,
+            img`
+a a a a a a a a
+a b a a a a b a
+a a a a b a a a
+a b a a a a a a
+a a a a a a a a
+b a a a a b a b
+a a a a a a a a
+a a b a a a a a
+`,
+            img`
+c c c c c c c c
+1 c 1 c 1 c 1 c
+d c d d d c d d
+d . . d . . d .
+d . . d . . d .
+. . . . . . . .
+. . . . . . . .
+. . . . . . . .
+`,
+            img`
+c c c c c c c c
+c 1 d d d d d d
+c d c c c c c d
+c d c 1 2 c c d
+c d c d d c c d
+c d c c c c c d
+c d d d d d d d
+d d d d d d d d
+`
         ]
         // far mountains and a closer jungle layer (palms)
         farImg = image.create(160, 50)
@@ -189,22 +225,24 @@ namespace Iron {
         pR = [soldier(legStand, pm), soldier(legRun1, pm), soldier(legRun2, pm), soldier(legRun3, pm)]
         pL = []
         for (const im of pR) pL.push(OS.flipped(im))
-        proneR = OS.pic([
-            "...........fff..",
-            "bbb777788866266.",
-            "bbb777788866222."])
+        proneR = img`
+. . . . . . . . . . . f f f . .
+b b b 7 7 7 7 8 8 8 6 6 2 6 6 .
+b b b 7 7 7 7 8 8 8 6 6 2 2 2 .
+`
         proneL = OS.flipped(proneR)
-        const b0 = OS.pic([
-            "...bbb....",
-            "..b777f...",
-            ".b77f666..",
-            ".778866...",
-            "b78888866.",
-            "b7888886..",
-            ".7888866..",
-            "..2286....",
-            "...666....",
-            ".........."])
+        const b0 = img`
+. . . b b b . . . .
+. . b 7 7 7 f . . .
+. b 7 7 f 6 6 6 . .
+. 7 7 8 8 6 6 . . .
+b 7 8 8 8 8 8 6 6 .
+b 7 8 8 8 8 8 6 . .
+. 7 8 8 8 8 6 6 . .
+. . 2 2 8 6 . . . .
+. . . 6 6 6 . . . .
+. . . . . . . . . .
+`
         ball = [b0, OS.flipped(b0)]
         const b2 = b0.clone(); b2.flipX(); b2.flipY(); ball.push(b2)
         const b3 = b0.clone(); b3.flipY(); ball.push(b3)
@@ -213,35 +251,39 @@ namespace Iron {
         e1L = [OS.flipped(e1R[0]), OS.flipped(e1R[1])]
         e2R = soldier(legStand, cmap(10, 11, 3))
         e2L = OS.flipped(e2R)
-        turretImg = OS.pic([
-            "...dddddddd...",
-            "..dccccccccd..",
-            ".dcc1cccc1ccd.",
-            "dcccccccccccd.",
-            "dcdddddddddcd.",
-            "dcd2d2d2d2dcd.",
-            "dcddddddddddd.",
-            "ddddddddddddd."])
-        podImg = [OS.pic([
-            "1..........1",
-            "11.cccccc.11",
-            ".1cc4cc4cc1.",
-            "..cccccccc..",
-            "...dddddd...",
-            "....d22d...."]), OS.pic([
-            "............",
-            "...cccccc...",
-            "11cc4cc4cc11",
-            "11cccccccc11",
-            "...dddddd...",
-            "....d22d...."])]
-        capImg = OS.pic([
-            "4.........4",
-            "44.22222.44",
-            ".44244424..",
-            "..4222224..",
-            "...22222...",
-            "....222...."])
+        turretImg = img`
+. . . d d d d d d d d . . .
+. . d c c c c c c c c d . .
+. d c c 1 c c c c 1 c c d .
+d c c c c c c c c c c c d .
+d c d d d d d d d d d c d .
+d c d 2 d 2 d 2 d 2 d c d .
+d c d d d d d d d d d d d .
+d d d d d d d d d d d d d .
+`
+        podImg = [img`
+1 . . . . . . . . . . 1
+1 1 . c c c c c c . 1 1
+. 1 c c 4 c c 4 c c 1 .
+. . c c c c c c c c . .
+. . . d d d d d d . . .
+. . . . d 2 2 d . . . .
+`, img`
+. . . . . . . . . . . .
+. . . c c c c c c . . .
+1 1 c c 4 c c 4 c c 1 1
+1 1 c c c c c c c c 1 1
+. . . d d d d d d . . .
+. . . . d 2 2 d . . . .
+`]
+        capImg = img`
+4 . . . . . . . . . 4
+4 4 . 2 2 2 2 2 . 4 4
+. 4 4 2 4 4 4 2 4 . .
+. . 4 2 2 2 2 2 4 . .
+. . . 2 2 2 2 2 . . .
+. . . . 2 2 2 . . . .
+`
         coreImg = image.create(16, 22)
         coreImg.fill(13)
         coreImg.drawRect(0, 0, 16, 22, 12)
@@ -249,7 +291,13 @@ namespace Iron {
         coreImg.fillRect(2, 19, 12, 1, 15)
         for (let k = 0; k < 4; k++) { coreImg.setPixel(2 + k * 4, 4, 1); coreImg.setPixel(2 + k * 4, 17, 1) }
         coreImg.fillCircle(8, 11, 6, 15)
-        medal = OS.pic([".77.", "7447", ".44.", ".44.", ".1.."])
+        medal = img`
+. 7 7 .
+7 4 4 7
+. 4 4 .
+. 4 4 .
+. 1 . .
+`
         for (let i = 0; i < NB; i++) { bx.push(0); by.push(0); bvx.push(0); bvy.push(0); bl.push(0); bk.push(0) }
         for (let i = 0; i < NEB; i++) { ex.push(0); ey.push(0); evx.push(0); evy.push(0); el.push(0) }
         for (let i = 0; i < NX; i++) { xx.push(0); xy.push(0); xt.push(0); xr.push(0) }
@@ -864,17 +912,32 @@ namespace Iron {
     }
 
     export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(3)
-        m.fillRect(0, 0, 24, 8, 12)
-        m.fillRect(0, 18, 24, 6, 7)
-        m.fillRect(0, 17, 24, 1, 7)
-        m.fillRect(4, 9, 4, 6, 9); m.fillRect(4, 6, 4, 3, 13); m.fillRect(4, 5, 4, 2, 2)
-        m.fillRect(4, 15, 2, 3, 8); m.fillRect(7, 15, 2, 3, 8)
-        m.fillRect(8, 10, 7, 2, 15)
-        for (let k = 0; k < 3; k++) m.fillRect(14 + k * 3, 9 + k, 2, 2, 5)
-        m.fillCircle(20, 13, 3, 4); m.fillCircle(20, 13, 1, 2)
-        return m
+        return img`
+c c c c c c c c c c c c c c c c c c c c c c c c
+c c c c c c c c c c c c c c c c c c c c c c c c
+c c c c c c c c c c c c c c c c c c c c c c c c
+c c c c c c c c c c c c c c c c c c c c c c c c
+c c c c c c c c c c c c c c c c c c c c c c c c
+c c c c 2 2 2 2 c c c c c c c c c c c c c c c c
+c c c c 2 2 2 2 c c c c c c c c c c c c c c c c
+c c c c d d d d c c c c c c c c c c c c c c c c
+3 3 3 3 d d d d 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3
+3 3 3 3 9 9 9 9 3 3 3 3 3 3 5 5 3 3 3 3 3 3 3 3
+3 3 3 3 9 9 9 9 f f f f f f 5 5 3 5 5 3 3 3 3 3
+3 3 3 3 9 9 9 9 f f f f f f f 3 3 5 4 4 4 4 4 3
+3 3 3 3 9 9 9 9 3 3 3 3 3 3 3 3 3 3 4 4 4 4 4 3
+3 3 3 3 9 9 9 9 3 3 3 3 3 3 3 3 3 3 4 4 2 4 4 3
+3 3 3 3 9 9 9 9 3 3 3 3 3 3 3 3 3 3 4 4 4 4 4 3
+3 3 3 3 8 8 3 8 8 3 3 3 3 3 3 3 3 3 4 4 4 4 4 3
+3 3 3 3 8 8 3 8 8 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3
+7 7 7 7 8 8 7 8 8 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+        `
     }
 
     OS.register(8, "IRON STORM", "Run-and-gun commando", "SHOOTER", start, icon,

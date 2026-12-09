@@ -1,9 +1,10 @@
-# Retro-Bit · Cytron-Retro (BIT-OS 4)
+# Retro-Bit · Cytron-Retro (BIT-OS 5)
 
 **Cytron-Retro** is a retro game console for the **micro:bit V2** in the **ARCADE:BIT** shield,
 built in **MakeCode Arcade**. It comes as **three cartridges**, each a home screen and **four games**:
 12 original games in total, from a raycast FPS to an island-hopping RPG. Every game has
-the same title screen, in-game menu, move list and **save game** slot.
+the same title screen, in-game menu, move list and **save game** slot, and three of them tell
+full stories with portrait dialogue (Dead Night, Night Hunter, Crystal Saga).
 
 <p>
 <img src="docs/screenshots/boot.png" width="320" alt="Cytron-Retro boot screen">
@@ -26,20 +27,20 @@ saved games stay in the micro:bit's flash until you flash a different program.
 
 | Volume 1: ACTION | Volume 2: ARCADE | Volume 3: RPG |
 |---|---|---|
-| **Hellbit**: Doom-style FPS | **City Heist**: Vice-style open world | **Pip's Quest**: platformer, 5 worlds |
-| **Dead Night**: zombie survival horror | **Nitro Run**: pseudo-3D racer | **Night Hunter**: vampire-hunting action |
-| **Iron Storm**: run-and-gun | **Dash Rush**: high-speed runner | **Crystal Saga**: island-hopping RPG |
-| **Block Drop**: falling blocks | **Fist Clash**: 1-on-1 fighter | **Maze Munch**: maze chase |
+| **Hellbit**: raycast FPS, 4 levels | **City Heist**: open-world crime | **Pip's Quest**: platformer, 5 worlds |
+| **Dead Night**: survival horror, 10-night story | **Iron Storm**: run-and-gun | **Night Hunter**: gothic action, 7-stage story |
+| **Nitro Run**: pseudo-3D racer, 4 tracks | **Dash Rush**: high-speed runner | **Crystal Saga**: story RPG across 4 islands |
+| **Block Drop**: falling blocks, 4 modes | **Fist Clash**: 1-on-1 fighter | **Maze Munch**: maze chase |
 | <img src="docs/screenshots/home_volume1.png" width="240"> | <img src="docs/screenshots/home_volume2.png" width="240"> | <img src="docs/screenshots/home_volume3.png" width="240"> |
 
 <p>
 <img src="docs/screenshots/hellbit.png" width="200">
 <img src="docs/screenshots/zombie.png" width="200">
-<img src="docs/screenshots/iron.png" width="200">
+<img src="docs/screenshots/racer.png" width="200">
 <img src="docs/screenshots/blocks.png" width="200">
 <br>
 <img src="docs/screenshots/heist.png" width="200">
-<img src="docs/screenshots/racer.png" width="200">
+<img src="docs/screenshots/iron.png" width="200">
 <img src="docs/screenshots/dash.png" width="200">
 <img src="docs/screenshots/fist.png" width="200">
 <br>
@@ -47,6 +48,13 @@ saved games stay in the micro:bit's flash until you flash a different program.
 <img src="docs/screenshots/night.png" width="200">
 <img src="docs/screenshots/saga.png" width="200">
 <img src="docs/screenshots/maze.png" width="200">
+</p>
+
+<p>
+<img src="docs/screenshots/zombie_story.png" width="200">
+<img src="docs/screenshots/night_story.png" width="200">
+<img src="docs/screenshots/saga_story.png" width="200">
+<img src="docs/screenshots/saga_battle.png" width="200">
 </p>
 
 Every game, with its full move list, options and tips: **[docs/GAMES.md](docs/GAMES.md)**.
@@ -57,7 +65,9 @@ Every game, with its full move list, options and tips: **[docs/GAMES.md](docs/GA
 |---|---|---|
 | Boot | (wait 2 s) | Cytron logo, then the home screen |
 | Home screen | Left / Right, A | choose a game, open it |
-| Home screen, top right | | battery level bar and percentage (see [HARDWARE.md](docs/HARDWARE.md#battery-gauge)) |
+| Home screen, top right | | battery bar and percentage (see [HARDWARE.md](docs/HARDWARE.md#battery-gauge)) |
+| Home screen | B | battery type: AA alkaline / AA rechargeable |
+| Story scenes | A / B | next line / skip the scene |
 | Game title screen | Up / Down, A | **NEW GAME**, **CONTINUE** (saved game), **MOVE LIST**, **BIT-OS HOME** |
 | In any game | **MENU** (or hold **A + B**) | game menu: **RESUME**, **MOVE LIST**, **SAVE GAME**, game options, **SOUND**, **EXIT TO BIT-OS** |
 | Exit | A / B | confirm / cancel ("unsaved progress will be lost") |
@@ -88,11 +98,15 @@ bit_os_volume1.ts      cartridge 1, ready to paste: ACTION  (OS + 4 games)
 bit_os_volume2.ts      cartridge 2, ready to paste: ARCADE  (OS + 4 games)
 bit_os_volume3.ts      cartridge 3, ready to paste: RPG     (OS + 4 games)
 src/                   the same code as separate modules
-  00_os.ts             Cytron-Retro OS: boot, home, title screen, game menu, saves, battery
+  00_os.ts             Cytron-Retro OS: boot, home, title screen, game menu, saves,
+                       battery gauge, story dialogue box
   01_hellbit.ts ...    one file per game (12 games)
 tools/
   build_volumes.py     rebuilds the three cartridge files from src/
   convert_tables.py    turns number tables into flash hex buffers (size optimisation)
+  art.py               small pixel-art kit used by the art/ scripts
+art/                   scripts that draw the story portraits, monsters and tiles
+                       and print them as MakeCode img literals
 docs/
   GAMES.md             every game: rules, move list, options, saving
   HARDWARE.md          ARCADE:BIT, flash and RAM budget, battery gauge
@@ -114,5 +128,8 @@ and paste the regenerated cartridge file into MakeCode Arcade. See **[docs/BUILD
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE). All games, characters and art are original. The genres
-inspired them, but they use no names, characters or assets from other games.
+MIT. See [LICENSE](LICENSE). All code, characters, stories and art are original. The games
+borrow genres and mechanics from classic games, which copyright does not protect, but a few
+details still echo specific titles (for example some City Heist car names). Review those before
+any commercial release. MakeCode Arcade itself is MIT-licensed; keep its licence notice with
+any binaries you distribute.

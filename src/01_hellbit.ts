@@ -2008,17 +2008,32 @@ export function start() {
 
     // menu icon (default palette)
     export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(15)
-        m.drawLine(4, 9, 2, 1, 13); m.drawLine(5, 9, 3, 1, 13)
-        m.drawLine(19, 9, 21, 1, 13); m.drawLine(18, 9, 20, 1, 13)
-        m.fillCircle(12, 14, 8, 2)
-        m.fillCircle(12, 16, 5, 14)
-        m.fillRect(7, 11, 3, 2, 5); m.fillRect(14, 11, 3, 2, 5)
-        m.setPixel(8, 11, 1); m.setPixel(15, 11, 1)
-        m.fillRect(8, 17, 8, 3, 15)
-        m.setPixel(9, 17, 1); m.setPixel(11, 17, 1); m.setPixel(13, 17, 1); m.setPixel(14, 19, 1); m.setPixel(10, 19, 1)
-        return m
+        return img`
+f f f f f f f f f f f f f f f f f f f f f f f f
+f f d d f f f f f f f f f f f f f f f f d d f f
+f f d d f f f f f f f f f f f f f f f f d d f f
+f f d d f f f f f f f f f f f f f f f f d d f f
+f f f d d f f f f f f f f f f f f f f d d f f f
+f f f d d f f f f f f f f f f f f f f d d f f f
+f f f d d f f f f f f f f f f f f f f d d f f f
+f f f d d f f f f 2 2 2 2 2 2 2 f f f d d f f f
+f f f f d d f 2 2 2 2 2 2 2 2 2 2 2 d d f f f f
+f f f f d d 2 2 2 2 2 2 2 2 2 2 2 2 2 d f f f f
+f f f f f f 2 2 2 2 2 2 2 2 2 2 2 2 2 f f f f f
+f f f f f 2 2 5 1 5 2 2 2 2 5 1 5 2 2 2 f f f f
+f f f f f 2 2 5 5 5 e e e e 5 5 5 2 2 2 f f f f
+f f f f f 2 2 2 e e e e e e e e e 2 2 2 f f f f
+f f f f f 2 2 2 e e e e e e e e e 2 2 2 f f f f
+f f f f f 2 2 2 e e e e e e e e e 2 2 2 f f f f
+f f f f f 2 2 2 e e e e e e e e e 2 2 2 f f f f
+f f f f f 2 2 2 f 1 f 1 f 1 f f e 2 2 2 f f f f
+f f f f f f 2 2 f f f f f f f f e 2 2 f f f f f
+f f f f f f 2 2 f f 1 f f f 1 f e 2 2 f f f f f
+f f f f f f f 2 2 e e e e e e e 2 2 f f f f f f
+f f f f f f f f f 2 2 2 2 2 2 2 f f f f f f f f
+f f f f f f f f f f f f f f f f f f f f f f f f
+f f f f f f f f f f f f f f f f f f f f f f f f
+        `
     }
 
     OS.register(0, "HELLBIT", "Demon-blasting FPS", "FPS", start, icon,

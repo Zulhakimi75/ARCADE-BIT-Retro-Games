@@ -98,7 +98,7 @@ namespace OS {
     // games set their palette through here so the menu can restore it
     export function palette(p: Buffer) {
         gamePal = p
-        image.setPalette(p)
+        if (!menuOn) image.setPalette(p)      // from a menu option: applied on RESUME
     }
 
     // ---------- shared services ----------
@@ -222,6 +222,114 @@ namespace OS {
         const id = games[curGame].id
         settings.remove("sv" + id)
         settings.remove("sl" + id)
+    }
+
+    // ---------- story dialogue (shared by the story games) ----------
+    // talk(lines, names, faces, colours, done): each line is "S:text" where S is a
+    // speaker digit indexing names[] and faces[]. The game is frozen under the box
+    // (pushScene); A types out / advances, B skips the scene; done() runs at the end.
+    // colours = [box, border, text, name tag]
+    let tkLines: string[] = null
+    let tkNames: string[] = null
+    let tkFaces: Image[] = null
+    let tkCol: number[] = null
+    let tkDone: () => void = null
+    let tkBg: Image = null
+    let tkI = 0
+    let tkN = 0
+    let tkWho = 0
+    let tkRows: string[] = []
+
+    export function talking(): boolean { return tkLines != null }
+
+    // story(): queue a scene; it opens a few frames later from the game's own update loop,
+    // so a game can call it anywhere (even in start()). pal: colours to show it in (or null).
+    let stQ: string[] = null
+    let stNames: string[] = null
+    let stFaces: Image[] = null
+    let stCol: number[] = null
+    let stDone: () => void = null
+    let stPal: Buffer = null
+    let stFrames = 0
+    export function story(lines: string[], names: string[], faces: Image[], col: number[], done: () => void, pal: Buffer) {
+        if (lines.length == 0) { if (done) done(); return }
+        stQ = lines; stNames = names; stFaces = faces; stCol = col; stDone = done; stPal = pal
+        if (stFrames == 0) { stFrames = 1; game.onUpdate(storyTick) }   // hooked on first use only
+    }
+    export function storyPending(): boolean { return stQ != null }
+    function storyTick() {
+        stFrames++
+        if (!stQ || stFrames < 4 || menuOn) return
+        const l = stQ
+        const d = stDone
+        stQ = null
+        if (stPal) image.setPalette(stPal)
+        talk(l, stNames, stFaces, stCol, function () {
+            if (gamePal) image.setPalette(gamePal)
+            if (d) d()
+        })
+    }
+
+    function tkLoad() {
+        const ln = tkLines[tkI]
+        tkWho = ln.charCodeAt(0) - 48
+        let txt = ln.substr(2)
+        // greedy word wrap, 19 characters a row beside the face
+        tkRows = []
+        while (txt.length > 19) {
+            if (tkRows.length == 4) {                  // too long for the box: continue on a new page
+                tkLines.insertAt(tkI + 1, ln.substr(0, 2) + txt)
+                txt = ""
+                break
+            }
+            let cut = 19
+            while (cut > 0 && txt.charAt(cut) != " ") cut--
+            if (cut == 0) cut = 19
+            tkRows.push(txt.substr(0, cut))
+            txt = txt.substr(cut + 1)
+        }
+        if (txt.length > 0) tkRows.push(txt)
+        tkN = 0
+    }
+
+    function tkNext() {
+        if (tkN < 80) { tkN = 80; return }
+        tkI++
+        if (tkI < tkLines.length) { tkLoad(); return }
+        const d = tkDone
+        tkLines = null
+        tkBg = null
+        game.popScene()
+        if (d) d()
+    }
+
+    export function talk(lines: string[], names: string[], faces: Image[], col: number[], done: () => void) {
+        tkLines = lines; tkNames = names; tkFaces = faces; tkCol = col; tkDone = done
+        tkI = 0
+        tkLoad()
+        tkBg = screen.clone()
+        game.pushScene()
+        controller.A.onEvent(ControllerButtonEvent.Pressed, tkNext)
+        controller.B.onEvent(ControllerButtonEvent.Pressed, function () { tkI = tkLines.length; tkN = 80; tkNext() })
+        scene.createRenderable(0, function (t: Image, c: scene.Camera) {
+            if (!tkLines) return
+            tkN += 1.5                                  // typewriter
+            t.drawImage(tkBg, 0, 0)
+            t.fillRect(0, 80, 160, 40, tkCol[0])
+            t.drawRect(2, 82, 156, 36, tkCol[1])
+            t.fillRect(5, 86, 28, 28, 15)
+            t.drawImage(tkFaces[tkWho], 7, 88)
+            const nm = tkNames[tkWho]
+            t.fillRect(4, 72, nm.length * 6 + 6, 10, tkCol[1])
+            t.print(nm, 7, 73, tkCol[3], image.font5)
+            let left = Math.floor(tkN)
+            for (let i = 0; i < tkRows.length && i < 4; i++) {
+                const r = tkRows[i]
+                t.print(left >= r.length ? r : r.substr(0, Math.max(0, left)), 38, 87 + i * 8, tkCol[2], image.font5)
+                left -= r.length
+            }
+            if (left > 0 && (control.millis() >> 8) % 2 == 0) t.fillRect(150, 112, 4, 3, tkCol[3])
+        })
     }
 
     // ---------- banner messages ----------
@@ -413,6 +521,8 @@ namespace OS {
                 center(t, "A: YES    B: NO", 76, 5, image.font5)
                 return
             }
+            t.fillRect(118, 0, 42, 13, 15)
+            drawBattery(t)
             const h = 34 + mItems.length * 10
             const y0 = 60 - (h >> 1)
             panel(t, 24, y0, 112, h, 15, 8, 12)
@@ -429,11 +539,17 @@ namespace OS {
 
     function installExit() {
         exitLast = control.millis()
+        battNimh = settings.exists("os_bat") && settings.readNumber("os_bat") == 1
         game.onUpdate(function () {
             const now = control.millis()
             const dt = Math.max(0, Math.min(0.1, (now - exitLast) / 1000))
             exitLast = now
             if (hintLeft > 0) hintLeft -= dt
+            readBattery(false)
+            if (!battWarned && battPct >= 0 && battPct <= 10) {
+                battWarned = true                      // once per game: time to save
+                toast("LOW BATTERY " + battStr + " - SAVE!")
+            }
             if (combo && controller.A.isPressed() && controller.B.isPressed()) {
                 exitHeld += dt
                 if (exitHeld >= 0.6) openMenu()
@@ -579,31 +695,61 @@ namespace OS {
 
     const BOOT_T = 1.8
 
-    // ---------- battery (top-right of the home screen) ----------
-    // The micro:bit V2 has no battery sensor, so the level is read from an edge pin.
-    // Wire the battery to BATT_PIN through a voltage divider and set the two raw
-    // readings (0-1023, 3.3 V = 1023) for a full and an empty battery.
-    // Defaults: a 3.7 V LiPo through a 1:2 divider (4.2 V full -> 651, 3.3 V empty -> 512).
+    // ---------- battery gauge (home screen and game menu, top right) ----------
+    // The ARCADE:BIT runs on 4 x AA cells in series (about 6.4 V fresh, 4.0 V flat)
+    // and the micro:bit has no battery sensor, so the pack is read on an edge pin
+    // through a voltage divider: pack + -- R1 --+-- R2 -- GND, with the middle to BATT_PIN.
+    // BATT_DIV = (R1 + R2) / R2. The default 3.0 (R1 = 200k, R2 = 100k) keeps the pin
+    // under 2.5 V even with fresh lithium AA cells (7.2 V).
+    // The percentage comes from the cell voltage under load through a real discharge
+    // curve (alkaline or NiMH), not a straight line: AA cells sag fast at first,
+    // stay flat in the middle and drop off at the end.
     const BATT_PIN = DAL.CFG_PIN_P1
-    const BATT_FULL = 651
-    const BATT_EMPTY = 512
-    const BATT_MIN_VALID = 300      // below this nothing is connected: show "--%"
+    const BATT_DIV = 3.0            // divider ratio (R1 + R2) / R2
+    const BATT_VREF = 3.3           // ADC reference = the micro:bit supply
+    const BATT_CELLS = 4            // AA cells in series
+    const BATT_CAL = 1.0            // trim: multimeter pack volts / gauge pack volts
+    const BATT_MIN_VALID = 300      // raw reading below this = nothing wired: "--%"
+    // percentage at each cell voltage, 0.90 V .. 1.60 V in 0.05 V steps
+    // alkaline (Energizer E91-class curve at a ~100 mA load) and NiMH (flat 1.2 V plateau)
+    const BATT_ALK = hex`0001020509101b26323f4b565f6364`
+    const BATT_NIMH = hex`00000103060c234158616464646464`
+    let battNimh = false            // chemistry, chosen on the home screen (B button)
     let battPct = -1
-    let battRaw = -1
+    let battV = -1                  // smoothed cell voltage
     let battNext = 0
     let battStr = "--%"
+    let battWarned = false
+    let battMsgT = 0
 
-    function readBattery() {
+    function battCurve(v: number): number {
+        const tb = battNimh ? BATT_NIMH : BATT_ALK
+        const f = (v - 0.9) / 0.05
+        if (f <= 0) return tb[0]
+        if (f >= 14) return tb[14]
+        const i = Math.floor(f)
+        return tb[i] + (tb[i + 1] - tb[i]) * (f - i)
+    }
+
+    // one reading = 8 samples averaged; then smoothed, with hysteresis so the number
+    // never creeps upward from noise (it only rises by 5 or more, e.g. new batteries)
+    function readBattery(force: boolean) {
         const now = control.millis()
-        if (now < battNext) return
-        battNext = now + 1000                       // once a second is plenty
-        let raw = -1
+        if (!force && now < battNext) return
+        battNext = now + 1000
         const pin = pins.pinByCfg(BATT_PIN) as AnalogInPin
-        if (pin) raw = pin.analogRead()
-        if (raw < BATT_MIN_VALID) { battPct = -1; battStr = "--%"; return }
-        battRaw = battRaw < 0 ? raw : battRaw + (raw - battRaw) * 0.3   // smooth out noise
-        const p = clamp(Math.round((battRaw - BATT_EMPTY) * 100 / (BATT_FULL - BATT_EMPTY)), 0, 100)
-        if (p != battPct) { battPct = p; battStr = p + "%" }
+        if (!pin) return
+        let raw = 0
+        for (let i = 0; i < 8; i++) raw += pin.analogRead()
+        raw = raw / 8
+        if (raw < BATT_MIN_VALID) { battPct = -1; battV = -1; battStr = "--%"; return }
+        const v = raw * BATT_VREF / 1023 * BATT_DIV * BATT_CAL / BATT_CELLS
+        battV = battV < 0 ? v : battV + (v - battV) * 0.25
+        const p = clamp(Math.round(battCurve(battV)), 0, 100)
+        if (battPct < 0 || p < battPct || p >= battPct + 5) {
+            battPct = p
+            battStr = p + "%"
+        }
     }
 
     function drawBattery(s: Image) {
@@ -617,6 +763,8 @@ namespace OS {
             const c = battPct > 50 ? 7 : (battPct > 20 ? 5 : 2)
             if (w > 0) s.fillRect(x + 1, y + 1, w, 5, c)
         }
+        const low = battPct >= 0 && battPct <= 10
+        if (low && (control.millis() >> 9) % 2 == 0) s.fillRect(x + 1, y + 1, 11, 5, 2)   // blink when nearly flat
         s.print(battStr, x - 2 - battStr.length * 6, 3, battPct >= 0 && battPct <= 20 ? 2 : 1, image.font5)
     }
 
@@ -677,6 +825,17 @@ namespace OS {
         controller.right.onEvent(ControllerButtonEvent.Pressed, function () { homeMove(1) })
         controller.up.onEvent(ControllerButtonEvent.Pressed, function () { homeMove(-1) })
         controller.down.onEvent(ControllerButtonEvent.Pressed, function () { homeMove(1) })
+        battNimh = settings.exists("os_bat") && settings.readNumber("os_bat") == 1
+        readBattery(true)
+        controller.B.onEvent(ControllerButtonEvent.Pressed, function () {
+            if (!bootDone || launching >= 0) return
+            battNimh = !battNimh                      // battery type: alkaline / rechargeable
+            settings.writeNumber("os_bat", battNimh ? 1 : 0)
+            battPct = -1
+            readBattery(true)
+            battMsgT = t + 1.6
+            blip(660, 30)
+        })
         controller.A.onEvent(ControllerButtonEvent.Pressed, function () {
             if (!bootDone) { t = BOOT_T; return }
             if (launching < 0) {
@@ -691,7 +850,7 @@ namespace OS {
             last = now
             t += dt
             if (t >= BOOT_T) bootDone = true
-            readBattery()
+            readBattery(false)
             slide -= sgn(slide) * Math.min(Math.abs(slide), dt * 7)
             for (let i = 0; i < sx.length; i++) {
                 sx[i] -= sv[i] * dt
@@ -753,6 +912,11 @@ namespace OS {
             s.print(hs, 156 - hs.length * 6, 101, 5, image.font5)
             if (Math.floor(t * 2.5) % 2 == 0) { s.fillRect(x + 45, y + 67, 13, 8, 7); s.print("A", x + 49, y + 68, 15, image.font5) }
 
+            if (t < battMsgT) {
+                const m = battNimh ? "AA: RECHARGEABLE" : "AA: ALKALINE"
+                s.fillRect(158 - m.length * 6 - 4, 13, m.length * 6 + 6, 9, 8)
+                s.print(m, 158 - m.length * 6 - 1, 15, 5, image.font5)
+            }
             // launch transition: the card zooms to full screen
             if (launching >= 0) {
                 const k = Math.min(1, launching)

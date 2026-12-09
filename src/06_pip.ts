@@ -95,6 +95,9 @@ namespace Pip {
     let world = 0
     let canDouble = false
     let flipT = 0
+    let boost = false               // spring launch: the jump-height cut is off until the peak
+    let coinsAt = 0                 // coins and score when the level started (restored on death)
+    let scoreAt = 0
     let bugImgs: Image[] = []       // hopper x2, bat x2, spiky x2
 
     // player
@@ -117,7 +120,6 @@ namespace Pip {
     let level = 1
     let camX = 0
     let checkX = 0
-    let midX = 0
     let flagX = 0
     let state = 0      // 0 play, 1 dying, 2 level clear, 3 game over, 4 intro
     let stateT = 0
@@ -141,31 +143,122 @@ namespace Pip {
     function wc(i: number): number { return OS.rd(WCOL, world * 10 + i) }
 
     function buildAssets() {
-        coin2 = OS.pic(["...55...", "..5445..", "..5455..", "..5455..", "..5455..", "..5455..", "..5445..", "...55..."])
+        coin2 = img`
+. . . 5 5 . . .
+. . 5 4 4 5 . .
+. . 5 4 5 5 . .
+. . 5 4 5 5 . .
+. . 5 4 5 5 . .
+. . 5 4 5 5 . .
+. . 5 4 4 5 . .
+. . . 5 5 . . .
+`
         const body = ["...44...", "..4444..", ".44441f4", ".4444444", ".7777744", ".441114.", "..4114.."]
         heroR = [
             OS.pic(body.concat(["..f..f.."])),
             OS.pic(body.concat(["..f...f."])),
             OS.pic(body.concat(["...ff..."])),
-            OS.pic(["...44...", "..4444..", ".44441f4", ".4444444", "77777744", ".441114.", ".f4114f.", "........"])
+            img`
+. . . 4 4 . . .
+. . 4 4 4 4 . .
+. 4 4 4 4 1 f 4
+. 4 4 4 4 4 4 4
+7 7 7 7 7 7 4 4
+. 4 4 1 1 1 4 .
+. f 4 1 1 4 f .
+. . . . . . . .
+`
         ]
         heroL = []
         for (const im of heroR) { const c = im.clone(); c.flipX(); heroL.push(c) }
         bugImg = [
-            OS.pic(["..aaaa..", ".aaaaaa.", "aa1aa1aa", "aafaafaa", "aaaaaaaa", ".f.ff.f."]),
-            OS.pic(["..aaaa..", ".aaaaaa.", "aa1aa1aa", "aafaafaa", "aaaaaaaa", "f..ff..f"])
+            img`
+. . a a a a . .
+. a a a a a a .
+a a 1 a a 1 a a
+a a f a a f a a
+a a a a a a a a
+. f . f f . f .
+`,
+            img`
+. . a a a a . .
+. a a a a a a .
+a a 1 a a 1 a a
+a a f a a f a a
+a a a a a a a a
+f . . f f . . f
+`
         ]
         bugImgs = [
-            OS.pic(["........", ".77..77.", "7f7777f7", "77777777", ".777777.", "7.7..7.7"]),
-            OS.pic([".77..77.", "7f7777f7", "77777777", ".777777.", "7......7", "........"]),
-            OS.pic(["c......c", "cc.cc.cc", ".cc22cc.", "..cccc..", "...cc...", "........"]),
-            OS.pic(["........", "...cc...", "ccc22ccc", "c.cccc.c", "...cc...", "........"]),
-            OS.pic([".1.1.1..", "1222221.", "2242422.", "22222222", "2222222.", ".f..f..."]),
-            OS.pic(["..1.1.1.", ".1222221", ".2242422", "22222222", ".2222222", "...f..f."])
+            img`
+. . . . . . . .
+. 7 7 . . 7 7 .
+7 f 7 7 7 7 f 7
+7 7 7 7 7 7 7 7
+. 7 7 7 7 7 7 .
+7 . 7 . . 7 . 7
+`,
+            img`
+. 7 7 . . 7 7 .
+7 f 7 7 7 7 f 7
+7 7 7 7 7 7 7 7
+. 7 7 7 7 7 7 .
+7 . . . . . . 7
+. . . . . . . .
+`,
+            img`
+c . . . . . . c
+c c . c c . c c
+. c c 2 2 c c .
+. . c c c c . .
+. . . c c . . .
+. . . . . . . .
+`,
+            img`
+. . . . . . . .
+. . . c c . . .
+c c c 2 2 c c c
+c . c c c c . c
+. . . c c . . .
+. . . . . . . .
+`,
+            img`
+. 1 . 1 . 1 . .
+1 2 2 2 2 2 1 .
+2 2 4 2 4 2 2 .
+2 2 2 2 2 2 2 2
+2 2 2 2 2 2 2 .
+. f . . f . . .
+`,
+            img`
+. . 1 . 1 . 1 .
+. 1 2 2 2 2 2 1
+. 2 2 4 2 4 2 2
+2 2 2 2 2 2 2 2
+. 2 2 2 2 2 2 2
+. . . f . . f .
+`
         ]
-        bugFlat = OS.pic(["aaaaaaaa", "a1aaaa1a", "ffffffff"])
-        heartImg = OS.pic([".22.22.", "2222222", "2222222", ".22222.", "..222..", "...2..."])
-        cloudImg = OS.pic(["....1111......", "..11111111.11.", ".1111111111111", "11111111111111", ".111111111111."])
+        bugFlat = img`
+a a a a a a a a
+a 1 a a a a 1 a
+f f f f f f f f
+`
+        heartImg = img`
+. 2 2 . 2 2 .
+2 2 2 2 2 2 2
+2 2 2 2 2 2 2
+. 2 2 2 2 2 .
+. . 2 2 2 . .
+. . . 2 . . .
+`
+        cloudImg = img`
+. . . . 1 1 1 1 . . . . . .
+. . 1 1 1 1 1 1 1 1 . 1 1 .
+. 1 1 1 1 1 1 1 1 1 1 1 1 1
+1 1 1 1 1 1 1 1 1 1 1 1 1 1
+. 1 1 1 1 1 1 1 1 1 1 1 1 .
+`
         for (let i = 0; i < 28; i++) parts.push(new Part())
     }
 
@@ -185,20 +278,128 @@ namespace Pip {
         st.fill(blk)
         st.drawRect(0, 0, 8, 8, blkD)
         st.fillRect(1, 1, 5, 1, 1); st.fillRect(1, 1, 1, 5, 1)
-        const spring = OS.pic(["........", "........", "22222222", "2.1..1.2", ".e....e.", "..e..e..", ".e....e.", "bbbbbbbb"])
+        const spring = img`
+. . . . . . . .
+. . . . . . . .
+2 2 2 2 2 2 2 2
+2 . 1 . . 1 . 2
+. e . . . . e .
+. . e . . e . .
+. e . . . . e .
+b b b b b b b b
+`
         let deco: Image = null
-        if (world == 0) deco = OS.pic(["........", "........", "........", "..777...", ".77677..", "7777677.", "77777777", "77777777"])
-        else if (world == 1) deco = OS.pic(["...7....", "...77...", "7..77...", "77.77.7.", ".7777.7.", "...7777.", "...77...", "...77..."])
-        else if (world == 2) deco = OS.pic(["........", "........", "...9....", "..999...", "..919...", ".99999..", ".91999..", "9999999."])
-        else if (world == 3) deco = OS.pic(["...6....", "..666...", ".66666..", "..666...", ".66666..", "6666666.", "...e....", "...e...."])
-        else deco = OS.pic(["...4....", "..424...", "..424...", "...2....", "..eee...", "...e....", "...e....", "..eee..."])
+        if (world == 0) deco = img`
+. . . . . . . .
+. . . . . . . .
+. . . . . . . .
+. . 7 7 7 . . .
+. 7 7 6 7 7 . .
+7 7 7 7 6 7 7 .
+7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7
+`
+        else if (world == 1) deco = img`
+. . . 7 . . . .
+. . . 7 7 . . .
+7 . . 7 7 . . .
+7 7 . 7 7 . 7 .
+. 7 7 7 7 . 7 .
+. . . 7 7 7 7 .
+. . . 7 7 . . .
+. . . 7 7 . . .
+`
+        else if (world == 2) deco = img`
+. . . . . . . .
+. . . . . . . .
+. . . 9 . . . .
+. . 9 9 9 . . .
+. . 9 1 9 . . .
+. 9 9 9 9 9 . .
+. 9 1 9 9 9 . .
+9 9 9 9 9 9 9 .
+`
+        else if (world == 3) deco = img`
+. . . 6 . . . .
+. . 6 6 6 . . .
+. 6 6 6 6 6 . .
+. . 6 6 6 . . .
+. 6 6 6 6 6 . .
+6 6 6 6 6 6 6 .
+. . . e . . . .
+. . . e . . . .
+`
+        else deco = img`
+. . . 4 . . . .
+. . 4 2 4 . . .
+. . 4 2 4 . . .
+. . . 2 . . . .
+. . e e e . . .
+. . . e . . . .
+. . . e . . . .
+. . e e e . . .
+`
         tileImg = [null, g, d, st,
-            OS.pic(["44444444", "45555554", "45511554", "45111154", "45511554", "45555554", "45555554", "44444444"]),
-            OS.pic(["eeeeeeee", "edddddde", "edeeeede", "edeeeede", "edeeeede", "edeeeede", "edddddde", "eeeeeeee"]),
-            OS.pic(["........", "........", "..1...1.", "..1...1.", ".111.111", ".111.111", "11111111", "bbbbbbbb"]),
-            OS.pic(["..5555..", ".554455.", ".545555.", ".545555.", ".545555.", ".545555.", ".554455.", "..5555.."]),
-            OS.pic(["...1b...", "...1b...", "...1b...", "...1b...", "...1b...", "...1b...", "...1b...", "...1b..."]),
-            OS.pic(["...55...", "..5445..", "...1222.", "...12222", "...12222", "...1222.", "...122..", "...1b..."]),
+            img`
+4 4 4 4 4 4 4 4
+4 5 5 5 5 5 5 4
+4 5 5 1 1 5 5 4
+4 5 1 1 1 1 5 4
+4 5 5 1 1 5 5 4
+4 5 5 5 5 5 5 4
+4 5 5 5 5 5 5 4
+4 4 4 4 4 4 4 4
+`,
+            img`
+e e e e e e e e
+e d d d d d d e
+e d e e e e d e
+e d e e e e d e
+e d e e e e d e
+e d e e e e d e
+e d d d d d d e
+e e e e e e e e
+`,
+            img`
+. . . . . . . .
+. . . . . . . .
+. . 1 . . . 1 .
+. . 1 . . . 1 .
+. 1 1 1 . 1 1 1
+. 1 1 1 . 1 1 1
+1 1 1 1 1 1 1 1
+b b b b b b b b
+`,
+            img`
+. . 5 5 5 5 . .
+. 5 5 4 4 5 5 .
+. 5 4 5 5 5 5 .
+. 5 4 5 5 5 5 .
+. 5 4 5 5 5 5 .
+. 5 4 5 5 5 5 .
+. 5 5 4 4 5 5 .
+. . 5 5 5 5 . .
+`,
+            img`
+. . . 1 b . . .
+. . . 1 b . . .
+. . . 1 b . . .
+. . . 1 b . . .
+. . . 1 b . . .
+. . . 1 b . . .
+. . . 1 b . . .
+. . . 1 b . . .
+`,
+            img`
+. . . 5 5 . . .
+. . 5 4 4 5 . .
+. . . 1 2 2 2 .
+. . . 1 2 2 2 2
+. . . 1 2 2 2 2
+. . . 1 2 2 2 .
+. . . 1 2 2 . .
+. . . 1 b . . .
+`,
             deco, spring
         ]
         hillsFar = image.create(VW, 40)
@@ -217,7 +418,13 @@ namespace Pip {
         if (world == 2) {                     // cave: stalactites hang from the top instead of clouds
             cloudImg = image.create(40, 20)
             for (let k = 0; k < 6; k++) { const x = k * 7 + 2; const h = 6 + (k * 5) % 12; for (let y = 0; y < h; y++) cloudImg.fillRect(x + (y >> 2), y, Math.max(1, 5 - (y >> 1)), 1, 12) }
-        } else cloudImg = OS.pic(["....1111......", "..11111111.11.", ".1111111111111", "11111111111111", ".111111111111."])
+        } else cloudImg = img`
+. . . . 1 1 1 1 . . . . . .
+. . 1 1 1 1 1 1 1 1 . 1 1 .
+. 1 1 1 1 1 1 1 1 1 1 1 1 1
+1 1 1 1 1 1 1 1 1 1 1 1 1 1
+. 1 1 1 1 1 1 1 1 1 1 1 1 .
+`
     }
 
     // ---------- level generation ----------
@@ -328,8 +535,6 @@ namespace Pip {
         flagX = LW - 9
         const gy = groundAt(flagX)
         for (let k = 1; k <= 7; k++) setT(flagX, gy - k, k == 7 ? T_FLAG : T_POLE)
-        midX = Math.floor(LW / 2) * TS
-        while (groundAt(Math.idiv(midX, TS)) >= LH) midX += TS
     }
 
     function spawnBug(tx: number, ty: number, hard: number) {
@@ -462,7 +667,7 @@ namespace Pip {
         y = 0
         for (let yy = 0; yy < LH; yy++) if (solidAt(x + 2, yy * TS)) { y = yy * TS - PH - 1; break }
         vx = 0; vy = 0; hp = 3; inv = 1
-        camX = Math.max(0, x - 60)
+        camX = Math.max(0, Math.min(LW * TS - VW, x - 60))
     }
 
     function startLevel() {
@@ -470,6 +675,13 @@ namespace Pip {
         buildWorldArt()
         scene.setBackgroundColor(wc(0))
         checkX = 3 * TS
+        coinsAt = coins
+        scoreAt = score
+        boost = false
+        canDouble = false
+        flipT = 0
+        onMP = -1
+        for (const p of parts) p.life = 0
         respawn()
         state = 4
         stateT = 1.6
@@ -513,7 +725,12 @@ namespace Pip {
                     state = 3
                     isNew = OS.submitScore(5, score)
                     best = OS.hiScore(5)
-                } else { respawn(); state = 0 }
+                } else {
+                    // a lost life restarts this level from its beginning, as it was
+                    coins = coinsAt
+                    score = scoreAt
+                    startLevel()
+                }
             }
             return
         }
@@ -569,6 +786,7 @@ namespace Pip {
         } else if (pressed && !onGround && coyote <= 0 && canDouble) {
             // double jump: a second, slightly weaker boost with a puff of air
             canDouble = false
+            boost = false
             vy = -JUMP_V * 0.92
             jumpBuf = 0
             flipT = 0.35
@@ -576,7 +794,8 @@ namespace Pip {
             OS.blip(780, 40)
         }
         if (flipT > 0) flipT -= dt
-        if (!jumpDown && vy < -JUMP_CUT) vy = -JUMP_CUT
+        if (vy >= 0) boost = false
+        if (!jumpDown && !boost && vy < -JUMP_CUT) vy = -JUMP_CUT
         vy = Math.min(MAX_FALL, vy + GRAV * dt)
 
         // ----- move with sub-steps (never more than 3px at once) -----
@@ -589,7 +808,8 @@ namespace Pip {
             moveX(mx / steps)
             moveY(my / steps)
         }
-        if (x < 0) { x = 0; vx = 0 }
+        // the screen's left edge is a wall: no going back
+        if (x < camX) { x = camX; if (vx < 0) vx = 0 }
 
         if (onGround && Math.abs(vx) > 1) animT += dt * Math.abs(vx) / 40
 
@@ -611,7 +831,18 @@ namespace Pip {
                 } else if (t == T_SPIKE) {
                     if (y + PH - 1 >= ty * TS + 3) hurt()
                 } else if (t == T_SPRING) {
-                    if (vy >= 0 && y + PH - 1 >= ty * TS + 2) { vy = -JUMP_V * 1.55; canDouble = true; bumpT = 0.15; bumpI = ty * LW + tx; OS.blip(900, 60) }
+                    if (vy >= 0 && y + PH - 1 >= ty * TS + 2) {
+                        y = ty * TS + 2 - PH
+                        vy = -JUMP_V * 1.55
+                        boost = true
+                        onGround = false
+                        coyote = 0
+                        jumpBuf = 0
+                        canDouble = true
+                        bumpT = 0.15; bumpI = ty * LW + tx
+                        dust(x + PW / 2, y + PH, 4)
+                        OS.blip(900, 60)
+                    }
                 } else if (t == T_POLE || t == T_FLAG) {
                     if (state == 0) {
                         state = 2
@@ -621,12 +852,12 @@ namespace Pip {
                     }
                 }
             }
-        if (x > midX && checkX < midX) { checkX = midX; OS.blip(900, 80) }
         if (y > LH * TS + 8) die()
 
         // ----- beetles -----
         for (let i = bugs.length - 1; i >= 0; i--) {
             const b = bugs[i]
+            if (b.x < camX - 24) { bugs.removeAt(i); continue }   // left behind the wall
             if (Math.abs(b.x - x) > 200) continue        // asleep off-screen
             if (b.dead) {
                 b.dead += dt
@@ -673,9 +904,9 @@ namespace Pip {
         if (inv > 0) inv -= dt
 
         // ----- camera: look ahead in the facing direction, eased -----
-        const target = x + facing * 22 - VW / 2
-        camX += (target - camX) * Math.min(1, dt * 5)
-        camX = Math.max(0, Math.min(LW * TS - VW, camX))
+        // ----- camera: eased look-ahead, but it only ever scrolls forward -----
+        const target = Math.max(0, Math.min(LW * TS - VW, x + 22 - VW / 2))
+        if (target > camX) camX += (target - camX) * Math.min(1, dt * 5)
     }
 
     // ---------- render ----------
@@ -766,7 +997,10 @@ namespace Pip {
             OS.center(t, "LIVES " + lives, 62, 11, image.font5)
         }
         if (state == 2) OS.center(t, "LEVEL CLEAR!", 40, Math.floor(stateT * 6) % 2 == 0 ? 5 : 1, image.font8)
-        if (state == 3) OS.endCard(t, "GAME OVER", score, best, isNew, 15, 1, 5)
+        if (state == 3) {
+            OS.endCard(t, "GAME OVER", score, best, isNew, 15, 1, 5)
+            OS.center(t, "RETRY = LEVEL " + level, 69, 5, image.font5)
+        }
     }
 
     export function start() {
@@ -774,10 +1008,18 @@ namespace Pip {
         buildAssets()
         newGame(OS.loadState())
         OS.onSave(function () {
+            if (state == 1 || state == 3) return null          // not while dying
             OS.saveLabel = "LEVEL " + level
-            return [level, Math.max(0, lives), coins, score]
+            return [level, Math.max(0, lives), coinsAt, scoreAt]
         })
-        controller.A.onEvent(ControllerButtonEvent.Pressed, function () { if (state == 3) newGame(null) })
+        controller.A.onEvent(ControllerButtonEvent.Pressed, function () {
+            if (state != 3) return
+            // GAME OVER: try the same level again with fresh lives
+            lives = 3
+            coins = 0
+            score = 0
+            startLevel()
+        })
         controller.B.onEvent(ControllerButtonEvent.Pressed, function () { if (state == 3) OS.toMenu() })
         last = control.millis()
         game.onUpdate(update)
@@ -786,19 +1028,34 @@ namespace Pip {
 
     // menu icon (drawn in the default palette; only the menu uses it)
     export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(9)
-        m.fillCircle(19, 4, 2, 1); m.fillCircle(17, 5, 2, 1)
-        m.fillRect(0, 18, 24, 6, 14); m.fillRect(0, 18, 24, 2, 7)
-        m.fillRect(14, 11, 8, 3, 13); m.drawRect(14, 11, 8, 3, 14)
-        m.fillCircle(17, 7, 2, 5); m.setPixel(17, 7, 4)
-        m.fillRect(4, 10, 6, 6, 4); m.fillRect(5, 9, 4, 1, 4)
-        m.setPixel(8, 11, 1); m.setPixel(9, 11, 15)
-        m.fillRect(4, 13, 6, 1, 7)
-        m.fillRect(5, 16, 1, 2, 15); m.fillRect(8, 16, 1, 2, 15)
-        return m
+        return img`
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 1 1 1 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 1 1 1 1 1 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 1 1 1 1 1 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 5 5 5 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 5 4 5 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 5 5 5 9 9 9 9 9
+9 9 9 9 9 4 4 4 4 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 4 4 4 4 4 4 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 4 4 4 4 1 f 9 9 9 9 e e e e e e e e 9 9
+9 9 9 9 4 4 4 4 4 4 9 9 9 9 e d d d d d d e 9 9
+9 9 9 9 7 7 7 7 7 7 9 9 9 9 e e e e e e e e 9 9
+9 9 9 9 4 4 4 4 4 4 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 4 4 4 4 4 4 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 f 9 9 f 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 f 9 9 f 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+e e e e e e e e e e e e e e e e e e e e e e e e
+e e e e e e e e e e e e e e e e e e e e e e e e
+e e e e e e e e e e e e e e e e e e e e e e e e
+e e e e e e e e e e e e e e e e e e e e e e e e
+        `
     }
 
     OS.register(5, "PIP'S QUEST", "Platformer, 5 worlds", "ACTION", start, icon,
-        "LEFT/RT=RUN;A / UP=JUMP (HOLD HIGH);JUMP AIR=DOUBLE JUMP;B HOLD=SPRINT;STOMP=BEETLE,HOP,BAT;SPIKY=DON'T STOMP!;HEAD BUMP=GEM BLOCKS;SPRING=SUPER BOUNCE;100 COINS=EXTRA LIFE;FLAG=LEVEL CLEAR")
+        "LEFT/RT=RUN;A / UP=JUMP (HOLD HIGH);JUMP AIR=DOUBLE JUMP;B HOLD=SPRINT;STOMP=BEETLE,HOP,BAT;SPIKY=DON'T STOMP!;HEAD BUMP=GEM BLOCKS;SPRING=SUPER BOUNCE;100 COINS=EXTRA LIFE;FLAG=LEVEL CLEAR;NO GOING BACK=SCREEN WALL;LOSE A LIFE=LEVEL RESTARTS")
 }

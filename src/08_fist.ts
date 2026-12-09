@@ -804,17 +804,32 @@ namespace Fist {
     }
 
     export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(10)
-        m.fillRect(0, 17, 24, 7, 14)
-        // two fighters mid-clash
-        m.fillRect(3, 9, 5, 6, 1); m.fillRect(4, 5, 4, 4, 13); m.fillRect(4, 4, 4, 2, 15)
-        m.fillRect(3, 15, 2, 4, 1); m.fillRect(7, 15, 2, 4, 1)
-        m.fillRect(8, 10, 5, 2, 1); m.fillRect(12, 9, 3, 3, 13)
-        m.fillRect(16, 9, 5, 6, 2); m.fillRect(16, 5, 4, 4, 14); m.fillRect(16, 4, 4, 2, 15)
-        m.fillRect(15, 15, 2, 4, 2); m.fillRect(19, 15, 2, 4, 2)
-        m.drawLine(13, 6, 15, 8, 5); m.drawLine(15, 6, 13, 8, 5)
-        return m
+        return img`
+a a a a a a a a a a a a a a a a a a a a a a a a
+a a a a a a a a a a a a a a a a a a a a a a a a
+a a a a a a a a a a a a a a a a a a a a a a a a
+a a a a a a a a a a a a a a a a a a a a a a a a
+a a a a f f f f a a a a a a a a f f f f a a a a
+a a a a f f f f a a a a a a a a f f f f a a a a
+a a a a d d d d a a a a a 5 a 5 e e e e a a a a
+a a a a d d d d a a a a a a 5 a e e e e a a a a
+a a a a d d d d a a a a a 5 a 5 e e e e a a a a
+a a a 1 1 1 1 1 a a a a d d d a 2 2 2 2 2 a a a
+a a a 1 1 1 1 1 1 1 1 1 d d d a 2 2 2 2 2 a a a
+a a a 1 1 1 1 1 1 1 1 1 d d d a 2 2 2 2 2 a a a
+a a a 1 1 1 1 1 a a a a a a a a 2 2 2 2 2 a a a
+a a a 1 1 1 1 1 a a a a a a a a 2 2 2 2 2 a a a
+a a a 1 1 1 1 1 a a a a a a a a 2 2 2 2 2 a a a
+a a a 1 1 a a 1 1 a a a a a a 2 2 a a 2 2 a a a
+a a a 1 1 a a 1 1 a a a a a a 2 2 a a 2 2 a a a
+e e e 1 1 e e 1 1 e e e e e e 2 2 e e 2 2 e e e
+e e e 1 1 e e 1 1 e e e e e e 2 2 e e 2 2 e e e
+e e e e e e e e e e e e e e e e e e e e e e e e
+e e e e e e e e e e e e e e e e e e e e e e e e
+e e e e e e e e e e e e e e e e e e e e e e e e
+e e e e e e e e e e e e e e e e e e e e e e e e
+e e e e e e e e e e e e e e e e e e e e e e e e
+        `
     }
 
     OS.register(7, "FIST CLASH", "6 fighters, 4 stages", "FIGHT", start, icon,

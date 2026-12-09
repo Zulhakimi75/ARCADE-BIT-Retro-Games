@@ -9,6 +9,10 @@
 //  guideline gravity curve and scoring (100/300/500/800 x level),
 //  T-SPIN bonus (3-corner rule), BACK-TO-BACK x1.5 for repeat quads/T-spins.
 //  The frame colour changes with the level; saves keep the whole board.
+//  MODES: MARATHON (classic), TURBO (starts fast, speeds up every 5 lines,
+//  double points), SPRINT 40 (clear 40 lines against the clock), ULTRA
+//  (best score in 2 minutes).
+//  THEMES (menu option): CLASSIC, NEON, POCKET (4-green handheld), CANDY, SUNSET.
 //
 //  Tech: static frame is pre-rendered once and blitted; each cell is a
 //  pre-made bevelled 5x5 image, so a full board is ~200 tiny blits.
@@ -35,6 +39,16 @@ namespace Blocks {
     const DAS = 0.16
     const ARR = 0.045
     const LOCK = 0.5
+    const MODES = ["MARATHON", "TURBO", "SPRINT 40", "ULTRA 2:00"]
+    const MDESC = ["CLASSIC: LEVEL UP EVERY 10", "FAST START, X2 POINTS", "CLEAR 40 LINES, FASTEST", "BEST SCORE IN 2 MINUTES"]
+    const THEMES = ["CLASSIC", "NEON", "POCKET", "CANDY", "SUNSET"]
+    const PALS = [
+        hex`000000ffffffff2121ff93c4ff8135fff609249ca378dc52003fad10a6dd8e2ec4a4839f5c406ce5cdc491463d000000`,
+        hex`000000ffffffff2a6dff7ad9ff9a1ff5f52300b3a42bff883d5afe05f7ffc04bff6b5cc92e2366d0c8ffa8326e0b0820`,
+        hex`0000000f380f0f380f3062303062305a8a1f3062303062300f380f3062300f380f3062308bac0f3062300f380f9bbc0f`,
+        hex`000000fff6fbff8fabffc2e2ffc48ffff3a07fc8b8a6f5b08fa8ff93e6ffd7a6ffb48fc45c3d6ef2dcefb0607a2a1838`,
+        hex`000000fff1d6e8384fff8a7aff7b1cffcf3fb5523bc9e04a7a2850ff9f5ab8336aa8604d4a1c2cf5c8a07a2a1a1a0a10`
+    ]
 
     // ROTX/ROTY[p*4 + r][k]
     let ROTX: number[][] = []
@@ -77,6 +91,14 @@ namespace Blocks {
     let pV: number[] = []
     let pC: number[] = []
     let pL: number[] = []
+    let mode = 0
+    let picking = true          // mode select screen
+    let pickSel = 0
+    let clock = 0               // SPRINT: time used; ULTRA: time left (s)
+    let won = false             // SPRINT finished / ULTRA time up
+    let theme = 0
+    let modeBest = 0
+    let frameMode = -1
 
     function buildAssets() {
         for (let p = 0; p < 7; p++) {
@@ -121,6 +143,7 @@ namespace Blocks {
     // static frame, redrawn only when the level (and so the theme colour) changes
     function buildFrame() {
         bgLevel = level
+        frameMode = mode
         const th = OS.rd(THEME, (level - 1) % 7)
         bg.fill(15)
         for (let y = 0; y < 120; y += 4) for (let x = (y >> 2) % 2 * 2; x < 160; x += 4) bg.setPixel(x, y, (x + y) % 12 == 0 ? th : 12)
@@ -134,9 +157,10 @@ namespace Blocks {
         panel(4, 48, 44, 62, "", th)
         panel(112, 70, 44, 40, "", th)
         bg.print("SCORE", 8, 52, 11, image.font5)
-        bg.print("LEVEL", 8, 72, 11, image.font5)
-        bg.print("LINES", 8, 92, 11, image.font5)
+        bg.print(mode == 2 || mode == 3 ? "TIME" : "LEVEL", 8, 72, 11, image.font5)
+        bg.print(mode == 2 ? "LEFT" : "LINES", 8, 92, 11, image.font5)
         bg.print("BEST", 116, 74, 11, image.font5)
+        bg.print(MODES[mode], 113, 103, th, image.font5)
     }
 
     function panel(x: number, y: number, w: number, h: number, label: string, th: number) {
@@ -174,12 +198,7 @@ namespace Blocks {
         gravT = 0
         lockT = 0
         lockMoves = 0
-        if (!fits(cur, rot, cx, cy)) {
-            over = true
-            isNew = OS.submitScore(4, score)
-            best = OS.hiScore(4)
-            music.wawawawaa.play()
-        }
+        if (!fits(cur, rot, cx, cy)) endGame(false)
     }
 
     function takeNext() {
@@ -243,13 +262,7 @@ namespace Blocks {
             if (by < 0) { above = true; continue }
             board[by * BW + cx + xs[k]] = cur + 1
         }
-        if (above) {
-            over = true
-            isNew = OS.submitScore(4, score)
-            best = OS.hiScore(4)
-            music.wawawawaa.play()
-            return
-        }
+        if (above) { endGame(false); return }
         clearRows = []
         for (let y = 0; y < BH; y++) {
             let full = true
@@ -262,9 +275,11 @@ namespace Blocks {
             const big = n == 4 || tspin
             let pts = tspin ? [400, 800, 1200, 1600, 1600][n] : [0, 100, 300, 500, 800][n]
             if (big && b2b) pts = Math.floor(pts * 1.5)
-            score += pts * level + Math.max(0, combo) * 50 * level
+            score += (pts * level + Math.max(0, combo) * 50 * level) * (mode == 1 ? 2 : 1)
             lines += n
-            level = Math.idiv(lines, 10) + 1
+            if (mode == 1) level = 8 + Math.idiv(lines, 5)
+            else if (mode == 2 || mode == 3) level = 1 + Math.idiv(lines, 10)
+            else level = Math.idiv(lines, 10) + 1
             clearT = 0.32
             msg = tspin ? "T-SPIN " + ["", "SINGLE", "DOUBLE", "TRIPLE", ""][n] : ["", "SINGLE", "DOUBLE", "TRIPLE", "QUAD!"][n]
             if (big && b2b) msg = "B2B " + msg
@@ -282,6 +297,35 @@ namespace Blocks {
         }
     }
 
+    // per-mode record: MARATHON uses the console high score, the rest their own slot
+    function readBest(): number {
+        if (mode == 0) return OS.hiScore(4)
+        const k = "bdm" + mode
+        return settings.exists(k) ? settings.readNumber(k) : 0
+    }
+    function fmtTime(sec: number): string {
+        const cs = Math.floor(sec * 100)
+        const m = Math.idiv(cs, 6000)
+        const r = cs % 6000
+        const ss = Math.idiv(r, 100)
+        const h = r % 100
+        return m + ":" + (ss < 10 ? "0" : "") + ss + "." + (h < 10 ? "0" : "") + h
+    }
+    function endGame(finished: boolean) {
+        over = true
+        won = finished
+        isNew = false
+        if (mode == 0) { isNew = OS.submitScore(4, score); best = OS.hiScore(4) }
+        else if (mode == 2) {
+            // sprint record is the lowest time, in hundredths, only for a finished run
+            const t = Math.floor(clock * 100)
+            if (finished && (modeBest == 0 || t < modeBest)) { modeBest = t; isNew = true; settings.writeNumber("bdm2", t) }
+        } else if (score > modeBest) { modeBest = score; isNew = true; settings.writeNumber("bdm" + mode, score) }
+        if (mode != 0 && mode != 2) best = modeBest
+        if (finished) music.powerUp.play()
+        else music.wawawawaa.play()
+    }
+
     function sparks(row: number) {
         let n = 8
         for (let i = 0; i < pL.length && n > 0; i++) {
@@ -296,6 +340,7 @@ namespace Blocks {
     }
 
     function finishClear() {
+        if (mode == 2 && lines >= 40) { clearRows = []; endGame(true); return }
         let dst = BH - 1
         for (let y = BH - 1; y >= 0; y--) {
             if (clearRows.indexOf(y) >= 0) continue
@@ -319,20 +364,31 @@ namespace Blocks {
         hold = -1
         score = 0
         lines = 0
-        level = 1
+        level = mode == 1 ? 8 : 1
         b2b = false
+        won = false
+        clock = mode == 3 ? 120 : 0
         if (st && st.length >= 4 + BH) {
             score = st[0]; lines = st[1]; level = st[2]; hold = st[3]
-            for (let y = 0; y < BH; y++) {
-                const row = st[4 + y]
-                for (let x = 0; x < BW; x++) board[y * BW + x] = (row >> (x * 3)) & 7
+            if (st.length >= 7 + BH * 2) {
+                // v5 save: two numbers per row (5 cells x 4 bits), then mode, clock, rise timer
+                for (let y = 0; y < BH; y++)
+                    for (let x = 0; x < BW; x++) board[y * BW + x] = (st[4 + y * 2 + (x >= 5 ? 1 : 0)] >> ((x % 5) * 4)) & 15
+                mode = Math.min(3, st[4 + BH * 2]); clock = st[5 + BH * 2] / 10
+            } else {
+                for (let y = 0; y < BH; y++) {
+                    const row = st[4 + y]
+                    for (let x = 0; x < BW; x++) board[y * BW + x] = (row >> (x * 3)) & 7
+                }
             }
         }
+        modeBest = readBest()
+        picking = false
         combo = -1
         over = false
         isNew = false
         clearRows = []
-        best = OS.hiScore(4)
+        best = modeBest
         takeNext()
     }
 
@@ -342,7 +398,10 @@ namespace Blocks {
         last = now
         if (msgT > 0) msgT -= dt
         for (let i = 0; i < pL.length; i++) if (pL[i] > 0) { pL[i] -= dt; pY[i] += pV[i] * dt; pV[i] += 80 * dt }
-        if (over) return
+        if (over || picking) return
+        // mode clocks
+        if (mode == 2) clock += dt
+        else if (mode == 3) { clock -= dt; if (clock <= 0) { clock = 0; endGame(true); return } }
         if (clearRows.length > 0) {
             clearT -= dt
             if (clearT <= 0) finishClear()
@@ -403,8 +462,31 @@ namespace Blocks {
         for (let k = 0; k < 4; k++) t.drawImage(miniImg[p], ox + xs[k] * 4, y + ys[k] * 4)
     }
 
+    function drawPick(t: Image) {
+        t.fill(15)
+        for (let y = 0; y < 120; y += 6) for (let x = (y / 6) % 2 * 3; x < 160; x += 6) t.setPixel(x, y, 12)
+        OS.center(t, "BLOCK DROP", 6, 5, image.font8)
+        OS.center(t, "CHOOSE A MODE", 18, 11, image.font5)
+        for (let i = 0; i < MODES.length; i++) {
+            const y = 28 + i * 13
+            const on = i == pickSel
+            t.fillRect(22, y, 116, 10, on ? 9 : 12)
+            if (on) t.drawRect(21, y - 1, 118, 12, 1)
+            t.print(MODES[i], 27, y + 1, on ? 15 : 1, image.font8)
+        }
+        OS.center(t, MDESC[pickSel], 89, 1, image.font5)
+        const m = mode
+        mode = pickSel
+        const b = readBest()
+        mode = m
+        const bs = pickSel == 2 ? (b > 0 ? "BEST " + fmtTime(b / 100) : "BEST --") : "BEST " + b
+        OS.center(t, bs, 98, 5, image.font5)
+        OS.center(t, "THEME: " + THEMES[theme] + "  (MENU)", 107, 11, image.font5)
+    }
+
     function render(t: Image) {
-        if (bgLevel != level) buildFrame()
+        if (picking) { drawPick(t); return }
+        if (bgLevel != level || frameMode != mode) buildFrame()
         t.drawImage(bg, 0, 0)
         for (let y = 0; y < BH; y++) {
             const flashing = clearRows.indexOf(y) >= 0
@@ -424,40 +506,70 @@ namespace Blocks {
         if (hold >= 0) drawMini(t, hold, 8, 22)
         for (let i = 0; i < 3; i++) drawMini(t, queue[i], 116, 21 + i * 14)
         t.print("" + score, 8, 60, 5, image.font5)
-        t.print("" + level, 8, 80, 1, image.font5)
-        t.print("" + lines, 8, 100, 1, image.font5)
-        t.print("" + Math.max(best, score), 116, 82, 5, image.font5)
+        if (mode == 2 || mode == 3) t.print(fmtTime(clock), 8, 80, mode == 3 && clock < 10 ? 2 : 1, image.font5)
+        else t.print("" + level, 8, 80, 1, image.font5)
+        t.print("" + (mode == 2 ? Math.max(0, 40 - lines) : lines), 8, 100, 1, image.font5)
+        if (mode == 2) t.print(modeBest > 0 ? fmtTime(modeBest / 100) : "--", 116, 82, 5, image.font5)
+        else t.print("" + Math.max(best, score), 116, 82, 5, image.font5)
         for (let i = 0; i < pL.length; i++) if (pL[i] > 0) t.setPixel(Math.floor(pX[i]), Math.floor(pY[i]), pC[i])
-        if (b2b) t.print("B2B", 116, 100, 4, image.font5)
+        if (b2b) t.print("B2B", 116, 94, 4, image.font5)
         if (msgT > 0) {
             const w = msg.length * 6 + 4
             t.fillRect(WX + 25 - (w >> 1), WY + 38, w, 9, 15)
             t.print(msg, WX + 27 - (w >> 1), WY + 40, Math.floor(msgT * 10) % 2 == 0 ? 5 : 1, image.font5)
         }
-        if (over) OS.endCard(t, "TOP OUT", score, best, isNew, 15, 1, 10)
+        if (over) {
+            if (mode == 2 && won) {
+                t.fillRect(18, 28, 124, 64, 15)
+                t.drawRect(18, 28, 124, 64, 1)
+                t.drawRect(20, 30, 120, 60, 7)
+                t.fillRect(20, 30, 120, 16, 7)
+                OS.center(t, "SPRINT CLEAR!", 34, 15, image.font8)
+                OS.center(t, "TIME " + fmtTime(clock), 51, 1, image.font5)
+                OS.center(t, isNew ? "NEW RECORD!" : "BEST " + fmtTime(modeBest / 100), 61, isNew ? 7 : 1, image.font5)
+                if (Math.floor(control.millis() / 400) % 2 == 0) OS.center(t, "A RETRY   B MENU", 77, 1, image.font5)
+            } else OS.endCard(t, won ? "TIME UP" : "TOP OUT", score, best, isNew, 15, 1, 10)
+        }
     }
 
     export function start() {
         scene.setBackgroundColor(15)
         buildAssets()
-        newGame(OS.loadState())
+        theme = settings.exists("bd_th") ? settings.readNumber("bd_th") : 0
+        if (theme < 0 || theme >= THEMES.length) theme = 0
+        OS.palette(PALS[theme])
+        OS.option(function () { return "THEME: " + THEMES[theme] }, function () {
+            theme = (theme + 1) % THEMES.length
+            settings.writeNumber("bd_th", theme)
+            OS.palette(PALS[theme])
+        })
+        const st = OS.loadState()
+        if (st) newGame(st)
+        else picking = true
         OS.onSave(function () {
             if (over) return null
-            OS.saveLabel = "LINES " + lines
+            if (picking) return null
+            OS.saveLabel = MODES[mode] + " " + lines
             const a = [score, lines, level, hold]
             for (let y = 0; y < BH; y++) {
-                let row = 0
-                for (let x = 0; x < BW; x++) row |= board[y * BW + x] << (x * 3)
-                a.push(row)
+                let r0 = 0
+                let r1 = 0
+                for (let x = 0; x < 5; x++) { r0 |= board[y * BW + x] << (x * 4); r1 |= board[y * BW + 5 + x] << (x * 4) }
+                a.push(r0)
+                a.push(r1)
             }
+            a.push(mode)
+            a.push(Math.floor(clock * 10))
+            a.push(0)
             return a
         })
         controller.A.onEvent(ControllerButtonEvent.Pressed, function () {
-            if (over) { newGame(null); return }
+            if (picking) { mode = pickSel; newGame(null); OS.blip(900, 40); return }
+            if (over) { over = false; pickSel = mode; picking = true; return }
             if (clearRows.length == 0) rotate(1)
         })
         controller.B.onEvent(ControllerButtonEvent.Pressed, function () {
-            if (over) { OS.toMenu(); return }
+            if (over || picking) { OS.toMenu(); return }
             if (clearRows.length > 0 || holdUsed) return
             const h = hold
             hold = cur
@@ -467,12 +579,16 @@ namespace Blocks {
             OS.blip(400, 30)
         })
         controller.up.onEvent(ControllerButtonEvent.Pressed, function () {
+            if (picking) { pickSel = (pickSel + MODES.length - 1) % MODES.length; OS.blip(660, 20); return }
             if (over || clearRows.length > 0) return
             let n = 0
             while (fits(cur, rot, cx, cy + 1)) { cy++; n++ }
             score += n * 2
             if (n > 0) lastRot = false
             lockPiece()
+        })
+        controller.down.onEvent(ControllerButtonEvent.Pressed, function () {
+            if (picking) { pickSel = (pickSel + 1) % MODES.length; OS.blip(660, 20) }
         })
         last = control.millis()
         game.onUpdate(update)
@@ -481,21 +597,34 @@ namespace Blocks {
 
     // menu icon (drawn in the default palette; only the menu uses it)
     export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(15)
-        const cols = [9, 5, 10, 7, 2, 8, 4]
-        const cells = [0, 20, 1, 20, 2, 20, 3, 20, 3, 16, 4, 16, 4, 20, 0, 16, 1, 12, 1, 16, 2, 16, 2, 8]
-        for (let k = 0; k < cells.length; k += 2) {
-            const c = cols[(k >> 1) % 7]
-            const x = cells[k] * 4 + 2
-            const y = cells[k + 1]
-            m.fillRect(x, y, 4, 4, c)
-            m.setPixel(x, y, 1)
-        }
-        m.fillRect(10, 1, 4, 4, 10); m.fillRect(14, 1, 4, 4, 10); m.fillRect(14, 5, 4, 4, 10)
-        return m
+        return img`
+f f f f f f f f f f f f f f f f f f f f f f f f
+f f f f f f f f f f a a a a a a a a f f f f f f
+f f f f f f f f f f a a a a a a a a f f f f f f
+f f f f f f f f f f a a a a a a a a f f f f f f
+f f f f f f f f f f a a a a a a a a f f f f f f
+f f f f f f f f f f f f f f a a a a f f f f f f
+f f f f f f f f f f f f f f a a a a f f f f f f
+f f f f f f f f f f f f f f a a a a f f f f f f
+f f f f f f f f f f 1 2 2 2 a a a a f f f f f f
+f f f f f f f f f f 2 2 2 2 f f f f f f f f f f
+f f f f f f f f f f 2 2 2 2 f f f f f f f f f f
+f f f f f f f f f f 2 2 2 2 f f f f f f f f f f
+f f f f f f 1 5 5 5 f f f f f f f f f f f f f f
+f f f f f f 5 5 5 5 f f f f f f f f f f f f f f
+f f f f f f 5 5 5 5 f f f f f f f f f f f f f f
+f f f f f f 5 5 5 5 f f f f f f f f f f f f f f
+f f 1 9 9 9 1 a a a 1 7 7 7 1 2 2 2 1 8 8 8 f f
+f f 9 9 9 9 a a a a 7 7 7 7 2 2 2 2 8 8 8 8 f f
+f f 9 9 9 9 a a a a 7 7 7 7 2 2 2 2 8 8 8 8 f f
+f f 9 9 9 9 a a a a 7 7 7 7 2 2 2 2 8 8 8 8 f f
+f f 1 9 9 9 1 5 5 5 1 a a a 1 7 7 7 1 4 4 4 f f
+f f 9 9 9 9 5 5 5 5 a a a a 7 7 7 7 4 4 4 4 f f
+f f 9 9 9 9 5 5 5 5 a a a a 7 7 7 7 4 4 4 4 f f
+f f 9 9 9 9 5 5 5 5 a a a a 7 7 7 7 4 4 4 4 f f
+        `
     }
 
     OS.register(4, "BLOCK DROP", "Falling blocks", "PUZZLE", start, icon,
-        "LEFT/RT=MOVE (HOLD);DOWN=SOFT DROP;UP=HARD DROP;A=ROTATE;B=HOLD PIECE;LINES=100-800 X LV;T-SPIN=ROTATE T IN;B2B=REPEAT X1.5;COMBO=CLEAR IN A ROW;10 LINES=LEVEL UP")
+        "LEFT/RT=MOVE (HOLD);DOWN=SOFT DROP;UP=HARD DROP;A=ROTATE;B=HOLD PIECE;LINES=100-800 X LV;T-SPIN=ROTATE T IN;B2B=REPEAT X1.5;COMBO=CLEAR IN A ROW;MARATHON=LV UP/10;TURBO=FAST, X2 PTS;SPRINT=40 LINES;ULTRA=2 MIN SCORE;MENU=THEME")
 }

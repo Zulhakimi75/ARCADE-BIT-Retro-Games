@@ -102,7 +102,7 @@ namespace OS {
     // games set their palette through here so the menu can restore it
     export function palette(p: Buffer) {
         gamePal = p
-        image.setPalette(p)
+        if (!menuOn) image.setPalette(p)      // from a menu option: applied on RESUME
     }
 
     // ---------- shared services ----------
@@ -226,6 +226,114 @@ namespace OS {
         const id = games[curGame].id
         settings.remove("sv" + id)
         settings.remove("sl" + id)
+    }
+
+    // ---------- story dialogue (shared by the story games) ----------
+    // talk(lines, names, faces, colours, done): each line is "S:text" where S is a
+    // speaker digit indexing names[] and faces[]. The game is frozen under the box
+    // (pushScene); A types out / advances, B skips the scene; done() runs at the end.
+    // colours = [box, border, text, name tag]
+    let tkLines: string[] = null
+    let tkNames: string[] = null
+    let tkFaces: Image[] = null
+    let tkCol: number[] = null
+    let tkDone: () => void = null
+    let tkBg: Image = null
+    let tkI = 0
+    let tkN = 0
+    let tkWho = 0
+    let tkRows: string[] = []
+
+    export function talking(): boolean { return tkLines != null }
+
+    // story(): queue a scene; it opens a few frames later from the game's own update loop,
+    // so a game can call it anywhere (even in start()). pal: colours to show it in (or null).
+    let stQ: string[] = null
+    let stNames: string[] = null
+    let stFaces: Image[] = null
+    let stCol: number[] = null
+    let stDone: () => void = null
+    let stPal: Buffer = null
+    let stFrames = 0
+    export function story(lines: string[], names: string[], faces: Image[], col: number[], done: () => void, pal: Buffer) {
+        if (lines.length == 0) { if (done) done(); return }
+        stQ = lines; stNames = names; stFaces = faces; stCol = col; stDone = done; stPal = pal
+        if (stFrames == 0) { stFrames = 1; game.onUpdate(storyTick) }   // hooked on first use only
+    }
+    export function storyPending(): boolean { return stQ != null }
+    function storyTick() {
+        stFrames++
+        if (!stQ || stFrames < 4 || menuOn) return
+        const l = stQ
+        const d = stDone
+        stQ = null
+        if (stPal) image.setPalette(stPal)
+        talk(l, stNames, stFaces, stCol, function () {
+            if (gamePal) image.setPalette(gamePal)
+            if (d) d()
+        })
+    }
+
+    function tkLoad() {
+        const ln = tkLines[tkI]
+        tkWho = ln.charCodeAt(0) - 48
+        let txt = ln.substr(2)
+        // greedy word wrap, 19 characters a row beside the face
+        tkRows = []
+        while (txt.length > 19) {
+            if (tkRows.length == 4) {                  // too long for the box: continue on a new page
+                tkLines.insertAt(tkI + 1, ln.substr(0, 2) + txt)
+                txt = ""
+                break
+            }
+            let cut = 19
+            while (cut > 0 && txt.charAt(cut) != " ") cut--
+            if (cut == 0) cut = 19
+            tkRows.push(txt.substr(0, cut))
+            txt = txt.substr(cut + 1)
+        }
+        if (txt.length > 0) tkRows.push(txt)
+        tkN = 0
+    }
+
+    function tkNext() {
+        if (tkN < 80) { tkN = 80; return }
+        tkI++
+        if (tkI < tkLines.length) { tkLoad(); return }
+        const d = tkDone
+        tkLines = null
+        tkBg = null
+        game.popScene()
+        if (d) d()
+    }
+
+    export function talk(lines: string[], names: string[], faces: Image[], col: number[], done: () => void) {
+        tkLines = lines; tkNames = names; tkFaces = faces; tkCol = col; tkDone = done
+        tkI = 0
+        tkLoad()
+        tkBg = screen.clone()
+        game.pushScene()
+        controller.A.onEvent(ControllerButtonEvent.Pressed, tkNext)
+        controller.B.onEvent(ControllerButtonEvent.Pressed, function () { tkI = tkLines.length; tkN = 80; tkNext() })
+        scene.createRenderable(0, function (t: Image, c: scene.Camera) {
+            if (!tkLines) return
+            tkN += 1.5                                  // typewriter
+            t.drawImage(tkBg, 0, 0)
+            t.fillRect(0, 80, 160, 40, tkCol[0])
+            t.drawRect(2, 82, 156, 36, tkCol[1])
+            t.fillRect(5, 86, 28, 28, 15)
+            t.drawImage(tkFaces[tkWho], 7, 88)
+            const nm = tkNames[tkWho]
+            t.fillRect(4, 72, nm.length * 6 + 6, 10, tkCol[1])
+            t.print(nm, 7, 73, tkCol[3], image.font5)
+            let left = Math.floor(tkN)
+            for (let i = 0; i < tkRows.length && i < 4; i++) {
+                const r = tkRows[i]
+                t.print(left >= r.length ? r : r.substr(0, Math.max(0, left)), 38, 87 + i * 8, tkCol[2], image.font5)
+                left -= r.length
+            }
+            if (left > 0 && (control.millis() >> 8) % 2 == 0) t.fillRect(150, 112, 4, 3, tkCol[3])
+        })
     }
 
     // ---------- banner messages ----------
@@ -417,6 +525,8 @@ namespace OS {
                 center(t, "A: YES    B: NO", 76, 5, image.font5)
                 return
             }
+            t.fillRect(118, 0, 42, 13, 15)
+            drawBattery(t)
             const h = 34 + mItems.length * 10
             const y0 = 60 - (h >> 1)
             panel(t, 24, y0, 112, h, 15, 8, 12)
@@ -433,11 +543,17 @@ namespace OS {
 
     function installExit() {
         exitLast = control.millis()
+        battNimh = settings.exists("os_bat") && settings.readNumber("os_bat") == 1
         game.onUpdate(function () {
             const now = control.millis()
             const dt = Math.max(0, Math.min(0.1, (now - exitLast) / 1000))
             exitLast = now
             if (hintLeft > 0) hintLeft -= dt
+            readBattery(false)
+            if (!battWarned && battPct >= 0 && battPct <= 10) {
+                battWarned = true                      // once per game: time to save
+                toast("LOW BATTERY " + battStr + " - SAVE!")
+            }
             if (combo && controller.A.isPressed() && controller.B.isPressed()) {
                 exitHeld += dt
                 if (exitHeld >= 0.6) openMenu()
@@ -583,31 +699,61 @@ namespace OS {
 
     const BOOT_T = 1.8
 
-    // ---------- battery (top-right of the home screen) ----------
-    // The micro:bit V2 has no battery sensor, so the level is read from an edge pin.
-    // Wire the battery to BATT_PIN through a voltage divider and set the two raw
-    // readings (0-1023, 3.3 V = 1023) for a full and an empty battery.
-    // Defaults: a 3.7 V LiPo through a 1:2 divider (4.2 V full -> 651, 3.3 V empty -> 512).
+    // ---------- battery gauge (home screen and game menu, top right) ----------
+    // The ARCADE:BIT runs on 4 x AA cells in series (about 6.4 V fresh, 4.0 V flat)
+    // and the micro:bit has no battery sensor, so the pack is read on an edge pin
+    // through a voltage divider: pack + -- R1 --+-- R2 -- GND, with the middle to BATT_PIN.
+    // BATT_DIV = (R1 + R2) / R2. The default 3.0 (R1 = 200k, R2 = 100k) keeps the pin
+    // under 2.5 V even with fresh lithium AA cells (7.2 V).
+    // The percentage comes from the cell voltage under load through a real discharge
+    // curve (alkaline or NiMH), not a straight line: AA cells sag fast at first,
+    // stay flat in the middle and drop off at the end.
     const BATT_PIN = DAL.CFG_PIN_P1
-    const BATT_FULL = 651
-    const BATT_EMPTY = 512
-    const BATT_MIN_VALID = 300      // below this nothing is connected: show "--%"
+    const BATT_DIV = 3.0            // divider ratio (R1 + R2) / R2
+    const BATT_VREF = 3.3           // ADC reference = the micro:bit supply
+    const BATT_CELLS = 4            // AA cells in series
+    const BATT_CAL = 1.0            // trim: multimeter pack volts / gauge pack volts
+    const BATT_MIN_VALID = 300      // raw reading below this = nothing wired: "--%"
+    // percentage at each cell voltage, 0.90 V .. 1.60 V in 0.05 V steps
+    // alkaline (Energizer E91-class curve at a ~100 mA load) and NiMH (flat 1.2 V plateau)
+    const BATT_ALK = hex`0001020509101b26323f4b565f6364`
+    const BATT_NIMH = hex`00000103060c234158616464646464`
+    let battNimh = false            // chemistry, chosen on the home screen (B button)
     let battPct = -1
-    let battRaw = -1
+    let battV = -1                  // smoothed cell voltage
     let battNext = 0
     let battStr = "--%"
+    let battWarned = false
+    let battMsgT = 0
 
-    function readBattery() {
+    function battCurve(v: number): number {
+        const tb = battNimh ? BATT_NIMH : BATT_ALK
+        const f = (v - 0.9) / 0.05
+        if (f <= 0) return tb[0]
+        if (f >= 14) return tb[14]
+        const i = Math.floor(f)
+        return tb[i] + (tb[i + 1] - tb[i]) * (f - i)
+    }
+
+    // one reading = 8 samples averaged; then smoothed, with hysteresis so the number
+    // never creeps upward from noise (it only rises by 5 or more, e.g. new batteries)
+    function readBattery(force: boolean) {
         const now = control.millis()
-        if (now < battNext) return
-        battNext = now + 1000                       // once a second is plenty
-        let raw = -1
+        if (!force && now < battNext) return
+        battNext = now + 1000
         const pin = pins.pinByCfg(BATT_PIN) as AnalogInPin
-        if (pin) raw = pin.analogRead()
-        if (raw < BATT_MIN_VALID) { battPct = -1; battStr = "--%"; return }
-        battRaw = battRaw < 0 ? raw : battRaw + (raw - battRaw) * 0.3   // smooth out noise
-        const p = clamp(Math.round((battRaw - BATT_EMPTY) * 100 / (BATT_FULL - BATT_EMPTY)), 0, 100)
-        if (p != battPct) { battPct = p; battStr = p + "%" }
+        if (!pin) return
+        let raw = 0
+        for (let i = 0; i < 8; i++) raw += pin.analogRead()
+        raw = raw / 8
+        if (raw < BATT_MIN_VALID) { battPct = -1; battV = -1; battStr = "--%"; return }
+        const v = raw * BATT_VREF / 1023 * BATT_DIV * BATT_CAL / BATT_CELLS
+        battV = battV < 0 ? v : battV + (v - battV) * 0.25
+        const p = clamp(Math.round(battCurve(battV)), 0, 100)
+        if (battPct < 0 || p < battPct || p >= battPct + 5) {
+            battPct = p
+            battStr = p + "%"
+        }
     }
 
     function drawBattery(s: Image) {
@@ -621,6 +767,8 @@ namespace OS {
             const c = battPct > 50 ? 7 : (battPct > 20 ? 5 : 2)
             if (w > 0) s.fillRect(x + 1, y + 1, w, 5, c)
         }
+        const low = battPct >= 0 && battPct <= 10
+        if (low && (control.millis() >> 9) % 2 == 0) s.fillRect(x + 1, y + 1, 11, 5, 2)   // blink when nearly flat
         s.print(battStr, x - 2 - battStr.length * 6, 3, battPct >= 0 && battPct <= 20 ? 2 : 1, image.font5)
     }
 
@@ -681,6 +829,17 @@ namespace OS {
         controller.right.onEvent(ControllerButtonEvent.Pressed, function () { homeMove(1) })
         controller.up.onEvent(ControllerButtonEvent.Pressed, function () { homeMove(-1) })
         controller.down.onEvent(ControllerButtonEvent.Pressed, function () { homeMove(1) })
+        battNimh = settings.exists("os_bat") && settings.readNumber("os_bat") == 1
+        readBattery(true)
+        controller.B.onEvent(ControllerButtonEvent.Pressed, function () {
+            if (!bootDone || launching >= 0) return
+            battNimh = !battNimh                      // battery type: alkaline / rechargeable
+            settings.writeNumber("os_bat", battNimh ? 1 : 0)
+            battPct = -1
+            readBattery(true)
+            battMsgT = t + 1.6
+            blip(660, 30)
+        })
         controller.A.onEvent(ControllerButtonEvent.Pressed, function () {
             if (!bootDone) { t = BOOT_T; return }
             if (launching < 0) {
@@ -695,7 +854,7 @@ namespace OS {
             last = now
             t += dt
             if (t >= BOOT_T) bootDone = true
-            readBattery()
+            readBattery(false)
             slide -= sgn(slide) * Math.min(Math.abs(slide), dt * 7)
             for (let i = 0; i < sx.length; i++) {
                 sx[i] -= sv[i] * dt
@@ -757,6 +916,11 @@ namespace OS {
             s.print(hs, 156 - hs.length * 6, 101, 5, image.font5)
             if (Math.floor(t * 2.5) % 2 == 0) { s.fillRect(x + 45, y + 67, 13, 8, 7); s.print("A", x + 49, y + 68, 15, image.font5) }
 
+            if (t < battMsgT) {
+                const m = battNimh ? "AA: RECHARGEABLE" : "AA: ALKALINE"
+                s.fillRect(158 - m.length * 6 - 4, 13, m.length * 6 + 6, 9, 8)
+                s.print(m, 158 - m.length * 6 - 1, 15, 5, image.font5)
+            }
             // launch transition: the card zooms to full screen
             if (launching >= 0) {
                 const k = Math.min(1, launching)
@@ -868,6 +1032,9 @@ namespace Pip {
     let world = 0
     let canDouble = false
     let flipT = 0
+    let boost = false               // spring launch: the jump-height cut is off until the peak
+    let coinsAt = 0                 // coins and score when the level started (restored on death)
+    let scoreAt = 0
     let bugImgs: Image[] = []       // hopper x2, bat x2, spiky x2
 
     // player
@@ -890,7 +1057,6 @@ namespace Pip {
     let level = 1
     let camX = 0
     let checkX = 0
-    let midX = 0
     let flagX = 0
     let state = 0      // 0 play, 1 dying, 2 level clear, 3 game over, 4 intro
     let stateT = 0
@@ -914,31 +1080,122 @@ namespace Pip {
     function wc(i: number): number { return OS.rd(WCOL, world * 10 + i) }
 
     function buildAssets() {
-        coin2 = OS.pic(["...55...", "..5445..", "..5455..", "..5455..", "..5455..", "..5455..", "..5445..", "...55..."])
+        coin2 = img`
+. . . 5 5 . . .
+. . 5 4 4 5 . .
+. . 5 4 5 5 . .
+. . 5 4 5 5 . .
+. . 5 4 5 5 . .
+. . 5 4 5 5 . .
+. . 5 4 4 5 . .
+. . . 5 5 . . .
+`
         const body = ["...44...", "..4444..", ".44441f4", ".4444444", ".7777744", ".441114.", "..4114.."]
         heroR = [
             OS.pic(body.concat(["..f..f.."])),
             OS.pic(body.concat(["..f...f."])),
             OS.pic(body.concat(["...ff..."])),
-            OS.pic(["...44...", "..4444..", ".44441f4", ".4444444", "77777744", ".441114.", ".f4114f.", "........"])
+            img`
+. . . 4 4 . . .
+. . 4 4 4 4 . .
+. 4 4 4 4 1 f 4
+. 4 4 4 4 4 4 4
+7 7 7 7 7 7 4 4
+. 4 4 1 1 1 4 .
+. f 4 1 1 4 f .
+. . . . . . . .
+`
         ]
         heroL = []
         for (const im of heroR) { const c = im.clone(); c.flipX(); heroL.push(c) }
         bugImg = [
-            OS.pic(["..aaaa..", ".aaaaaa.", "aa1aa1aa", "aafaafaa", "aaaaaaaa", ".f.ff.f."]),
-            OS.pic(["..aaaa..", ".aaaaaa.", "aa1aa1aa", "aafaafaa", "aaaaaaaa", "f..ff..f"])
+            img`
+. . a a a a . .
+. a a a a a a .
+a a 1 a a 1 a a
+a a f a a f a a
+a a a a a a a a
+. f . f f . f .
+`,
+            img`
+. . a a a a . .
+. a a a a a a .
+a a 1 a a 1 a a
+a a f a a f a a
+a a a a a a a a
+f . . f f . . f
+`
         ]
         bugImgs = [
-            OS.pic(["........", ".77..77.", "7f7777f7", "77777777", ".777777.", "7.7..7.7"]),
-            OS.pic([".77..77.", "7f7777f7", "77777777", ".777777.", "7......7", "........"]),
-            OS.pic(["c......c", "cc.cc.cc", ".cc22cc.", "..cccc..", "...cc...", "........"]),
-            OS.pic(["........", "...cc...", "ccc22ccc", "c.cccc.c", "...cc...", "........"]),
-            OS.pic([".1.1.1..", "1222221.", "2242422.", "22222222", "2222222.", ".f..f..."]),
-            OS.pic(["..1.1.1.", ".1222221", ".2242422", "22222222", ".2222222", "...f..f."])
+            img`
+. . . . . . . .
+. 7 7 . . 7 7 .
+7 f 7 7 7 7 f 7
+7 7 7 7 7 7 7 7
+. 7 7 7 7 7 7 .
+7 . 7 . . 7 . 7
+`,
+            img`
+. 7 7 . . 7 7 .
+7 f 7 7 7 7 f 7
+7 7 7 7 7 7 7 7
+. 7 7 7 7 7 7 .
+7 . . . . . . 7
+. . . . . . . .
+`,
+            img`
+c . . . . . . c
+c c . c c . c c
+. c c 2 2 c c .
+. . c c c c . .
+. . . c c . . .
+. . . . . . . .
+`,
+            img`
+. . . . . . . .
+. . . c c . . .
+c c c 2 2 c c c
+c . c c c c . c
+. . . c c . . .
+. . . . . . . .
+`,
+            img`
+. 1 . 1 . 1 . .
+1 2 2 2 2 2 1 .
+2 2 4 2 4 2 2 .
+2 2 2 2 2 2 2 2
+2 2 2 2 2 2 2 .
+. f . . f . . .
+`,
+            img`
+. . 1 . 1 . 1 .
+. 1 2 2 2 2 2 1
+. 2 2 4 2 4 2 2
+2 2 2 2 2 2 2 2
+. 2 2 2 2 2 2 2
+. . . f . . f .
+`
         ]
-        bugFlat = OS.pic(["aaaaaaaa", "a1aaaa1a", "ffffffff"])
-        heartImg = OS.pic([".22.22.", "2222222", "2222222", ".22222.", "..222..", "...2..."])
-        cloudImg = OS.pic(["....1111......", "..11111111.11.", ".1111111111111", "11111111111111", ".111111111111."])
+        bugFlat = img`
+a a a a a a a a
+a 1 a a a a 1 a
+f f f f f f f f
+`
+        heartImg = img`
+. 2 2 . 2 2 .
+2 2 2 2 2 2 2
+2 2 2 2 2 2 2
+. 2 2 2 2 2 .
+. . 2 2 2 . .
+. . . 2 . . .
+`
+        cloudImg = img`
+. . . . 1 1 1 1 . . . . . .
+. . 1 1 1 1 1 1 1 1 . 1 1 .
+. 1 1 1 1 1 1 1 1 1 1 1 1 1
+1 1 1 1 1 1 1 1 1 1 1 1 1 1
+. 1 1 1 1 1 1 1 1 1 1 1 1 .
+`
         for (let i = 0; i < 28; i++) parts.push(new Part())
     }
 
@@ -958,20 +1215,128 @@ namespace Pip {
         st.fill(blk)
         st.drawRect(0, 0, 8, 8, blkD)
         st.fillRect(1, 1, 5, 1, 1); st.fillRect(1, 1, 1, 5, 1)
-        const spring = OS.pic(["........", "........", "22222222", "2.1..1.2", ".e....e.", "..e..e..", ".e....e.", "bbbbbbbb"])
+        const spring = img`
+. . . . . . . .
+. . . . . . . .
+2 2 2 2 2 2 2 2
+2 . 1 . . 1 . 2
+. e . . . . e .
+. . e . . e . .
+. e . . . . e .
+b b b b b b b b
+`
         let deco: Image = null
-        if (world == 0) deco = OS.pic(["........", "........", "........", "..777...", ".77677..", "7777677.", "77777777", "77777777"])
-        else if (world == 1) deco = OS.pic(["...7....", "...77...", "7..77...", "77.77.7.", ".7777.7.", "...7777.", "...77...", "...77..."])
-        else if (world == 2) deco = OS.pic(["........", "........", "...9....", "..999...", "..919...", ".99999..", ".91999..", "9999999."])
-        else if (world == 3) deco = OS.pic(["...6....", "..666...", ".66666..", "..666...", ".66666..", "6666666.", "...e....", "...e...."])
-        else deco = OS.pic(["...4....", "..424...", "..424...", "...2....", "..eee...", "...e....", "...e....", "..eee..."])
+        if (world == 0) deco = img`
+. . . . . . . .
+. . . . . . . .
+. . . . . . . .
+. . 7 7 7 . . .
+. 7 7 6 7 7 . .
+7 7 7 7 6 7 7 .
+7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7
+`
+        else if (world == 1) deco = img`
+. . . 7 . . . .
+. . . 7 7 . . .
+7 . . 7 7 . . .
+7 7 . 7 7 . 7 .
+. 7 7 7 7 . 7 .
+. . . 7 7 7 7 .
+. . . 7 7 . . .
+. . . 7 7 . . .
+`
+        else if (world == 2) deco = img`
+. . . . . . . .
+. . . . . . . .
+. . . 9 . . . .
+. . 9 9 9 . . .
+. . 9 1 9 . . .
+. 9 9 9 9 9 . .
+. 9 1 9 9 9 . .
+9 9 9 9 9 9 9 .
+`
+        else if (world == 3) deco = img`
+. . . 6 . . . .
+. . 6 6 6 . . .
+. 6 6 6 6 6 . .
+. . 6 6 6 . . .
+. 6 6 6 6 6 . .
+6 6 6 6 6 6 6 .
+. . . e . . . .
+. . . e . . . .
+`
+        else deco = img`
+. . . 4 . . . .
+. . 4 2 4 . . .
+. . 4 2 4 . . .
+. . . 2 . . . .
+. . e e e . . .
+. . . e . . . .
+. . . e . . . .
+. . e e e . . .
+`
         tileImg = [null, g, d, st,
-            OS.pic(["44444444", "45555554", "45511554", "45111154", "45511554", "45555554", "45555554", "44444444"]),
-            OS.pic(["eeeeeeee", "edddddde", "edeeeede", "edeeeede", "edeeeede", "edeeeede", "edddddde", "eeeeeeee"]),
-            OS.pic(["........", "........", "..1...1.", "..1...1.", ".111.111", ".111.111", "11111111", "bbbbbbbb"]),
-            OS.pic(["..5555..", ".554455.", ".545555.", ".545555.", ".545555.", ".545555.", ".554455.", "..5555.."]),
-            OS.pic(["...1b...", "...1b...", "...1b...", "...1b...", "...1b...", "...1b...", "...1b...", "...1b..."]),
-            OS.pic(["...55...", "..5445..", "...1222.", "...12222", "...12222", "...1222.", "...122..", "...1b..."]),
+            img`
+4 4 4 4 4 4 4 4
+4 5 5 5 5 5 5 4
+4 5 5 1 1 5 5 4
+4 5 1 1 1 1 5 4
+4 5 5 1 1 5 5 4
+4 5 5 5 5 5 5 4
+4 5 5 5 5 5 5 4
+4 4 4 4 4 4 4 4
+`,
+            img`
+e e e e e e e e
+e d d d d d d e
+e d e e e e d e
+e d e e e e d e
+e d e e e e d e
+e d e e e e d e
+e d d d d d d e
+e e e e e e e e
+`,
+            img`
+. . . . . . . .
+. . . . . . . .
+. . 1 . . . 1 .
+. . 1 . . . 1 .
+. 1 1 1 . 1 1 1
+. 1 1 1 . 1 1 1
+1 1 1 1 1 1 1 1
+b b b b b b b b
+`,
+            img`
+. . 5 5 5 5 . .
+. 5 5 4 4 5 5 .
+. 5 4 5 5 5 5 .
+. 5 4 5 5 5 5 .
+. 5 4 5 5 5 5 .
+. 5 4 5 5 5 5 .
+. 5 5 4 4 5 5 .
+. . 5 5 5 5 . .
+`,
+            img`
+. . . 1 b . . .
+. . . 1 b . . .
+. . . 1 b . . .
+. . . 1 b . . .
+. . . 1 b . . .
+. . . 1 b . . .
+. . . 1 b . . .
+. . . 1 b . . .
+`,
+            img`
+. . . 5 5 . . .
+. . 5 4 4 5 . .
+. . . 1 2 2 2 .
+. . . 1 2 2 2 2
+. . . 1 2 2 2 2
+. . . 1 2 2 2 .
+. . . 1 2 2 . .
+. . . 1 b . . .
+`,
             deco, spring
         ]
         hillsFar = image.create(VW, 40)
@@ -990,7 +1355,13 @@ namespace Pip {
         if (world == 2) {                     // cave: stalactites hang from the top instead of clouds
             cloudImg = image.create(40, 20)
             for (let k = 0; k < 6; k++) { const x = k * 7 + 2; const h = 6 + (k * 5) % 12; for (let y = 0; y < h; y++) cloudImg.fillRect(x + (y >> 2), y, Math.max(1, 5 - (y >> 1)), 1, 12) }
-        } else cloudImg = OS.pic(["....1111......", "..11111111.11.", ".1111111111111", "11111111111111", ".111111111111."])
+        } else cloudImg = img`
+. . . . 1 1 1 1 . . . . . .
+. . 1 1 1 1 1 1 1 1 . 1 1 .
+. 1 1 1 1 1 1 1 1 1 1 1 1 1
+1 1 1 1 1 1 1 1 1 1 1 1 1 1
+. 1 1 1 1 1 1 1 1 1 1 1 1 .
+`
     }
 
     // ---------- level generation ----------
@@ -1101,8 +1472,6 @@ namespace Pip {
         flagX = LW - 9
         const gy = groundAt(flagX)
         for (let k = 1; k <= 7; k++) setT(flagX, gy - k, k == 7 ? T_FLAG : T_POLE)
-        midX = Math.floor(LW / 2) * TS
-        while (groundAt(Math.idiv(midX, TS)) >= LH) midX += TS
     }
 
     function spawnBug(tx: number, ty: number, hard: number) {
@@ -1235,7 +1604,7 @@ namespace Pip {
         y = 0
         for (let yy = 0; yy < LH; yy++) if (solidAt(x + 2, yy * TS)) { y = yy * TS - PH - 1; break }
         vx = 0; vy = 0; hp = 3; inv = 1
-        camX = Math.max(0, x - 60)
+        camX = Math.max(0, Math.min(LW * TS - VW, x - 60))
     }
 
     function startLevel() {
@@ -1243,6 +1612,13 @@ namespace Pip {
         buildWorldArt()
         scene.setBackgroundColor(wc(0))
         checkX = 3 * TS
+        coinsAt = coins
+        scoreAt = score
+        boost = false
+        canDouble = false
+        flipT = 0
+        onMP = -1
+        for (const p of parts) p.life = 0
         respawn()
         state = 4
         stateT = 1.6
@@ -1286,7 +1662,12 @@ namespace Pip {
                     state = 3
                     isNew = OS.submitScore(5, score)
                     best = OS.hiScore(5)
-                } else { respawn(); state = 0 }
+                } else {
+                    // a lost life restarts this level from its beginning, as it was
+                    coins = coinsAt
+                    score = scoreAt
+                    startLevel()
+                }
             }
             return
         }
@@ -1342,6 +1723,7 @@ namespace Pip {
         } else if (pressed && !onGround && coyote <= 0 && canDouble) {
             // double jump: a second, slightly weaker boost with a puff of air
             canDouble = false
+            boost = false
             vy = -JUMP_V * 0.92
             jumpBuf = 0
             flipT = 0.35
@@ -1349,7 +1731,8 @@ namespace Pip {
             OS.blip(780, 40)
         }
         if (flipT > 0) flipT -= dt
-        if (!jumpDown && vy < -JUMP_CUT) vy = -JUMP_CUT
+        if (vy >= 0) boost = false
+        if (!jumpDown && !boost && vy < -JUMP_CUT) vy = -JUMP_CUT
         vy = Math.min(MAX_FALL, vy + GRAV * dt)
 
         // ----- move with sub-steps (never more than 3px at once) -----
@@ -1362,7 +1745,8 @@ namespace Pip {
             moveX(mx / steps)
             moveY(my / steps)
         }
-        if (x < 0) { x = 0; vx = 0 }
+        // the screen's left edge is a wall: no going back
+        if (x < camX) { x = camX; if (vx < 0) vx = 0 }
 
         if (onGround && Math.abs(vx) > 1) animT += dt * Math.abs(vx) / 40
 
@@ -1384,7 +1768,18 @@ namespace Pip {
                 } else if (t == T_SPIKE) {
                     if (y + PH - 1 >= ty * TS + 3) hurt()
                 } else if (t == T_SPRING) {
-                    if (vy >= 0 && y + PH - 1 >= ty * TS + 2) { vy = -JUMP_V * 1.55; canDouble = true; bumpT = 0.15; bumpI = ty * LW + tx; OS.blip(900, 60) }
+                    if (vy >= 0 && y + PH - 1 >= ty * TS + 2) {
+                        y = ty * TS + 2 - PH
+                        vy = -JUMP_V * 1.55
+                        boost = true
+                        onGround = false
+                        coyote = 0
+                        jumpBuf = 0
+                        canDouble = true
+                        bumpT = 0.15; bumpI = ty * LW + tx
+                        dust(x + PW / 2, y + PH, 4)
+                        OS.blip(900, 60)
+                    }
                 } else if (t == T_POLE || t == T_FLAG) {
                     if (state == 0) {
                         state = 2
@@ -1394,12 +1789,12 @@ namespace Pip {
                     }
                 }
             }
-        if (x > midX && checkX < midX) { checkX = midX; OS.blip(900, 80) }
         if (y > LH * TS + 8) die()
 
         // ----- beetles -----
         for (let i = bugs.length - 1; i >= 0; i--) {
             const b = bugs[i]
+            if (b.x < camX - 24) { bugs.removeAt(i); continue }   // left behind the wall
             if (Math.abs(b.x - x) > 200) continue        // asleep off-screen
             if (b.dead) {
                 b.dead += dt
@@ -1446,9 +1841,9 @@ namespace Pip {
         if (inv > 0) inv -= dt
 
         // ----- camera: look ahead in the facing direction, eased -----
-        const target = x + facing * 22 - VW / 2
-        camX += (target - camX) * Math.min(1, dt * 5)
-        camX = Math.max(0, Math.min(LW * TS - VW, camX))
+        // ----- camera: eased look-ahead, but it only ever scrolls forward -----
+        const target = Math.max(0, Math.min(LW * TS - VW, x + 22 - VW / 2))
+        if (target > camX) camX += (target - camX) * Math.min(1, dt * 5)
     }
 
     // ---------- render ----------
@@ -1539,7 +1934,10 @@ namespace Pip {
             OS.center(t, "LIVES " + lives, 62, 11, image.font5)
         }
         if (state == 2) OS.center(t, "LEVEL CLEAR!", 40, Math.floor(stateT * 6) % 2 == 0 ? 5 : 1, image.font8)
-        if (state == 3) OS.endCard(t, "GAME OVER", score, best, isNew, 15, 1, 5)
+        if (state == 3) {
+            OS.endCard(t, "GAME OVER", score, best, isNew, 15, 1, 5)
+            OS.center(t, "RETRY = LEVEL " + level, 69, 5, image.font5)
+        }
     }
 
     export function start() {
@@ -1547,10 +1945,18 @@ namespace Pip {
         buildAssets()
         newGame(OS.loadState())
         OS.onSave(function () {
+            if (state == 1 || state == 3) return null          // not while dying
             OS.saveLabel = "LEVEL " + level
-            return [level, Math.max(0, lives), coins, score]
+            return [level, Math.max(0, lives), coinsAt, scoreAt]
         })
-        controller.A.onEvent(ControllerButtonEvent.Pressed, function () { if (state == 3) newGame(null) })
+        controller.A.onEvent(ControllerButtonEvent.Pressed, function () {
+            if (state != 3) return
+            // GAME OVER: try the same level again with fresh lives
+            lives = 3
+            coins = 0
+            score = 0
+            startLevel()
+        })
         controller.B.onEvent(ControllerButtonEvent.Pressed, function () { if (state == 3) OS.toMenu() })
         last = control.millis()
         game.onUpdate(update)
@@ -1559,21 +1965,36 @@ namespace Pip {
 
     // menu icon (drawn in the default palette; only the menu uses it)
     export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(9)
-        m.fillCircle(19, 4, 2, 1); m.fillCircle(17, 5, 2, 1)
-        m.fillRect(0, 18, 24, 6, 14); m.fillRect(0, 18, 24, 2, 7)
-        m.fillRect(14, 11, 8, 3, 13); m.drawRect(14, 11, 8, 3, 14)
-        m.fillCircle(17, 7, 2, 5); m.setPixel(17, 7, 4)
-        m.fillRect(4, 10, 6, 6, 4); m.fillRect(5, 9, 4, 1, 4)
-        m.setPixel(8, 11, 1); m.setPixel(9, 11, 15)
-        m.fillRect(4, 13, 6, 1, 7)
-        m.fillRect(5, 16, 1, 2, 15); m.fillRect(8, 16, 1, 2, 15)
-        return m
+        return img`
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 1 1 1 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 1 1 1 1 1 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 1 1 1 1 1 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 5 5 5 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 5 4 5 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 5 5 5 9 9 9 9 9
+9 9 9 9 9 4 4 4 4 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 4 4 4 4 4 4 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 4 4 4 4 1 f 9 9 9 9 e e e e e e e e 9 9
+9 9 9 9 4 4 4 4 4 4 9 9 9 9 e d d d d d d e 9 9
+9 9 9 9 7 7 7 7 7 7 9 9 9 9 e e e e e e e e 9 9
+9 9 9 9 4 4 4 4 4 4 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 4 4 4 4 4 4 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 f 9 9 f 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 f 9 9 f 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+e e e e e e e e e e e e e e e e e e e e e e e e
+e e e e e e e e e e e e e e e e e e e e e e e e
+e e e e e e e e e e e e e e e e e e e e e e e e
+e e e e e e e e e e e e e e e e e e e e e e e e
+        `
     }
 
     OS.register(5, "PIP'S QUEST", "Platformer, 5 worlds", "ACTION", start, icon,
-        "LEFT/RT=RUN;A / UP=JUMP (HOLD HIGH);JUMP AIR=DOUBLE JUMP;B HOLD=SPRINT;STOMP=BEETLE,HOP,BAT;SPIKY=DON'T STOMP!;HEAD BUMP=GEM BLOCKS;SPRING=SUPER BOUNCE;100 COINS=EXTRA LIFE;FLAG=LEVEL CLEAR")
+        "LEFT/RT=RUN;A / UP=JUMP (HOLD HIGH);JUMP AIR=DOUBLE JUMP;B HOLD=SPRINT;STOMP=BEETLE,HOP,BAT;SPIKY=DON'T STOMP!;HEAD BUMP=GEM BLOCKS;SPRING=SUPER BOUNCE;100 COINS=EXTRA LIFE;FLAG=LEVEL CLEAR;NO GOING BACK=SCREEN WALL;LOSE A LIFE=LEVEL RESTARTS")
 }
 
 // ============================================================
@@ -1586,6 +2007,9 @@ namespace Pip {
 //   meat. Getting hit knocks you back - mind the pits.
 //   Under the blood moon: odd stages end with the VAMPIRE LORD
 //   (teleports, fireballs, bat swarms), even stages with the NIGHT WYRM.
+//   STORY: the hunter KAEL climbs Count VORAS's castle to save his sister
+//   ELIN before the full moon turns her, helped by old OSWIN and SISTER
+//   MARA. Seven story stages with portrait dialogue, then ENDLESS NIGHT.
 //
 //  Tech: enemies and candles sleep until on screen; one shared pool for
 //  enemy projectiles; the night sky is pre-rendered once and the
@@ -1620,6 +2044,242 @@ namespace Night {
     const I_HOLY = 7
     const I_CROSS = 8
     const NP = 12
+
+    // ---- story art (generated by art/night_art.py) ----
+    const PORT: Image[] = [
+    img`
+        . . . . . . . . . f f f f f f . . . . . . . . .
+        . . . . . . . f f 4 4 4 4 4 4 f f . . . . . . .
+        . . . . . . f 4 4 4 4 4 4 4 4 4 4 f . . . . . .
+        . . . . . f 4 4 4 4 1 4 4 4 4 4 4 4 f . . . . .
+        . . . . f 4 4 4 4 4 4 4 4 4 4 4 4 4 4 f . . . .
+        . . . . f 4 4 4 4 4 4 4 4 4 4 4 4 4 4 f . . . .
+        . . . . f 4 4 4 4 4 4 4 4 4 4 4 4 4 4 f . . . .
+        . . . . f 4 4 4 4 4 4 4 4 4 4 4 4 4 4 f . . . .
+        . . . . f 4 4 4 6 4 4 4 4 4 4 6 4 4 4 f . . . .
+        . . . . f 4 4 4 5 5 5 6 6 6 5 5 4 4 4 f . . . .
+        . . . . f 4 4 4 6 6 6 6 6 6 6 6 6 6 7 f . . . .
+        . . . . f 6 6 6 6 1 a 6 6 6 a 1 6 6 7 f . . . .
+        . . . . f 6 6 6 6 1 a 6 6 6 a 1 6 6 7 f . . . .
+        . . . . f 7 7 6 6 3 6 6 6 6 6 6 6 7 7 f . . . .
+        . . . . . f f 6 3 3 6 6 7 6 6 6 7 f f . . . . .
+        . . . . . . f 7 3 6 6 6 6 6 6 6 7 f . . . . . .
+        . . . . . . . f 7 7 6 f f f 7 7 f . . . . . . .
+        . . . . . . f f f f 6 6 6 7 f f f f . . . . . .
+        . . . . . f 2 2 2 2 2 2 2 2 2 2 2 2 f . . . . .
+        . . . . . f 2 2 2 2 2 2 2 2 2 2 2 2 f . . . . .
+        . . . f f 7 2 2 2 2 2 2 2 2 2 2 2 2 7 f f . . .
+        . . f 7 7 7 7 7 7 7 7 7 7 7 2 2 2 2 7 7 7 f . .
+        . f 7 7 7 7 7 7 7 7 7 7 7 7 2 2 2 2 7 7 7 7 f .
+        f 3 3 3 3 3 3 3 3 3 3 3 3 3 2 2 2 2 3 3 3 3 3 f
+    `,
+    img`
+        . . . . . . . . . 9 9 9 9 9 9 . . . . . . . . .
+        . . . . . . . 9 9 f f f f f f 9 9 . . . . . . .
+        . . . . . . 9 f f f f f f f f f f 9 . . . . . .
+        . . . . . 9 f f f f f f f f f f f f 9 . . . . .
+        . . . . 9 1 1 1 1 1 1 1 1 1 1 1 1 1 1 9 . . . .
+        . . . . 9 1 1 1 1 1 1 1 1 1 1 1 1 1 1 9 . . . .
+        . . . 9 f f f 6 6 6 6 6 6 6 6 6 d f f f 9 . . .
+        . . . 9 f f 1 6 6 6 6 6 6 6 6 6 6 1 f f 9 . . .
+        . . . 9 f f 6 6 6 6 6 6 6 6 6 6 6 d f f 9 . . .
+        . . . 9 f f 6 6 6 6 6 6 6 6 6 6 6 6 f f 9 . . .
+        . . . 9 f 6 6 6 6 6 6 6 6 6 6 6 6 6 d f 9 . . .
+        . . . 9 f 6 6 6 6 1 b 6 6 6 b 1 6 6 d f 9 . . .
+        . . . 9 f 6 6 6 6 1 b 6 6 6 b 1 6 6 d f 9 . . .
+        . . . 9 f 6 6 6 6 6 6 6 6 6 6 6 6 6 d f 9 . . .
+        . . . . 9 f 1 6 6 6 6 6 d 6 6 6 d 1 f 9 . . . .
+        . . . . 9 f f 6 6 6 6 6 6 6 6 6 d f f 9 . . . .
+        . . . . . 9 f f 6 6 6 3 3 3 6 d f f 9 . . . . .
+        . . . . . . 9 f f 1 6 6 6 d 1 f f 9 . . . . . .
+        . . . . . . . 9 9 f f f f f f 9 9 . . . . . . .
+        . . . . . 9 9 9 f 1 1 4 4 1 1 f 9 9 9 . . . . .
+        . . . 9 9 f f f f 1 4 4 4 4 1 f f f f 9 9 . . .
+        . . 9 f f f f f f 1 1 4 4 1 1 f f f f f f 9 . .
+        . 9 f f f f f f f 1 1 4 4 1 1 f f f f f f f 9 .
+        . 9 9 9 9 9 9 9 9 1 1 1 1 1 1 9 9 9 9 9 9 9 9 .
+    `,
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . f f f f f f f f . . . . . . . .
+        . . . . . . f f f f f f f f f f f f . . . . . .
+        . . . . . f f f f f f f f f f f f f f . . . . .
+        . . . . . f f f f f f f f f f f f f f . . . . .
+        . . . . . f f f f f f f f f f f f f f . . . . .
+        . . . . . f f f f f f f f f f f f f f . . . . .
+        . . . . . f f 1 f f f f f f f f 1 f f . . . . .
+        . . . . . f f 1 1 1 1 1 1 1 1 1 1 f f . . . . .
+        . . . . . f f 1 f f f 1 1 1 f f f f f . . . . .
+        . . . . . f f 1 1 1 1 1 1 1 1 1 1 f f . . . . .
+        . f f . f 1 1 1 1 1 2 1 1 1 2 1 1 1 d f . f f .
+        f 3 3 f f 1 1 1 1 1 2 1 1 1 2 1 1 1 d f f 3 3 f
+        . f 3 3 f d d 1 1 1 1 1 1 1 1 1 1 d d f 3 3 f .
+        . f 2 3 3 f f 1 1 1 1 1 d 1 1 1 d f f 3 3 2 f .
+        f 2 2 2 2 3 f d 1 1 1 1 1 1 1 1 d f 3 2 2 2 2 f
+        f 2 2 2 2 2 2 f d d 1 3 3 3 d d f 2 2 2 2 2 2 f
+        f 2 2 2 2 2 2 f f f 1 d d d 1 f f 2 2 2 2 2 2 f
+        f 2 2 2 2 2 f . . . f f f f f . . f 2 2 2 2 2 f
+        f 2 2 2 2 f . . f f f c c f f f . . f 2 2 2 2 f
+        f 2 2 2 f f f f f f f c c f f f f f f f 2 2 2 f
+        2 2 2 f f f f f f f f f f f f f f f f f f 2 2 2
+        2 2 f f f f f f f f f f f f f f f f f f f f 2 2
+        2 b b b b b b b b b b b b b b b b b b b b b b 2
+    `,
+    img`
+        . . . . . . . . . f f f f f f . . . . . . . . .
+        . . . . . . . f f 4 4 4 4 4 4 f f . . . . . . .
+        . . . . . . f 4 4 4 4 4 4 4 4 4 4 f . . . . . .
+        . . . . . f 4 4 4 4 4 4 4 4 4 4 4 4 f . . . . .
+        . . . . f 4 4 4 4 4 4 4 4 4 4 4 4 4 4 f . . . .
+        . . . . f 4 4 4 4 4 4 4 4 4 4 4 4 4 4 f . . . .
+        . . . . f 4 4 4 4 4 4 4 4 4 4 4 4 4 4 f . . . .
+        . . . . f 4 4 4 4 4 4 4 4 4 4 4 4 4 4 f . . . .
+        . . . . f 4 4 6 6 4 4 4 4 4 4 6 6 4 4 f . . . .
+        . . . . f 4 4 6 6 6 6 6 6 6 6 6 6 4 4 f . . . .
+        . . . . f 4 4 6 6 6 6 6 6 6 6 6 6 4 4 f . . . .
+        . . . . f 4 4 6 6 1 a 6 6 6 a 1 6 4 4 f . . . .
+        . . . . f 4 4 6 6 1 a 6 6 6 a 1 6 4 4 f . . . .
+        . . . . f 4 4 6 6 6 6 6 6 6 6 6 6 4 4 f . . . .
+        . . . . f 4 4 6 6 6 6 6 d 6 6 6 d 4 4 f . . . .
+        . . . . f 4 4 6 6 6 6 6 6 6 6 6 d 4 4 f . . . .
+        . . . . f 4 4 4 6 2 2 2 2 2 6 d 4 4 4 f . . . .
+        . . . . f 4 4 4 4 4 6 6 6 d 4 4 4 4 4 f . . . .
+        . . . . f 4 4 4 4 4 4 4 4 4 4 4 4 4 4 f . . . .
+        . . . . f 4 4 4 4 4 4 4 4 4 4 4 4 4 4 f . . . .
+        . . . f f 4 4 4 4 4 4 4 4 4 4 4 4 4 4 f f . . .
+        . . f 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 f . .
+        . f 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 f .
+        f d d d d d d d d d d d d d d d d d d d d d d f
+    `,
+    img`
+        . . . . . . . f f 8 8 8 8 8 8 f f . . . . . . .
+        . . . . . . f 8 8 8 8 8 8 8 8 8 8 f . . . . . .
+        . . . . . f 8 8 8 8 8 8 8 8 8 8 8 8 f . . . . .
+        . . . . f 8 8 8 8 8 8 8 8 8 8 8 8 8 8 f . . . .
+        . . . f 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 9 f . . .
+        . . . f 8 8 8 8 8 8 6 6 6 6 8 8 8 8 8 9 f . . .
+        . . . f 8 8 8 8 6 6 6 6 6 6 6 6 8 8 8 8 f . . .
+        . . f 8 8 8 8 6 6 6 6 6 6 6 6 6 7 8 8 8 9 f . .
+        . . f 8 8 8 8 6 6 6 6 6 6 6 6 6 6 8 8 8 9 f . .
+        . . f 8 8 8 6 6 6 6 6 6 6 6 6 6 6 7 8 8 9 f . .
+        . . f 8 8 8 6 6 1 1 1 6 6 6 1 1 1 6 8 8 9 f . .
+        . . f 8 8 6 6 6 6 6 6 6 6 6 6 6 6 6 7 8 9 f . .
+        . . f 9 8 6 6 6 6 1 4 6 6 6 4 1 6 6 7 8 9 f . .
+        . . . f 8 6 6 6 6 1 4 6 6 6 4 1 6 6 7 9 f . . .
+        . . . f 8 6 6 6 6 6 6 6 6 6 6 6 6 6 7 9 f . . .
+        . . . f 9 8 8 6 6 6 6 6 7 6 6 6 7 8 8 9 f . . .
+        . . . . f 9 8 6 1 1 1 1 1 1 1 1 7 8 9 f . . . .
+        . . . . . f 9 8 1 1 1 1 1 1 1 1 8 9 f . . . . .
+        . . . . . . f 9 8 1 1 1 1 1 1 8 9 f . . . . . .
+        . . . . . f f f 9 1 1 1 1 1 1 9 f f f . . . . .
+        . . . f f 9 9 9 9 1 1 1 1 1 1 9 9 9 9 f f . . .
+        . . f 9 9 9 9 9 9 9 1 1 1 1 9 9 9 9 9 9 9 f . .
+        . f 9 9 9 9 9 9 9 9 9 1 1 9 9 9 9 9 9 9 9 9 f .
+        . f f f f f f f f f f f f f f f f f f f f f f .
+    `
+    ]
+    const NPC: Image[] = [
+    img`
+        . . f 8 8 8 8 f . . . .
+        . f 8 8 8 8 8 8 f . . .
+        . f 8 8 8 8 8 8 f . . .
+        . f 8 8 8 8 8 8 f . . .
+        . f 8 6 6 6 6 8 f . . .
+        . f 8 6 f 6 6 8 f f . .
+        . f 9 6 6 6 6 9 9 7 f .
+        . f 9 1 1 1 1 1 9 7 f .
+        . f 9 1 1 1 1 1 9 7 f .
+        . f 9 9 9 9 9 9 9 7 f .
+        . f 9 9 9 9 9 9 4 4 4 f
+        . f 9 9 9 9 9 9 4 1 4 f
+        . f 9 9 9 9 9 9 4 4 4 f
+        . f 9 9 9 9 9 9 4 4 4 f
+        . f 9 9 9 9 9 9 9 f f .
+        . . f f f f f f f . . .
+    `,
+    img`
+        . . 9 f f f f 9 . . . .
+        . 9 f f f f f f 9 . . .
+        . 9 f f f f f f 9 . . .
+        . 9 f 1 1 1 1 f 9 . . .
+        . 9 f 1 f 6 1 f 9 . . .
+        . 9 f 1 6 6 1 f 9 . . .
+        . 9 f 1 1 1 1 f 9 . . .
+        . 9 f f f f f f 9 . . .
+        . 9 f f 4 4 f f 9 . . .
+        . 9 f 4 4 4 4 f 9 . . .
+        . 9 f f 4 4 f f 9 . . .
+        9 f f f 4 4 f f f 9 . .
+        9 f f f f f f f f 9 . .
+        9 f f f f f f f f 9 . .
+        9 f f f f f f f f 9 . .
+        . 9 9 9 9 9 9 9 9 . . .
+    `
+    ]
+
+    // ---- story: KAEL climbs Count Voras's castle to save his sister ELIN (stages 1-7) ----
+    const NAMES = ["KAEL", "SISTER MARA", "COUNT VORAS", "ELIN", "OSWIN"]
+    const STORY_END = 7
+    let npcK = -1                   // the character standing at the stage start (0 Oswin, 1 Mara)
+    function story(lines: string[], done: () => void) { OS.story(lines, NAMES, PORT, [15, 2, 1, 4], done, null) }
+    function stageLines(): string[] {
+        if (stage == 1) return [
+            "4:YOU'RE THE HUNTER? GOOD. THE COUNT TOOK YOUR SISTER AT MOONRISE.",
+            "0:ELIN... WHERE IS SHE?",
+            "4:THE CASTLE ON THE HILL. UNDER THE BLOOD MOON, VORAS CANNOT DIE.",
+            "0:THEN I'LL FINISH WHAT HE STARTED."]
+        if (stage == 2) return [
+            "1:STOP, YOU'RE BLEEDING! I AM SISTER MARA, OF THE OLD CHAPEL.",
+            "1:HOLY WATER BURNS THEM FROM BELOW, AND THE CROSS RETURNS TO A TRUE HAND.",
+            "1:THEN THE NIGHT WYRM STANDS BETWEEN YOU. IT FEARS ONLY STEEL AND FIRE."]
+        if (stage == 3) return [
+            "3:(A WHISPER IN THE DARK) KAEL... I CAN HEAR YOU. THE MOON IS SO RED...",
+            "0:ELIN! HOLD ON - I'M COMING!"]
+        if (stage == 4) return [
+            "4:HUNTER! THE GRAVES ARE EMPTY. EVERY DEAD THING IN THE VALLEY IS RISING.",
+            "4:THE COUNT IS CALLING HIS ARMY. THE KNIGHTS WILL BE WAITING FOR YOU."]
+        if (stage == 5) return [
+            "1:KAEL, LISTEN TO ME. ELIN ISN'T SLEEPING. SHE IS BEING TURNED.",
+            "1:WHEN THE MOON IS FULL, HIS BITE WILL TAKE HER FOREVER. TWO MORE NIGHTS."]
+        if (stage == 6) return [
+            "3:KAEL... I CAN'T FEEL MY HANDS. THE BLOOD SINGS TO ME...",
+            "0:FIGHT IT, ELIN! REMEMBER HOME! I'M ALMOST THERE!"]
+        if (stage == 7) return [
+            "4:THE KEEP. VORAS WAITS ON THE HIGHEST STAIR, AND ELIN WITH HIM.",
+            "1:I WILL PRAY FOR YOU. NOW GO - THE MOON IS NEARLY FULL."]
+        if (stage == STORY_END + 1) return ["4:THE CASTLE STILL STANDS, HUNTER. THE NIGHT IS ENDLESS NOW... HOW FAR CAN YOU CLIMB?"]
+        return []
+    }
+    function bossLines(): string[] {
+        if (stage == 1) return [
+            "2:A HUNTER. HOW QUAINT. YOUR FATHER CAME THROUGH THAT GATE ONCE, TOO.",
+            "0:WHERE IS ELIN, VORAS?",
+            "2:SAFE. ASLEEP. SHE WILL WAKE AS MY BRIDE WHEN THE MOON IS FULL.",
+            "0:NOT WHILE I'M BREATHING."]
+        if (stage == 2) return ["0:SO THAT'S THE WYRM. HE KEEPS PETS NOW."]
+        if (stage == 3) return [
+            "2:STILL CLIMBING? ELIN CALLS YOUR NAME IN HER SLEEP. IT IS... TOUCHING.",
+            "0:SHE'LL CALL IT AWAKE, VORAS. WHEN YOU'RE DUST."]
+        if (stage == 4) return ["0:ANOTHER WYRM... THE COUNT IS AFRAID OF ME."]
+        if (stage == 5) return [
+            "2:YOUR FATHER STOOD WHERE YOU STAND. HE FELL. YOU WILL FALL.",
+            "0:MY FATHER DIDN'T HAVE SISTER MARA'S HOLY WATER."]
+        if (stage == 6) return ["0:THE LAST GUARD. THE KEEP IS RIGHT BEHIND IT."]
+        if (stage == 7) return [
+            "2:ENOUGH! TONIGHT THE MOON IS MINE - AND SO IS SHE.",
+            "3:KAEL... RUN... HE'S TOO STRONG...",
+            "0:FOR ELIN. FOR FATHER. THIS ENDS NOW, VORAS!"]
+        return []
+    }
+    function clearLines(): string[] {
+        if (stage == 1 || stage == 3 || stage == 5) return ["2:(FADING INTO MIST) YOU WOUND ONLY MY SHADOW... CLIMB HIGHER, LITTLE HUNTER."]
+        if (stage == STORY_END) return [
+            "2:IMPOSSIBLE... THE BLOOD MOON... FADES...",
+            "3:KAEL? KAEL! THE COLD IS GONE... I'M ME AGAIN!",
+            "0:I'VE GOT YOU. WE'RE GOING HOME.",
+            "4:BUT EVIL NEVER SLEEPS FOREVER. COME BACK WHEN THE NIGHT CALLS... ENDLESS NIGHT AWAITS."]
+        return []
+    }
 
     class Mob {
         kind: number; x: number; y: number; vx: number; vy: number; hp: number; t: number; cd: number
@@ -1703,20 +2363,6 @@ namespace Night {
     function rint(a: number, b: number): number { return a + Math.floor(rnd() * (b - a + 1)) }
 
     // ---------- art ----------
-    const HUP = [
-        "....444.....",
-        "...44444....",
-        "...4666.....",
-        "...66f6.....",
-        "....666.....",
-        "..237777....",
-        "..777777....",
-        "..77777766..",
-        "..7737777...",
-        "..7737777...",
-        "..77377.....",
-        "..777777...."]
-
     function flipAll(src: Image[]): Image[] {
         const out: Image[] = []
         for (const im of src) out.push(OS.flipped(im))
@@ -1725,110 +2371,241 @@ namespace Night {
 
     function buildArt() {
         tileImg = [null,
-            OS.pic(["88888888", "81111118", "89999998", "99999999", "89999899", "99993999", "99899999", "99999999"]),
-            OS.pic(["99999999", "9b999b99", "bbbbbbbb", "999b9999", "999b9939", "bbbbbbbb", "9b9999b9", "99999999"]),
-            OS.pic(["88888888", "81111189", "81888889", "81888889", "81888889", "81888889", "89999999", "99999999"]),
-            OS.pic(["88888888", "81111189", "818b8889", "818bb889", "8188b889", "81888b89", "89999999", "99999999"])
+            img`
+8 8 8 8 8 8 8 8
+8 1 1 1 1 1 1 8
+8 9 9 9 9 9 9 8
+9 9 9 9 9 9 9 9
+8 9 9 9 9 8 9 9
+9 9 9 9 3 9 9 9
+9 9 8 9 9 9 9 9
+9 9 9 9 9 9 9 9
+`,
+            img`
+9 9 9 9 9 9 9 9
+9 b 9 9 9 b 9 9
+b b b b b b b b
+9 9 9 b 9 9 9 9
+9 9 9 b 9 9 3 9
+b b b b b b b b
+9 b 9 9 9 9 b 9
+9 9 9 9 9 9 9 9
+`,
+            img`
+8 8 8 8 8 8 8 8
+8 1 1 1 1 1 8 9
+8 1 8 8 8 8 8 9
+8 1 8 8 8 8 8 9
+8 1 8 8 8 8 8 9
+8 1 8 8 8 8 8 9
+8 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9
+`,
+            img`
+8 8 8 8 8 8 8 8
+8 1 1 1 1 1 8 9
+8 1 8 b 8 8 8 9
+8 1 8 b b 8 8 9
+8 1 8 8 b 8 8 9
+8 1 8 8 8 b 8 9
+8 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9
+`
         ]
         heroR = [
-            OS.pic(HUP.concat(["..77..77....", "..77..77....", "..77..77....", "..99..99....", "..99..99....", ".999.999...."])),
-            OS.pic(HUP.concat(["..77...77...", ".77.....77..", ".77.....77..", ".99.....99..", "99.......99.", "9.........9."])),
-            OS.pic(HUP.concat(["...7777.....", "...777......", "...77.7.....", "...99.9.....", "...99.99....", "..999......."])),
-            OS.pic(HUP.concat(["..777777....", "..77..77....", "..999.99....", "...99.999...", "............", "............"])),
-            OS.pic(HUP.slice(0, 5).concat(HUP.slice(6, 11)).concat(["..99..99....", ".999.999...."]))
+            img`
+. . . . 4 4 4 . . . . .
+. . . 4 4 4 4 4 . . . .
+. . . 4 6 6 6 . . . . .
+. . . 6 6 f 6 . . . . .
+. . . . 6 6 6 . . . . .
+. . 2 3 7 7 7 7 . . . .
+. . 7 7 7 7 7 7 . . . .
+. . 7 7 7 7 7 7 6 6 . .
+. . 7 7 3 7 7 7 7 . . .
+. . 7 7 3 7 7 7 7 . . .
+. . 7 7 3 7 7 . . . . .
+. . 7 7 7 7 7 7 . . . .
+. . 7 7 . . 7 7 . . . .
+. . 7 7 . . 7 7 . . . .
+. . 7 7 . . 7 7 . . . .
+. . 9 9 . . 9 9 . . . .
+. . 9 9 . . 9 9 . . . .
+. 9 9 9 . 9 9 9 . . . .
+`,
+            img`
+. . . . 4 4 4 . . . . .
+. . . 4 4 4 4 4 . . . .
+. . . 4 6 6 6 . . . . .
+. . . 6 6 f 6 . . . . .
+. . . . 6 6 6 . . . . .
+. . 2 3 7 7 7 7 . . . .
+. . 7 7 7 7 7 7 . . . .
+. . 7 7 7 7 7 7 6 6 . .
+. . 7 7 3 7 7 7 7 . . .
+. . 7 7 3 7 7 7 7 . . .
+. . 7 7 3 7 7 . . . . .
+. . 7 7 7 7 7 7 . . . .
+. . 7 7 . . . 7 7 . . .
+. 7 7 . . . . . 7 7 . .
+. 7 7 . . . . . 7 7 . .
+. 9 9 . . . . . 9 9 . .
+9 9 . . . . . . . 9 9 .
+9 . . . . . . . . . 9 .
+`,
+            img`
+. . . . 4 4 4 . . . . .
+. . . 4 4 4 4 4 . . . .
+. . . 4 6 6 6 . . . . .
+. . . 6 6 f 6 . . . . .
+. . . . 6 6 6 . . . . .
+. . 2 3 7 7 7 7 . . . .
+. . 7 7 7 7 7 7 . . . .
+. . 7 7 7 7 7 7 6 6 . .
+. . 7 7 3 7 7 7 7 . . .
+. . 7 7 3 7 7 7 7 . . .
+. . 7 7 3 7 7 . . . . .
+. . 7 7 7 7 7 7 . . . .
+. . . 7 7 7 7 . . . . .
+. . . 7 7 7 . . . . . .
+. . . 7 7 . 7 . . . . .
+. . . 9 9 . 9 . . . . .
+. . . 9 9 . 9 9 . . . .
+. . 9 9 9 . . . . . . .
+`,
+            img`
+. . . . 4 4 4 . . . . .
+. . . 4 4 4 4 4 . . . .
+. . . 4 6 6 6 . . . . .
+. . . 6 6 f 6 . . . . .
+. . . . 6 6 6 . . . . .
+. . 2 3 7 7 7 7 . . . .
+. . 7 7 7 7 7 7 . . . .
+. . 7 7 7 7 7 7 6 6 . .
+. . 7 7 3 7 7 7 7 . . .
+. . 7 7 3 7 7 7 7 . . .
+. . 7 7 3 7 7 . . . . .
+. . 7 7 7 7 7 7 . . . .
+. . 7 7 7 7 7 7 . . . .
+. . 7 7 . . 7 7 . . . .
+. . 9 9 9 . 9 9 . . . .
+. . . 9 9 . 9 9 9 . . .
+. . . . . . . . . . . .
+. . . . . . . . . . . .
+`,
+            img`
+. . . . 4 4 4 . . . . .
+. . . 4 4 4 4 4 . . . .
+. . . 4 6 6 6 . . . . .
+. . . 6 6 f 6 . . . . .
+. . . . 6 6 6 . . . . .
+. . 7 7 7 7 7 7 . . . .
+. . 7 7 7 7 7 7 6 6 . .
+. . 7 7 3 7 7 7 7 . . .
+. . 7 7 3 7 7 7 7 . . .
+. . 7 7 3 7 7 . . . . .
+. . 9 9 . . 9 9 . . . .
+. 9 9 9 . 9 9 9 . . . .
+`
         ]
         heroL = flipAll(heroR)
-        ghoulImg = [OS.pic([
-            "..eee...",
-            ".eeeee..",
-            ".e2e2e..",
-            ".eeeee..",
-            "..e3e...",
-            ".aaaaa..",
-            "eaaaaae.",
-            "e.aaa.e.",
-            "e.aaa...",
-            "..aaa...",
-            "..a.a...",
-            "..a.a...",
-            ".aa.a...",
-            ".e..ee..",
-            "........",
-            "........"])]
+        ghoulImg = [img`
+. . e e e . . .
+. e e e e e . .
+. e 2 e 2 e . .
+. e e e e e . .
+. . e 3 e . . .
+. a a a a a . .
+e a a a a a e .
+e . a a a . e .
+e . a a a . . .
+. . a a a . . .
+. . a . a . . .
+. . a . a . . .
+. a a . a . . .
+. e . . e e . .
+. . . . . . . .
+. . . . . . . .
+`]
         ghoulImg.push(OS.flipped(ghoulImg[0]))
-        skelImg = [OS.pic([
-            "..ddd...",
-            ".ddddd..",
-            ".df2fd..",
-            ".ddddd..",
-            "..fdf...",
-            "...d....",
-            ".ddddd..",
-            "d.ddd.d.",
-            "d.ddd.d.",
-            "..ddd...",
-            "...d....",
-            "..ddd...",
-            "..d.d...",
-            "..d.d...",
-            ".dd.dd..",
-            "........"])]
+        skelImg = [img`
+. . d d d . . .
+. d d d d d . .
+. d f 2 f d . .
+. d d d d d . .
+. . f d f . . .
+. . . d . . . .
+. d d d d d . .
+d . d d d . d .
+d . d d d . d .
+. . d d d . . .
+. . . d . . . .
+. . d d d . . .
+. . d . d . . .
+. . d . d . . .
+. d d . d d . .
+. . . . . . . .
+`]
         skelImg.push(OS.flipped(skelImg[0]))
-        knightImg = OS.pic([
-            "...8888...",
-            "..888888..",
-            "..8f2f88..",
-            "..888888..",
-            "...8888...",
-            ".22888822.",
-            "8888888888",
-            "8899889988",
-            "8888888888",
-            "8.888888.8",
-            "8.889988.8",
-            "..888888..",
-            "..88..88..",
-            "..88..88..",
-            "..99..99..",
-            "..99..99..",
-            ".999..999.",
-            ".........."])
-        batImg = [OS.pic([
-            "b........b",
-            "bb..bb..bb",
-            ".bbbbbbbb.",
-            "..b2bb2b..",
-            "...bbbb...",
-            "....bb...."]), OS.pic([
-            "..........",
-            "....bb....",
-            ".bbbbbbbb.",
-            "bbb2bb2bbb",
-            "b..bbbb..b",
-            "....bb...."])]
-        lordImg = OS.pic([
-            ".....ff.......",
-            "....ffff......",
-            "....6666......",
-            "....2f2f......",
-            "....6666......",
-            ".ff..66..ff...",
-            "fff3ffff3fff..",
-            "ff33f22f33ff..",
-            "ff33f22f33ff..",
-            "ff33ffff33ff..",
-            "ff33ffff33ff..",
-            "ff33ffff33ff..",
-            "ff33ffff33ff..",
-            "ff33ffff33ff..",
-            "ff33ffff33ff..",
-            "ff3fffffff3f..",
-            "fff.ff.ff.fff.",
-            "ff..ff..ff..f.",
-            "....ff.ff.....",
-            "....99.99.....",
-            "...999.999....",
-            ".............."])
+        knightImg = img`
+. . . 8 8 8 8 . . .
+. . 8 8 8 8 8 8 . .
+. . 8 f 2 f 8 8 . .
+. . 8 8 8 8 8 8 . .
+. . . 8 8 8 8 . . .
+. 2 2 8 8 8 8 2 2 .
+8 8 8 8 8 8 8 8 8 8
+8 8 9 9 8 8 9 9 8 8
+8 8 8 8 8 8 8 8 8 8
+8 . 8 8 8 8 8 8 . 8
+8 . 8 8 9 9 8 8 . 8
+. . 8 8 8 8 8 8 . .
+. . 8 8 . . 8 8 . .
+. . 8 8 . . 8 8 . .
+. . 9 9 . . 9 9 . .
+. . 9 9 . . 9 9 . .
+. 9 9 9 . . 9 9 9 .
+. . . . . . . . . .
+`
+        batImg = [img`
+b . . . . . . . . b
+b b . . b b . . b b
+. b b b b b b b b .
+. . b 2 b b 2 b . .
+. . . b b b b . . .
+. . . . b b . . . .
+`, img`
+. . . . . . . . . .
+. . . . b b . . . .
+. b b b b b b b b .
+b b b 2 b b 2 b b b
+b . . b b b b . . b
+. . . . b b . . . .
+`]
+        lordImg = img`
+. . . . . f f . . . . . . .
+. . . . f f f f . . . . . .
+. . . . 6 6 6 6 . . . . . .
+. . . . 2 f 2 f . . . . . .
+. . . . 6 6 6 6 . . . . . .
+. f f . . 6 6 . . f f . . .
+f f f 3 f f f f 3 f f f . .
+f f 3 3 f 2 2 f 3 3 f f . .
+f f 3 3 f 2 2 f 3 3 f f . .
+f f 3 3 f f f f 3 3 f f . .
+f f 3 3 f f f f 3 3 f f . .
+f f 3 3 f f f f 3 3 f f . .
+f f 3 3 f f f f 3 3 f f . .
+f f 3 3 f f f f 3 3 f f . .
+f f 3 3 f f f f 3 3 f f . .
+f f 3 f f f f f f f 3 f . .
+f f f . f f . f f . f f f .
+f f . . f f . . f f . . f .
+. . . . f f . f f . . . . .
+. . . . 9 9 . 9 9 . . . . .
+. . . 9 9 9 . 9 9 9 . . . .
+. . . . . . . . . . . . . .
+`
         lordCast = lordImg.clone()
         lordCast.fillRect(0, 5, 3, 3, 0); lordCast.fillRect(10, 5, 3, 3, 0)
         lordCast.fillRect(0, 2, 3, 4, 15); lordCast.fillRect(10, 2, 3, 4, 15)
@@ -2084,7 +2861,7 @@ namespace Night {
         if (m.hp <= 0) {
             m.alive = false
             score += m.kind >= M_BOSS ? 3000 : (m.kind == M_KNIGHT ? 500 : (m.kind == M_SKEL || m.kind == M_WISP ? 300 : (m.kind == M_BAT ? 200 : 100)))
-            if (m.kind >= M_BOSS) { clearT = 3.5; music.bigCrash.play() }
+            if (m.kind >= M_BOSS) { clearT = 3.5; music.bigCrash.play(); story(clearLines(), null) }
             else if (Math.random() < 0.15) items.push(new Item(I_HEART, m.x, m.y - 6))
             music.smallCrash.play()
         } else if (m.kind == M_KNIGHT) m.x += face * 6
@@ -2248,6 +3025,7 @@ namespace Night {
             mobs.push(boss)
             music.siren.play()
             OS.toast(lord ? "THE VAMPIRE LORD" : "THE NIGHT WYRM")
+            story(bossLines(), null)
         }
     }
 
@@ -2481,6 +3259,8 @@ namespace Night {
             else if (qk[i] == 5) { for (let k = -6; k <= 6; k += 3) { const h = 4 + ((k + Math.idiv(control.millis(), 60)) & 3); t.fillRect(x + k, y - h, 2, h, k % 2 == 0 ? 2 : 4) } }
             else { const a = ql[i] * 16; const ca = Math.round(Math.cos(a) * 4); const sa = Math.round(Math.sin(a) * 4); t.drawLine(x - ca, y - sa, x + ca, y + sa, 4); t.drawLine(x + sa, y - ca, x - sa, y + ca, 4) }
         }
+        // story characters in the level: Oswin / Mara at the start, Elin chained in the final keep
+        if (npcK >= 0 && 44 - cx > -12) t.drawTransparentImage(NPC[npcK], 44 - cx, (LH - 2) * TS - 16)
         if (!(inv > 0 && Math.floor(inv * 16) % 2 == 0) && !over) drawHero(t, Math.floor(px) - cx, Math.floor(py))
 
         // HUD
@@ -2503,7 +3283,7 @@ namespace Night {
         else if (sub == 4) { t.fillRect(88, 2, 2, 8, 4); t.fillRect(86, 4, 6, 2, 4) }
         t.print("T" + Math.ceil(time), 98, 1, time < 60 ? 2 : 1, image.font5)
         t.print("" + score, 158 - ("" + score).length * 6, 1, 4, image.font5)
-        t.print("ST" + stage + " x" + Math.max(0, lives), 60, 7, 13, image.font5)
+        t.print((stage > STORY_END ? "EN" : "ST") + stage + " x" + Math.max(0, lives), 60, 7, 13, image.font5)
         if (clearT > 0) OS.center(t, "STAGE CLEAR", 40, Math.floor(clearT * 6) % 2 ? 4 : 1, image.font8)
         if (over) OS.endCard(t, "GAME OVER", score, best, isNew, 15, 1, 2)
     }
@@ -2522,6 +3302,8 @@ namespace Night {
         clearT = 0
         spawnT = 3
         for (let i = 0; i < NP; i++) ql[i] = 0
+        npcK = stage == 2 || stage == 5 || stage == 7 ? 1 : (stage <= STORY_END + 1 && stage != 3 && stage != 6 ? 0 : -1)
+        story(stageLines(), null)
     }
 
     function newGame() {
@@ -2557,40 +3339,57 @@ namespace Night {
     }
 
     export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(12)
-        m.fillCircle(18, 5, 4, 1); m.fillCircle(20, 4, 3, 12)
-        m.fillRect(0, 19, 24, 5, 15)
-        m.fillRect(2, 8, 3, 11, 15); m.fillRect(1, 6, 5, 3, 15)
-        m.fillRect(7, 11, 4, 5, 14); m.fillRect(7, 8, 4, 3, 13); m.fillRect(7, 7, 4, 2, 2)
-        m.fillRect(7, 16, 2, 3, 15); m.fillRect(9, 16, 2, 3, 15)
-        m.drawLine(11, 12, 21, 12, 14); m.fillRect(21, 11, 2, 2, 5)
-        m.fillRect(14, 15, 1, 4, 1); m.setPixel(14, 14, 5)
-        return m
+        return img`
+c c c c c c c c c c c c c c c c c c c c c c c c
+c c c c c c c c c c c c c c c c c c c c c c c c
+c c c c c c c c c c c c c c c c 1 1 c c c c c c
+c c c c c c c c c c c c c c c 1 1 1 c c c c c c
+c c c c c c c c c c c c c c c 1 1 1 c c c c c c
+c c c c c c c c c c c c c c c 1 1 1 c c c c c c
+c f f f f f c c c c c c c c c 1 1 1 c c c c c c
+c f f f f f c 2 2 2 2 c c c c 1 1 1 1 1 1 1 c c
+c f f f f f c 2 2 2 2 c c c c c 1 1 1 1 1 c c c
+c c f f f c c d d d d c c c c c c c c c c c c c
+c c f f f c c d d d d c c c c c c c c c c c c c
+c c f f f c c e e e e c c c c c c c c c c 5 5 c
+c c f f f c c e e e e e e e e e e e e e e 5 5 c
+c c f f f c c e e e e c c c c c c c c c c c c c
+c c f f f c c e e e e c c c 5 c c c c c c c c c
+c c f f f c c e e e e c c c 1 c c c c c c c c c
+c c f f f c c f f f f c c c 1 c c c c c c c c c
+c c f f f c c f f f f c c c 1 c c c c c c c c c
+c c f f f c c f f f f c c c 1 c c c c c c c c c
+f f f f f f f f f f f f f f f f f f f f f f f f
+f f f f f f f f f f f f f f f f f f f f f f f f
+f f f f f f f f f f f f f f f f f f f f f f f f
+f f f f f f f f f f f f f f f f f f f f f f f f
+f f f f f f f f f f f f f f f f f f f f f f f f
+        `
     }
 
     OS.register(9, "NIGHT HUNTER", "Vampire-hunting action", "GOTHIC", start, icon,
-        "LEFT/RT=WALK;DOWN=CROUCH;B=JUMP (FIXED ARC);A=CRACK THE WHIP;UP+A=SUB-WEAPON;SUB COST=1 HEART;DAGGER=FAST, STRAIGHT;AXE=HIGH ARC;WATER=FLOOR FLAMES;CROSS=COMES BACK;CANDLES=WHIP FOR ITEMS;CRACKS=HIDDEN MEAT")
+        "STORY=7 STAGES, A NEXT;B (TALK)=SKIP SCENE;LEFT/RT=WALK;DOWN=CROUCH;B=JUMP (FIXED ARC);A=CRACK THE WHIP;UP+A=SUB-WEAPON;SUB COST=1 HEART;DAGGER=FAST, STRAIGHT;AXE=HIGH ARC;WATER=FLOOR FLAMES;CROSS=COMES BACK;CANDLES=WHIP FOR ITEMS;CRACKS=HIDDEN MEAT")
 }
 
 // ============================================================
 //  GAME 11: CRYSTAL SAGA - turn-based fantasy RPG (Active Time Battle)
-//   MAP     D-pad walk, B party status. Four islands joined by ship:
-//           step onto a DOCK to sail. Win each island's dungeon to
-//           take its CRYSTAL; three crystals open the VOID TOWER.
-//           Day turns to night as you walk: night brings undead,
-//           more fights and better rewards. Inns reset to morning.
-//   TOWN    INN (heal + save point), SHOP (items, weapon and armour
-//           upgrades - every town sells a better tier).
-//   BATTLE  Gauges fill by speed; when a hero is ready pick a command
-//           with Up/Down, A confirm, B back. Time waits while you choose.
+//   STORY   The Void King is draining the crystals. Elder Alm sends Arin,
+//           Lyra and Bram after them: EARTH (Elm Isle cave), SUN (Sand
+//           Isle pyramid), FROST (Frost Isle ice cave). All three raise the
+//           Void Isle, whose seven-floor tower holds General Morg, the Void
+//           King and, behind him, the thing he serves: THE HOLLOW.
+//           Story scenes play with portraits; TALK in towns for hints.
+//   MAP     D-pad walk, B party status. Step onto a DOCK to sail (Captain
+//           Rey takes you to any isle you hold a crystal for). Day turns to
+//           night as you walk: night brings undead and better rewards.
+//   TOWN    INN (heal + save), SHOP (items, gear tiers), TALK.
+//   BATTLE  Gauges fill by speed; pick a command with Up/Down, A, B back.
 //           POISON drains HP each turn, SLEEP stops the gauge until hit.
-//   Party: ARIN knight (POWER, BLITZ), LYRA mage (FIRE, ICE, BOLT,
-//          QUAKE, FLARE), BRAM cleric (CURE, PURE, LIFE, CURA, HASTE).
 //
-//  Tech: islands and all game data are compact tables (34 monsters in
-//  hex buffers); day/night is one palette swap; battle sprites are
-//  small images plus primitives; popups and effects use fixed pools.
+//  Tech: island maps and 36 monsters are compact tables; monster, hero
+//  and portrait art are 4-bit img literals, monsters recoloured per
+//  species at battle start; battle backdrops are drawn once per fight;
+//  day/night is one palette swap; dialogue is the shared OS.talk box.
 // ============================================================
 namespace Saga {
     // four 24 x 18 islands, row by row
@@ -2608,7 +3407,7 @@ namespace Saga {
     const TOWN = ["ELM", "DUNE", "RIME", ""]
     const DUNG = ["CAVE", "PYRAMID", "ICE CAVE", "VOID TOWER"]
     const CRYS = ["EARTH", "SUN", "FROST"]
-    const DFLOORS = [3, 4, 4, 5]
+    const DFLOORS = [3, 4, 4, 7]
     const DXS = [1, 0, -1, 0]
     const DYS = [0, 1, 0, -1]
     const DAY = hex`000000ffffffff2121ff93c4ff8135fff609249ca378dc52003fad87f2ff8e2ec4a4839f5c406ce5cdc491463d000000`
@@ -2641,19 +3440,832 @@ namespace Saga {
     const A_COST = [0, 50, 200, 550]
     const W_ATK = [0, 3, 7, 12]
     const A_DEF = [0, 2, 5, 9]
-    // ---- foes (34): island sets of day x3, night x3, dungeon x3, boss ----
-    const F_NAME = ["SLIME", "BAT", "WOLF", "GHOUL", "WISP", "VAMP BAT", "GOBLIN", "CRAB", "GOLEM", "CAVE WYRM", "SCORPION", "SAND WORM", "VULTURE", "MUMMY", "SHADE", "COBRA", "SPHINX", "EVIL EYE", "GUARDIAN", "SAND TITAN", "YETI", "ICE BAT", "SNOW SLIME", "BANSHEE", "FROST WOLF", "WIGHT", "ICE GOLEM", "FROST EYE", "MAMMOTH", "FROST DRAKE", "VOID SPAWN", "DARK KNIGHT", "NIGHTMARE", "VOID KING"]
-    const F_HP = hex`160012001e0028001c001a002d0037006e0040013c00500032005a004600410082005a00aa00580296005a006e0078008c00a00004019600f0008403dc002c01f0004006`
-    const F_ATK = hex`08000a000c000d0006000c000f0010001600160012001400130015000a00140019000c001c001e001e001a0018000e0020001e00240012002800260028002e0016003000`
-    const F_DEF = hex`03000200040005000400030007000c0010000c000a00080006000a00080008000e000a00140010000e000a0010000c000e0010001a000e001400160016001e0014001a00`
-    const F_MAG = hex`00000000000000000e000000000000000000100000000000000000001400000000001800000016000000000000001c00000000000000200000001e001e00000028002a00`
-    const F_SPD = hex`05000c000a0006000b000d000800060004000900090006000e0006000b000c0009000a000500090009000f0007000c000c00080005000b0007000a000a0009000c000b00`
-    const F_EXP = hex`060007000a000e000e000c00100012002800c80018001c00180022002200200030002e003c0090013c0037003a0046004400480064005f006900bc02780096008c000000`
-    const F_GOLD = hex`0500060008000a000c000a000e0010001e0096001400180014001a001c001a002800280032002c012d0028002a00370032003700460046004b0090015a006e0064000000`
-    const F_WEAK = hex`0100030001000100020001000200030003000200020002000300010001000200020003000300020001000100010001000100010001000100010001000300030002000000`
-    const F_KIND = hex`0000010002000a000500010003000400060007000900000001000a000500090002000b0006000800020001000000050002000a0006000b0002000700000003000b000800`
-    const F_COL = hex`07000a000d00070009000200070002000d00060004000d000e000d000c00070005000a0005000400010009000100030009000900090009000b0009000c000f000c000a00`
-    const F_STAT = hex`0000000000000100000001000000000000000000010000000000020000000100000002000000000000000000000002000000010000000200000000000100000002000000`
+    // ---- foes (36): island sets of day x3, night x3, dungeon x3, boss (void: 4); then MORG, THE HOLLOW ----
+    const F_NAME = ["SLIME", "BAT", "WOLF", "GHOUL", "WISP", "VAMP BAT", "GOBLIN", "CRAB", "GOLEM", "CAVE WYRM", "SCORPION", "SAND WORM", "VULTURE", "MUMMY", "SHADE", "COBRA", "SPHINX", "EVIL EYE", "GUARDIAN", "SAND TITAN", "YETI", "ICE BAT", "SNOW SLIME", "BANSHEE", "FROST WOLF", "WIGHT", "ICE GOLEM", "FROST EYE", "MAMMOTH", "FROST DRAKE", "VOID SPAWN", "DARK KNIGHT", "NIGHTMARE", "VOID KING", "GENERAL MORG", "THE HOLLOW"]
+    const F_HP = hex`160012001e0028001c001a002d0037006e0040013c00500032005a004600410082005a00aa00580296005a006e0078008c00a00004019600f0008403040154011801d007dc05280a`
+    const F_ATK = hex`08000a000c000d0006000c000f0010001600160012001400130015000a00140019000c001c001e001e001a0018000e0020001e0024001200280026002e0034001a00340036002800`
+    const F_DEF = hex`03000200040005000400030007000c0010000c000a00080006000a00080008000e000a00140010000e000a0010000c000e0010001a000e00140016001800200016001c001e001a00`
+    const F_MAG = hex`00000000000000000e000000000000000000100000000000000000001400000000001800000016000000000000001c00000000000000200000001e00220000002c002e0000003400`
+    const F_SPD = hex`05000c000a0006000b000d000800060004000900090006000e0006000b000c0009000a000500090009000f0007000c000c00080005000b0007000a000a0009000c000b000a000c00`
+    const F_EXP = hex`060007000a000e000e000c00100012002800c80018001c00180022002200200030002e003c0090013c0037003a0046004400480064005f006900bc02a000be00b400000084030000`
+    const F_GOLD = hex`0500060008000a000c000a000e0010001e0096001400180014001a001c001a002800280032002c012d0028002a00370032003700460046004b0090016e00820078000000f4010000`
+    const F_WEAK = hex`010003000100010002000100020003000300020002000200030001000100020002000300030002000100010001000100010001000100010001000100030003000200000003000300`
+    const F_KIND = hex`0000010002000a000500010003000400060007000900000001000a000500090002000b0006000800020001000000050002000a0006000b0002000700000003000b00080003000b00`
+    const F_COL = hex`07000a000d00070009000200070002000d00060004000d000e000d000c00070005000a0005000400010009000100030009000900090009000b0009000c000f000c000a000b000c00`
+    const F_STAT = hex`000000000000010000000100000000000000000001000000000002000000010000000200000000000000000000000200000001000000020000000000010000000200000000000200`
+
+    // ---- art (generated by art/gen_saga.py) ----
+    const FOE_ART: Image[] = [
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . f f f f f f . . . . . . . . .
+        . . . . . . . . f 3 3 3 3 3 3 f . . . . . . . .
+        . . . . . . . f 3 3 3 3 3 3 3 3 f . . . . . . .
+        . . . . . . f 3 3 3 3 3 3 3 3 3 6 f . . . . . .
+        . . . . . f 3 1 1 3 3 3 3 3 3 3 6 6 f . . . . .
+        . . . . f 3 1 1 1 1 3 3 3 3 3 3 3 6 6 f . . . .
+        . . . . f 3 1 1 1 1 3 3 3 3 3 3 3 3 6 f . . . .
+        . . . . f 3 3 1 1 3 3 3 3 3 3 3 3 3 3 f . . . .
+        . . . f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 f . . .
+        . . f 3 3 3 3 3 3 1 f 3 3 3 3 1 f 3 3 6 6 f . .
+        . f 3 3 3 3 3 3 3 f f 3 3 3 3 f f 3 3 6 6 6 f .
+        . f 3 3 3 3 3 3 3 f f 3 3 3 3 f f 3 3 6 6 6 f .
+        . f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 6 f .
+        . f 3 3 3 3 3 3 3 f 3 3 3 3 3 f 3 3 3 6 6 6 f .
+        . f 3 3 3 3 3 3 3 3 f f f f f 3 3 3 3 6 6 6 f .
+        . f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 6 f .
+        . f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 6 f .
+        f 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 f .
+        f 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 f .
+        f 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 f . .
+        . f f f f f f f f f f f f f f f f f f f f . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . f . . . . . . . f . . . . f . . . . . . . f .
+        f 6 f f . . . . f 6 f . . f 6 f . . . . f f 6 f
+        . f 3 3 f . . . f 3 f . . f 6 f . . . f 3 6 f .
+        . f 3 3 3 f f . f 3 3 f f 3 6 f . f f 3 3 6 f .
+        . f 6 3 3 3 3 f f 3 3 3 3 3 3 f f 3 3 3 3 6 f .
+        . . f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 f . .
+        . . f 6 6 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 . .
+        . f 3 3 6 6 6 3 3 3 3 3 3 3 3 3 3 3 6 6 6 3 f .
+        f 3 3 6 6 3 6 6 6 3 5 3 3 3 5 3 6 6 6 6 6 3 3 f
+        6 6 6 f f 6 6 6 6 6 2 3 3 3 2 6 6 6 6 6 f 6 6 6
+        f f f . . f 3 6 6 6 3 3 3 3 3 6 6 6 f . . f f f
+        . . . . . f 6 3 6 3 3 3 3 3 3 6 3 6 f . . . . .
+        . . . . . . f 6 f 6 3 1 3 1 6 f 6 f . . . . . .
+        . . . . . . . f . f 6 1 6 1 f . f . . . . . . .
+        . . . . . . . . . . f f f f . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . f . . f . . . . .
+        . . . . . . . . . . . . . . f 6 f f 6 f . . . .
+        . . . . . . . . . . . . . . f 6 f f 6 f . . . .
+        f . . . . . . . . . . . . f 3 3 f f 6 6 f . . .
+        6 f . . . . . . . . . . . f 3 3 3 3 3 6 f . . .
+        6 3 f . . . . . . . . . . f 3 3 3 3 3 6 f . . .
+        f 6 3 f . . . . . . . . f 3 3 3 3 3 3 3 6 f . .
+        f 6 6 3 f f f f f f f f f 3 3 3 3 3 2 5 3 f f .
+        . f 6 3 3 3 3 6 6 6 6 6 6 3 3 3 3 3 3 3 3 6 6 f
+        . . f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 6 6 f
+        . f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 6 6 6 f
+        . f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 1 1 1 1 1
+        . f 6 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 f . 1 . 1 .
+        . f 6 6 3 3 3 3 3 3 3 3 3 3 3 6 6 6 f . . . . .
+        . . f 6 3 3 6 3 3 6 6 6 6 3 3 6 6 f . . . . . .
+        . . . f 3 3 6 3 3 6 6 6 6 6 6 f 6 6 f . . . . .
+        . . . f 6 6 f 6 6 f f f f 6 6 f 6 6 f . . . . .
+        . . . f 6 6 f 6 6 f . . f 6 6 f 6 6 f . . . . .
+        . . . f 6 6 f 6 6 f . . f 6 6 f 6 6 f . . . . .
+        . . . f 6 6 f 6 6 f . . f 6 6 f 6 6 f . . . . .
+        . . . f f f f f f f . . f f f f f f f . . . . .
+        . . . . f f . f f . . . . f f . f f . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . . . . . . f f f .
+        . . . . . . . . . f f f f . . . . . . f e e e f
+        . f . . . . . f f 3 3 3 3 f f . . . f e e 4 e e
+        f 6 f f . . f 3 3 3 3 3 3 3 6 f . . f e e e e e
+        . f 6 6 f . f 3 3 3 3 3 3 3 3 f . f 6 e e e e d
+        . . f 6 6 f 3 3 3 3 3 3 3 3 3 3 f 6 6 f e e e f
+        . . . f 6 6 3 3 3 5 5 3 3 5 5 3 6 6 f f e e f .
+        . . . . f 6 6 3 3 5 f 3 3 5 f 6 6 f f e e e f .
+        . . . . . f 6 3 3 3 3 3 3 3 6 6 f . f e e e f .
+        . . . . . . f 3 3 3 3 3 3 3 6 f . . f e e f . .
+        . . . . . . f 3 3 f f f f f 3 f . f e e e f . .
+        . . . . . f f 3 3 3 1 3 1 3 3 3 f f e e e f . .
+        . . . . f 3 3 3 3 3 3 3 3 3 3 3 6 6 e e f . . .
+        . . . . f 3 3 3 3 3 3 3 3 3 3 3 6 6 e e f . . .
+        . . . . f 3 3 3 3 3 3 3 3 3 3 3 6 e e e f . . .
+        . . . . f 3 3 3 3 3 3 3 3 3 3 3 6 e e f . . . .
+        . . . . f 6 6 4 4 4 4 4 4 4 4 4 6 e e f . . . .
+        . . . . f 6 6 e e e e e e e e e f f f . . . . .
+        . . . . . f f e e e e e e e e e f . . . . . . .
+        . . . . . . . f 3 6 6 f 3 6 6 f . . . . . . . .
+        . . . . . . . f 3 6 6 f 3 6 6 f . . . . . . . .
+        . . . . . . . f 6 6 6 f 6 6 6 f . . . . . . . .
+        . . . . . . . f 6 6 6 f 6 6 6 f . . . . . . . .
+        . . . . . . . . f f f . f f f . . . . . . . . .
+    `,
+    img`
+        . . . . . . . . . . . f f . . . . . . . . . . .
+        . . . . . . . . . . f 3 6 f . . . . . . . . . .
+        . . . . . . . . . . f 3 3 f . . . . . . . . . .
+        . . . . . . . . . f 3 3 3 6 f . . . . . . . . .
+        . . . . . f . . f 3 3 3 3 3 6 f . . f . . . . .
+        . . . . f 3 f . f 3 3 3 3 3 3 f . f 6 f . . . .
+        . . . . f 3 3 f 3 3 3 3 3 3 3 3 f 6 6 f . . . .
+        . . . . f 3 3 3 3 3 3 3 3 3 3 3 3 6 6 f . . . .
+        . . . . f 3 3 3 3 3 3 3 3 3 3 3 3 6 6 f . . . .
+        . . . f f 3 3 3 3 3 3 3 3 3 3 3 3 3 6 f f . . .
+        . . f 3 f 3 3 3 3 3 5 5 5 5 3 3 3 3 3 f 6 f . .
+        . . f 3 3 3 3 3 5 5 5 5 5 5 5 5 3 3 3 6 6 f . .
+        . . f 6 3 3 3 3 5 5 5 5 5 5 5 5 3 3 3 6 6 f . .
+        . . f 6 3 3 3 5 5 5 1 1 1 1 5 5 5 3 3 6 6 f . .
+        . . . f 3 3 3 5 5 1 1 1 1 1 1 5 5 3 6 6 f . . .
+        . . . f 3 3 3 5 5 1 f 1 1 f 1 5 5 3 6 6 f . . .
+        . . . f 6 3 3 5 5 1 f 1 1 f 1 5 5 3 6 6 f . . .
+        . . . f 6 6 3 3 5 1 1 1 1 1 1 5 3 3 6 6 f . . .
+        . . . . f 6 6 6 5 5 1 1 1 1 5 5 6 6 6 f . . . .
+        . . . . . f 6 6 6 6 5 5 5 5 6 6 6 6 f . . . . .
+        . . . . . . f f 6 6 6 3 3 6 6 6 f f . . . . . .
+        . . . . . . . . f f 6 6 6 6 f f . . . . . . . .
+        . . . . . . . . . . f 6 6 f . . . . . . . . . .
+        . . . . . . . . . . . f f . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . . . . f f f f f f . . . . . . . . .
+        . . . . . . . f f 3 3 3 3 3 3 f f . . . . . . .
+        . . . . . . f 3 3 3 3 3 3 3 3 3 3 f . . . . . .
+        . . . . . f 3 3 3 3 3 3 3 3 3 3 3 6 f . . . . .
+        . . . . f 3 3 3 3 3 3 3 3 3 3 3 3 3 6 f . . . .
+        . . . . f 3 3 3 3 3 3 3 3 3 3 3 3 3 6 f . . . .
+        . . . f 3 3 3 3 f f 3 3 3 3 f f 3 3 6 6 f . . .
+        . . . f 3 3 3 f f f f 3 3 f f f f 3 6 6 f . . .
+        . . . f 3 3 3 f f f f 3 3 f f f f 3 6 6 f . . .
+        . . . f 3 3 3 f f 2 f 3 3 f f 2 f 3 3 6 f . . .
+        . . . f 3 3 3 f f f f 3 3 f f f f 3 3 3 f . . .
+        . . f 3 3 3 3 3 f f 3 3 3 3 f f 3 3 3 3 3 f . .
+        . f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 f .
+        f 3 3 6 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 3 6 f
+        6 3 6 6 3 3 3 3 3 3 f f f f 3 3 3 3 3 3 6 6 6 6
+        6 6 6 f 3 3 3 3 3 3 f f f f 3 3 3 3 6 6 f 6 6 6
+        f 6 f f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 f f 6 f
+        . f . f 6 3 3 6 6 3 3 6 6 3 3 6 6 3 6 6 f f f f
+        . . . f 6 3 3 6 6 6 6 6 6 3 3 6 6 6 6 6 6 3 6 6
+        . . . . f 6 6 f f 6 6 f f 6 6 f f 6 6 f f 6 6 f
+        . . . . f 6 6 f . f f . f 6 6 f . f f . f 6 6 f
+        . . . . f 6 6 f . . . . f 6 6 f . . . . f 6 6 f
+        . . . . . f f . . . . . . f f . . . . . . f f .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . . . f f f f f f f f . . . . . . . .
+        . . . . . . . f 3 3 3 3 3 3 6 6 f . . . . . . .
+        . . . . . . . f 3 3 3 3 3 3 6 6 f . . . . . . .
+        . . . . . . . f 3 5 2 3 3 5 2 6 f . . . . . . .
+        . . . . . f f f 3 2 2 3 3 2 2 3 f f f . . . . .
+        f f f f f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 f f f f f
+        3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6
+        3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 3 3 3 3 3 3 6 6
+        3 3 3 3 3 3 3 6 3 3 3 3 3 3 3 6 6 3 3 3 3 3 6 6
+        3 3 6 3 3 3 3 3 6 3 3 5 5 3 3 3 6 3 3 3 6 3 6 6
+        3 3 6 3 3 3 3 3 6 6 5 5 5 5 3 3 6 6 3 3 6 3 6 6
+        3 3 6 6 3 3 3 3 3 6 5 5 1 5 3 3 3 6 3 3 3 6 6 6
+        3 3 3 6 3 3 3 3 3 3 6 5 5 3 3 3 3 3 3 3 3 6 6 6
+        3 3 3 6 3 3 3 3 3 3 6 3 3 3 3 3 3 3 3 3 3 3 6 6
+        3 3 3 3 3 3 3 3 3 6 3 3 3 3 3 3 3 3 3 3 3 3 6 6
+        6 6 6 6 6 3 3 3 3 6 3 3 3 3 3 3 3 3 3 6 6 6 6 6
+        6 6 6 6 6 6 3 3 3 3 3 6 6 3 3 3 3 3 6 6 6 6 6 6
+        f f f f f 6 3 3 3 3 3 6 6 3 3 3 3 6 6 f f f f f
+        . . . . . f 3 3 3 6 6 f f 3 3 3 6 6 f . . . . .
+        . . . . . f 3 3 3 6 6 f f 3 3 3 6 6 f . . . . .
+        . . . . . f 3 3 3 6 6 f f 3 3 3 6 6 f . . . . .
+        . . . . . f 6 6 6 6 6 f f 6 6 6 6 6 f . . . . .
+        . . . . . f 6 6 6 6 6 f f 6 6 6 6 6 f . . . . .
+        . . . . . . f f f f f . . f f f f f . . . . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . . . . . f . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . f f . . f 6 f . d . . d . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . f 6 6 f . . f 3 f . . f 6 f . . . .
+        . . . . . . . . . . . . . . . . . . . f f f 6 6 6 f . . f 6 3 f f 3 6 6 f . . .
+        . . . . . . . . . . . . . . . . . . f 3 6 6 6 6 6 f . . f 6 3 3 f 3 6 6 f . . .
+        . . . . . . . . . . . . . . . . . . f 3 6 6 6 6 6 6 f . . f 3 3 3 3 3 6 f . . .
+        . . . . . . . . . . . . . . . . . f 3 6 6 6 6 6 6 6 f . f 3 3 3 3 3 3 3 f . . .
+        . . . . . . . . . . . . . . . . f 3 3 6 3 6 6 6 6 6 f f 3 3 3 3 3 3 3 3 3 f . .
+        . . . . . . . . . . . . . . . . f 3 3 6 3 6 6 6 6 6 6 3 3 3 3 3 3 3 3 3 3 3 f .
+        . . . . . . . . . . . . . . . f 3 3 6 6 3 6 3 6 6 6 3 3 3 3 3 3 3 3 2 5 3 3 6 f
+        . . . . . . . . . . . . . . . f 3 3 6 3 3 6 3 6 6 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6
+        . . . . . . . . . . . . . . f 3 3 3 6 3 6 3 3 6 3 3 6 3 3 3 3 3 3 3 3 3 3 3 6 6
+        . . . . . . . . . . . . . . f 3 3 6 6 3 6 3 6 3 3 6 3 3 3 3 3 3 3 3 3 3 3 6 6 6
+        . . . . . . . . . . . . . f 3 3 3 6 3 6 3 3 6 3 6 6 3 3 3 3 3 3 3 6 6 6 1 1 1 1
+        . . . . . . . . . . . . f 3 3 3 3 6 3 6 3 6 3 6 6 3 3 3 3 3 3 3 6 6 6 6 6 1 . 1
+        . . . . . . . . . . . . f 3 3 3 6 6 6 6 3 6 3 6 3 3 3 3 3 3 3 6 6 6 6 6 f . . .
+        . . . . . . . . . . . f 6 6 3 3 6 3 6 3 6 3 6 3 3 3 3 3 3 3 6 6 6 6 6 f . . . .
+        . . . . . . . . . . . . f 6 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 6 6 6 f . . . . .
+        . f . . . . . . . . . f f f 3 3 3 3 3 3 3 3 3 6 3 3 3 3 3 6 6 6 6 f . . . . . .
+        f 3 f . . . . . . . f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 6 6 f . . . . . . .
+        f 3 3 f f . . . f f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 f f . . . . . . . .
+        f 3 3 3 3 f . f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 f . . . . . . . . . .
+        f 3 3 3 3 3 f f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 f . . . . . . . . . .
+        f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 f . . . . . . . . . .
+        3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 f . . . . . . . . . .
+        3 3 3 3 3 3 3 6 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 f . . . . . . . . . .
+        3 3 3 3 3 3 3 6 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 f . . . . . . . . . .
+        6 6 6 3 3 6 6 f 6 6 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 f . . . . . . . . . . .
+        6 6 6 6 6 6 6 f 6 6 6 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 f . . . . . . . . . . .
+        f f f 6 6 6 f . f f 6 3 5 3 3 5 3 3 5 3 3 5 3 3 5 6 f f . . . . . . . . . . . .
+        . . . f f f . . . . f 3 3 3 3 6 3 3 3 3 6 6 3 3 6 6 f . . . . . . . . . . . . .
+        . . . . . . . . . . f 3 3 3 3 6 3 3 3 3 6 6 3 3 6 6 f . . . . . . . . . . . . .
+        . . . . . . . . . . f 3 3 6 6 f 3 3 6 6 f f 3 3 6 6 f . . . . . . . . . . . . .
+        . . . . . . . . . . f 3 3 6 6 f 3 3 6 6 f f 3 3 6 6 f . . . . . . . . . . . . .
+        . . . . . . . . . . f 3 3 6 6 f 3 3 6 6 f f 3 3 6 6 f . . . . . . . . . . . . .
+        . . . . . . . . . . f 6 6 6 6 f 6 6 6 6 f f 6 6 6 6 f . . . . . . . . . . . . .
+        . . . . . . . . . . f 1 1 1 1 f 1 1 1 1 f f 1 1 1 1 f . . . . . . . . . . . . .
+        . . . . . . . . . . . f f f f . f f f f . . f f f f . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . . . . . . . . f 5 f f 5 5 f f 5 f f 5 5 f f 5 f . . . . . . . . . .
+        . . . . . . . . . . . . . f 5 f f 5 5 f f 5 f f 5 5 f f 5 f . . . . . . . . . .
+        . . . . . . . . . . . . f 5 5 5 5 5 5 5 2 5 5 5 5 5 5 5 5 5 f . . . . . . . . .
+        . . . . . . . . . . . . f 5 5 5 5 5 5 5 5 5 5 5 5 5 5 f f f . . . . . . . . . .
+        . . . . . . . . . . . . . f f 3 3 3 3 3 3 3 3 3 6 f f . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . f 3 3 3 3 3 3 3 3 3 6 f . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . f 3 3 3 3 3 3 3 3 3 3 6 6 f . . . . . . . . . . . . .
+        . . . . . . . . . . . . . f 3 3 5 2 2 3 3 3 5 2 2 6 f . . . . . . . . . . . . .
+        . . . . . . . . . . . . . f 6 3 2 2 2 3 3 3 2 2 2 6 f . . . . . . . . . . . . .
+        . . . . . . . . . . . . . f 6 3 3 3 3 3 3 3 3 3 6 6 f . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . f 3 3 3 3 3 3 3 3 3 6 f . . . . . . . . . . . . . .
+        . . . . . . . . . . . f f f f 3 3 f f f f f f f 3 f f f f . . . . . . . . . . .
+        . . . . f f f f f f f b b b b b b b b b b b b b b b b b b f f f f f f f . . . .
+        . . . f b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b f . . .
+        . . . f b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b f . . .
+        . . . f b b b b b b b 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 b b b b b b b f . . .
+        . . . f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 2 2 2 2 3 3 3 3 3 3 3 3 3 3 3 3 6 6 f . . .
+        . . . f 3 3 3 3 3 3 3 3 3 3 3 3 3 2 2 2 2 2 2 3 3 3 3 3 3 3 3 3 3 3 6 6 f . . .
+        . . . f 3 3 3 3 3 3 3 3 3 3 3 3 2 2 5 5 5 5 2 2 3 3 3 3 3 3 3 3 3 3 6 6 f . . .
+        . . . f 3 3 3 3 3 3 3 3 3 3 3 3 2 2 5 5 1 5 2 2 3 3 3 3 3 3 3 3 3 3 6 6 f . . .
+        . . . f 3 3 3 3 3 3 3 3 3 3 3 3 2 2 5 5 5 5 2 2 3 3 3 3 3 3 3 3 3 3 6 6 f . . .
+        . . . f 3 3 3 3 3 3 3 3 3 3 3 3 2 2 5 5 5 5 2 2 3 3 3 3 3 3 3 3 3 3 6 6 f . . .
+        . . . f 3 3 3 3 3 3 3 3 3 3 3 3 3 2 2 2 2 2 2 3 3 3 3 3 3 3 3 3 3 3 6 6 f . . .
+        . . . f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 2 2 2 2 3 3 3 3 3 3 3 3 3 3 3 3 6 6 f . . .
+        . . . f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 f . . .
+        . . . f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 f . . .
+        . . . f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 f . . .
+        . . f f 3 3 3 3 3 3 3 e e e e e e e 5 5 5 5 e e e e e e e 3 3 3 3 3 3 3 f f . .
+        . f 3 3 3 3 3 3 3 3 3 e e e e e e e 5 5 5 5 e e e e e e e 3 3 3 3 3 3 3 6 6 f .
+        . f 3 3 3 3 3 3 3 3 3 6 3 3 3 3 3 3 6 6 6 6 3 3 3 3 3 3 6 3 3 3 3 3 3 3 6 6 f .
+        . f 3 3 3 3 3 3 3 6 6 f 3 3 3 3 6 6 f f f f 3 3 3 3 6 6 f 3 3 3 3 3 3 3 6 6 f .
+        . f 6 6 6 6 6 6 6 6 6 f 3 3 3 3 6 6 f . . f 3 3 3 3 6 6 f 6 6 6 6 6 6 6 6 6 f .
+        . f 6 6 6 6 6 6 6 6 6 f 3 3 3 3 6 6 f . . f 3 3 3 3 6 6 f 6 6 6 6 6 6 6 6 6 f .
+        . . f f f f f f f f f f 3 3 3 3 6 6 f . . f 3 3 3 3 6 6 f f f f f f f f f f . .
+        . . . . . . . . . . . f 3 3 3 3 6 6 f . . f 3 3 3 3 6 6 f . . . . . . . . . . .
+        . . . . . . . . . . . f 3 3 3 3 6 6 f . . f 3 3 3 3 6 6 f . . . . . . . . . . .
+        . . . . . . . . . . . f 3 3 3 3 6 6 f . . f 3 3 3 3 6 6 f . . . . . . . . . . .
+        . . . . . . . . . . . f 6 6 6 6 6 6 f . . f 6 6 6 6 6 6 f . . . . . . . . . . .
+        . . . . . . . . . . . f 6 6 6 6 6 6 f . . f 6 6 6 6 6 6 f . . . . . . . . . . .
+        . . . . . . . . . . . . f f f f f f . . . . f f f f f f . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . f f f . . . . . . . . . . . . . . .
+        . . . . f f 3 3 3 f . . . . . . . . . . . . . .
+        . . f f 3 3 3 3 3 6 2 . . . . . . . . . . . . .
+        . f 3 3 3 3 6 6 6 6 f . . . . . . . . . . . . .
+        . f 3 3 3 6 f f f f . . . . . . . . . . . . . .
+        f 3 3 3 3 6 f . . . . . . . . . . . . . . . . .
+        f 3 3 3 6 f . . . . . . . . . . . . . . . . . .
+        f 3 3 3 6 f . . . . . . . . . . . . . . . . . .
+        f 3 3 6 f . . . . . . . . . . . . . . . . . . f
+        f 3 3 6 f . . . . . . . . . . . . . . . . . f 6
+        f 3 3 3 f . . . . . . . . . . . . . . . . f 3 6
+        f 3 3 3 6 f . . . . . . . . . . f f f f f 3 6 f
+        f 6 3 3 3 f f f f f f f f f f f 3 3 3 3 3 3 6 f
+        . f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 f
+        . f 3 3 3 3 6 3 3 3 6 3 3 6 3 3 6 3 3 2 5 3 3 6
+        . f 6 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 6
+        . . f 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 f f f
+        . . f 6 3 3 3 3 3 3 3 3 3 3 3 3 3 3 6 6 f . . .
+        . . . f 6 6 3 3 6 3 3 6 3 3 6 3 3 6 f f . . . .
+        . . . . f f 3 6 f 3 6 f 3 6 f 3 6 f . . . . . .
+        . . . . . f 6 f f 6 f f 6 f f 6 f . . . . . . .
+        . . . . f 3 6 f 3 6 f 3 6 f 3 6 f . . . . . . .
+        . . . . f 6 f f 6 f f 6 f f 6 f . . . . . . . .
+        . . . . . f . . f . . f . . f . . . . . . . . .
+    `,
+    img`
+        . . . . . . . . f f f f f f . . . . . . . . . .
+        . . . . . . . f 3 3 3 3 3 3 f . . . . . . . . .
+        . . . . . . f 3 3 3 3 3 3 3 3 f . . . . . . . .
+        . . . . . . f 3 3 3 3 3 3 3 3 f . . . . . . b .
+        . . . . . . f 3 2 f 3 3 2 f 3 f . . . . . . b 1
+        . . . . . . f 3 f f 3 3 f f 3 f . . . . . b . 1
+        . . . . . . f 3 3 3 3 3 3 3 3 f . . . . . b 1 .
+        . . . . . . f 3 3 3 3 f 3 3 3 f . . . . . b 1 .
+        . . . . . . . f 3 3 3 3 3 3 f . . . . . b b 1 .
+        . . . . . . . f 3 f f f f f f . . . . . b 1 . .
+        . . . . . . . f f f 3 3 f f f f . . . . b 1 . .
+        . . . . . . f 3 3 3 3 3 3 3 3 3 f . . b b 1 . .
+        . . . . . f 3 3 f f 3 3 f f f f 3 f . b 1 . . .
+        . . . . . f 3 3 3 3 3 3 3 3 3 f 3 f . b 1 . . .
+        . . . . f 3 3 f f f 3 3 f f f . f 3 f b 1 . . .
+        . . . . f 3 f 3 3 3 3 3 3 3 3 f e e e e e . . .
+        . . . f 3 3 f f f f 3 3 f f f . . f b 1 . . . .
+        . . . f 3 f . . f f 3 3 f f . . . . f . . . . .
+        . . . . f . . f 3 3 3 3 3 3 f . . . . . . . . .
+        . . . . . . . . f f 3 f 3 f . . . . . . . . . .
+        . . . . . . . . f 3 3 f 3 3 f . . . . . . . . .
+        . . . . . . . . f 3 f . f 3 f . . . . . . . . .
+        . . . . . . . f 3 3 f . f 3 3 f . . . . . . . .
+        . . . . . . . f 3 f . . . f 3 f . . . . . . . .
+    `,
+    img`
+        . . . . . . . . f f f f f f f f . . . . . . . .
+        . . . . . . f f 3 3 3 3 3 3 3 3 f f . . . . . .
+        . . . . . f 3 3 3 3 3 3 3 3 3 3 3 3 f . . . . .
+        . . . . f 3 3 3 3 1 1 1 1 1 1 3 3 3 6 f . . . .
+        . . . f 3 3 3 3 1 1 1 1 1 1 1 1 3 3 3 6 f . . .
+        . . . f 3 3 3 1 1 1 1 1 1 1 1 1 1 2 3 6 f . . .
+        . . f 3 3 3 2 1 1 1 1 1 1 1 1 1 2 1 3 6 6 f . .
+        . . f 3 3 1 1 2 2 1 1 3 3 3 3 1 2 1 1 6 6 f . .
+        . . f 3 3 1 1 1 1 2 3 3 f f 3 3 1 1 1 6 6 f . .
+        . . f 3 3 1 1 1 1 1 3 f 1 f f 3 1 1 1 6 6 f . .
+        . . f 3 3 1 1 1 1 1 3 f f f f 3 1 1 1 6 6 f . .
+        . . f 3 3 1 1 1 1 1 3 3 f f 3 3 1 1 1 6 6 f . .
+        . . f 6 3 1 1 1 1 2 1 3 3 3 3 2 1 1 1 6 6 f . .
+        . . f 6 3 3 1 2 2 1 1 1 1 1 1 1 2 2 3 6 6 f . .
+        . . . f 6 3 2 1 1 1 1 1 1 1 1 1 1 3 2 6 f . . .
+        . . . f 6 6 3 3 1 1 1 1 1 1 1 1 3 3 6 6 f . . .
+        . . . . f 6 6 6 3 1 1 1 1 1 1 3 3 6 6 f f . . .
+        . . . f 6 f 6 6 3 6 6 6 3 6 6 6 6 6 f f 6 f . .
+        . . . f 6 f f f 3 6 6 6 3 6 6 6 6 f . f 6 f . .
+        . . . f 6 f . f 6 f f f 6 f f f 6 f . f 6 f . .
+        . . f 6 6 f . f 6 6 f 6 6 f . f 6 6 f 6 6 f . .
+        . . f 6 f . . . f 6 f 6 f . . . f 6 f 6 f . . .
+        . . f 6 f . . . f 6 f 6 f . . . f 6 f 6 f . . .
+        . . f 6 f . . . f 6 f 6 f . . . f 6 f 6 f . . .
+    `
+    ]
+    const PORT: Image[] = [
+    img`
+        . . . . . . . . . f f f f f f . . . . . . . . .
+        . . . . . . . f f e e e e e e f f . . . . . . .
+        . . . . . . f e e e e e e e e e e f . . . . . .
+        . . . . . f e e e 4 e e e 4 e e e e f . . . . .
+        . . . . f e e e e e e e e e e e e e e f . . . .
+        . . . . f e e e e e e e e e e e e e e f . . . .
+        . . . . f e e e e e e e e e e e e e e f . . . .
+        . . . . f e e e e e e e e e e e e e e f . . . .
+        . . . . f e e e d e e e e e e d e e e f . . . .
+        . . . . f e e e e e e d d d e e e d f . . . . .
+        . . . . f e e e d d d d d d d d d d b f . . . .
+        . . . . f d d d d 1 f d d d f 1 d d b f . . . .
+        . . . . f d d d d 1 f d d d 2 1 d d b f . . . .
+        . . . . f b b d d d d d d d d 2 d b b f . . . .
+        . . . . . f f d d d d d b d d 2 b f f . . . . .
+        . . . . . . f b d d d d d d d d 2 f . . . . . .
+        . . . . . . . f b b d f f f b b f . . . . . . .
+        . . . . . . f f f f d d d b f f f f . . . . . .
+        . . . . . f 9 9 9 9 9 9 9 9 9 9 9 9 f . . . . .
+        . . . . . f 9 9 9 9 b b b b 9 9 9 9 f . . . . .
+        . . . f f 8 8 8 8 8 b b b b 8 8 8 8 8 f f . . .
+        . . f 8 8 8 8 8 8 8 b b b b 8 8 8 8 8 8 8 f . .
+        . f 8 8 8 8 8 8 8 8 b b b b 8 8 8 8 8 8 8 8 f .
+        f c c c c c c c c c b b b b c c c c c c c c c f
+    `,
+    img`
+        . . . . . . . . f a a a a a a f . . . . . . . .
+        . . . . . . . f a a a a a a a 5 f . . . . . . .
+        . . . . . . f a a a a a a a a a 5 f . . . . . .
+        . . . . . f a a a a a a a a a a a a f . . . . .
+        . . . . f a a a a a a a a a a a a a a f . . . .
+        . . . f a a a a a a a a a a a a a a a a f . . .
+        . . f a a a a a a a a a a a a a a a a a a f . .
+        . f c c c c c c c c c c c c c c c c c c c c f .
+        . f c c c c c c c c c c c c c c c c c c c c f .
+        . . f f 4 4 4 4 4 4 4 d d d d d d 4 4 4 f f . .
+        . . . f 4 4 4 4 4 4 4 d d d d d d 4 4 4 f . . .
+        . . . f 4 4 4 d d 1 7 d d d 7 1 d 4 4 4 f . . .
+        . . . f 4 4 4 d d 1 7 d d d 7 1 d 4 4 4 f . . .
+        . . . f 4 4 4 d d d d d d d d d d 4 4 4 f . . .
+        . . . f 4 4 4 d d d d d b d d d b 4 4 4 f . . .
+        . . . f 4 4 4 d d d d d d d d d b 4 4 4 f . . .
+        . . . f 4 4 4 4 d d d 2 2 2 d b 4 4 4 4 f . . .
+        . . . f 4 4 4 4 4 4 d d d b 4 4 4 4 4 4 f . . .
+        . . . f 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 f . . .
+        . . . f 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 f . . .
+        . . . f f a a a a a 5 5 5 5 a a a a a f f . . .
+        . . f a a a a a a a a 5 5 a a a a a a a a f . .
+        . f a a a a a a a a a a a a a a a a a a a a f .
+        f c c c c c c c c c c c c c c c c c c c c c c f
+    `,
+    img`
+        . . . . . . . . . f f f f f f . . . . . . . . .
+        . . . . . . . f f 1 1 1 1 1 1 f f . . . . . . .
+        . . . . . . f 1 1 1 1 1 1 1 1 1 1 f . . . . . .
+        . . . . . f 1 1 1 1 1 1 1 1 1 1 1 1 f . . . . .
+        . . . . f 1 1 1 1 1 e e e e 1 1 1 1 b f . . . .
+        . . . . f 1 1 1 e e e e e e e e 1 1 1 f . . . .
+        . . . f 1 1 1 e e e e e e e e e c 1 1 b f . . .
+        . . . f 1 1 1 e e e e e e e e e e 1 1 b f . . .
+        . . . f 1 1 e e e e e e e e e e e c 1 b f . . .
+        . . . f 1 1 e e f f f e e e f f f e 1 b f . . .
+        . . . f 1 e e e e e e e e e e e e e c b f . . .
+        . . . f b e e e e 1 f e e e f 1 e e c b f . . .
+        . . . . f e e e e 1 f e e e f 1 e e c f . . . .
+        . . . . f c e e e e e e e e e e e e c f . . . .
+        . . . . . f b e f f f f f f f f c b f . . . . .
+        . . . . . . f f f f e e e e e f f f . . . . . .
+        . . . . . . . f f f f 3 3 3 f f f . . . . . . .
+        . . . . . . . f f f f f f f f f f . . . . . . .
+        . . . . . . . . f f f f f f f f . . . . . . . .
+        . . . . . f f f 1 b 5 5 5 5 1 1 f f f . . . . .
+        . . . f f 1 1 b 5 5 5 5 5 5 5 5 1 1 1 f f . . .
+        . . f 1 1 1 1 1 5 5 5 5 5 5 5 5 1 1 1 1 1 f . .
+        . f 1 1 1 1 1 1 1 b 5 5 5 5 1 1 1 1 1 1 1 b f .
+        f b b b b b b b b b 5 5 5 5 b b b b b b b b b f
+    `,
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . f f f f f f . . . . . . . . .
+        . . . . . . . f f b b b b b b f f . . . . . . .
+        . . . . . . f b b b b b b b b b b f . . . . . .
+        . . . . . f b b b b b b b b b b b b f . . . . .
+        . . . . . f b b b b b b b b b b b b f . . . . .
+        . . . . . . f b b b b b b b b b b f . . . . . .
+        . . . . . . f 1 d b b b b b b d d 1 f . . . . .
+        . . . . . f d d d d d d d d d d d b f . . . . .
+        . . . . . f d d 1 1 1 d d d 1 1 1 d f . . . . .
+        . . . . f d d d d d d d d d d d d d b f . . . .
+        . . . . f d d d d 1 f d d d f 1 d d b f . . . .
+        . . . . f d d d d 1 f d d d f 1 d d b f . . . .
+        . . . . f b b d d d d d d d d d d b b f . . . .
+        . . . . . f f 1 1 1 1 1 1 1 1 1 1 f f . . . . .
+        . . . . . . f 1 1 1 1 1 1 1 1 1 1 f . . . . . .
+        . . . . . . . f 1 1 1 f f f 1 1 f . . . . . . .
+        . . . . . . . f 1 1 1 1 1 1 1 1 f . . . . . . .
+        . . . . . . . f 1 1 1 1 1 1 1 1 f . . . . . . .
+        . . . . . f f f 1 1 1 1 1 1 1 1 f f f . . . . .
+        . . . f f 7 7 7 7 1 1 1 1 1 1 7 7 7 7 f f . . .
+        . . f 7 7 7 7 7 7 1 1 1 1 1 1 7 7 7 7 7 7 f . .
+        . f 7 7 7 7 7 7 7 7 1 1 1 1 7 7 7 7 7 7 7 7 f .
+        f 6 6 6 6 6 6 6 6 6 6 1 1 6 6 6 6 6 6 6 6 6 6 f
+    `,
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . f f f f . . . . . . . . . .
+        . . . . . . . f f f f f f f f f f . . . . . . .
+        . . . . . f f f f f f f 1 f f f f f f . . . . .
+        . . . . f f f f f f f f f f f f f f f f . . . .
+        . . . f f f f f f f f f f f f f f f f f f . . .
+        . . f f 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 f f . .
+        . . . f 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 f . . .
+        . . . . f f 4 f f 4 4 4 4 4 4 4 4 e f f . . . .
+        . . . . . f 4 4 f f f f 4 4 f f f 4 f . . . . .
+        . . . . f 4 4 4 4 4 4 f f f f f f 4 e f . . . .
+        . . . . f 4 4 4 4 1 f 4 4 f f f f f e f . . . .
+        . . . . f 4 4 4 4 1 f 4 4 f f f f f f . . . . .
+        . . . . f e e 4 4 4 4 4 4 4 4 4 4 e e f . . . .
+        . . . . . f f 4 4 e e e e e e 4 e f f . . . . .
+        . . . . . . f e e e e e e e e e e f . . . . . .
+        . . . . . . . f e e e f f f e e f . . . . . . .
+        . . . . . . . . f e e e e e e f . . . . . . . .
+        . . . . . . . . f f 1 1 1 1 f f . . . . . . . .
+        . . . . . f f f 2 2 1 1 1 1 2 2 f f f . . . . .
+        . . . f f 2 2 2 2 2 1 1 1 1 2 2 2 2 2 f f . . .
+        . . f 2 2 2 2 2 2 2 1 1 1 1 2 2 2 2 2 2 2 f . .
+        . f 2 2 2 2 2 2 2 2 1 1 1 1 2 2 2 2 2 2 2 2 f .
+        f e e e e e e e e e 1 1 1 1 e e e e e e e e e f
+    `,
+    img`
+        . f a f . . . . . . . . . . . . . . . . f a f .
+        . . f a f f . . . . . . . . . . . . f f a f . .
+        . . f a a a f . . . f f f f . . . f a a a f . .
+        . . . f a a a f f f c c a c f f f a a a f . . .
+        . . . f a a a f c c c c a c c c f a a a f . . .
+        . . . . f a f c c c c c a c c c c f a f . . . .
+        . . . . . f c c c c c c a c c c c f f . . . . .
+        . . . . . f c c c c c c a c c c c c f . . . . .
+        . . . . f c c c c c c c a c c c c c f . . . . .
+        . . . . f c c c c c c c c c c c c c f . . . . .
+        . . . . f c c f f f f f f f f f f c f . . . . .
+        . . . . f c c f 2 5 f f f f 2 5 f c f . . . . .
+        . . . . f c c f f f f f f f f f f c f . . . . .
+        . . . . f c c c c c c c c c c c c c f . . . . .
+        . . . . f a c c c c c c c c c c c f a f . . . .
+        . . . f a a c c c f f f f f f c c f a a f . . .
+        . . f a a a a f c c f c f c f c f a a a a f . .
+        . f a a a a a f f f c c c c f f f a a a a a f .
+        f a a a a a a a f f c c c c f f a a a a a a a f
+        . f f f a a a a c c c c c c c c a a a a f f f .
+        . . . f f c c c c c c c c c c c c c c f f . . .
+        . . f c c c c c c c c c c c c c c c c c c f . .
+        . f c c c c c c c c c c c c c c c c c c c f . .
+        . f f f f f f f f f f f f f f f f f f f f f f .
+    `,
+    img`
+        . . . . . . . . . f f 2 2 f f . . . . . . . . .
+        . . . . . . . f f b b 2 2 b b f f . . . . . . .
+        . . . . . . f b b b b 2 2 b b b b f . . . . . .
+        . . . . . f b b b b b 2 2 b b b b b f . . . . .
+        . . . . f b b b b b b b b b b b b b b f . . . .
+        . . . . . f b b b b b b b b b b b b f . . . . .
+        . . . . . . f b b b b b b b b b b f . . . . . .
+        . . . . . . f 6 6 b b b b b b 6 6 f . . . . . .
+        . . . . . f 6 6 6 6 6 6 6 6 6 6 6 c f . . . . .
+        . . . . . f 6 6 f f f 6 6 6 f f f 6 f . . . . .
+        . . . . f 6 6 6 6 6 6 6 6 6 6 6 6 6 c f . . . .
+        . . . . f 6 6 6 6 1 2 6 6 6 2 1 6 6 c f . . . .
+        . . . . f 6 6 6 6 1 2 6 6 6 2 1 6 6 c f . . . .
+        . . . . f c c 6 6 6 6 6 6 6 6 6 6 c c f . . . .
+        . . . . . f f 6 6 6 6 6 c 6 6 6 c f f . . . . .
+        . . . . . . f c 6 1 6 6 6 6 6 1 c f . . . . . .
+        . . . . . . . f c 1 6 f f f c 1 f . . . . . . .
+        . . f f f f f f f f c c c c f f f f f f f f . .
+        . f e e e e e e f f f f f f f f e e e e e e f .
+        . f e e e e e e b b b b b b b b e e e e e e f .
+        . f e e e e e e b b b b b b b b e e e e e e f .
+        . f e e e e e e b b b b b b b b e e e e e e f .
+        . f b b b b b b b b b b b b b b b b b b b b f .
+        f c c c c c c c c c c c c c c c c c c c c c c f
+    `,
+    img`
+        . . . . . . . . . . f 5 5 f . . . . . . . . . .
+        . . . . . . . . . f 5 5 6 5 f . . . . . . . . .
+        . . . . . f f f f 5 5 5 5 5 5 f f f f . . . . .
+        . . . . f 5 5 5 5 5 5 5 5 5 5 5 5 5 5 f . . . .
+        . . . . f 5 5 5 5 5 5 5 5 5 5 5 5 5 5 f . . . .
+        . . . . f 5 5 5 5 5 5 5 5 5 5 5 5 5 5 f . . . .
+        . . . . f f 5 5 5 5 5 5 5 5 5 5 5 5 f f . . . .
+        . . . . f f f 4 4 4 4 4 4 4 4 4 4 f f f . . . .
+        . . . . f f 4 4 4 4 4 4 4 4 4 4 4 e f f . . . .
+        . . . . f f 4 4 4 4 4 4 4 4 4 4 4 4 f f . . . .
+        . . . . f f 4 4 4 4 4 4 4 4 4 4 4 4 f f . . . .
+        . . . . f f 4 4 4 1 6 4 4 4 6 1 4 4 f f . . . .
+        . . . . f f 4 4 4 1 6 4 4 4 6 1 4 4 f f . . . .
+        . . . . f f 4 4 4 4 4 4 4 4 4 4 4 4 f f . . . .
+        . . . . f f 5 4 4 4 4 4 e 4 4 4 e 5 f f . . . .
+        . . . . f f f 4 4 4 4 4 4 4 4 4 e f f f . . . .
+        . . . . f f f f 4 4 4 2 2 2 4 e f f f f . . . .
+        . . . . f f f f f f 4 4 4 e f f f f f f . . . .
+        . . . . f f f f f f f f f f f f f f f f . . . .
+        . . . . f f f f f f f f f f f f f f f f . . . .
+        . . . f f 5 5 5 5 5 5 5 5 5 5 5 5 5 5 f f . . .
+        . . f 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 f . .
+        . f 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 f .
+        f e e e e e e e e e e e e e e e e e e e e e e f
+    `,
+    img`
+        . f 1 f . . . . . f f f f f f . . . . . f 1 f .
+        . . f 1 f . . f f 5 5 5 5 5 5 f f . . f 1 f . .
+        . . . f 1 f f 5 5 5 5 5 5 5 5 5 5 f f 1 f . . .
+        . . . f b b b b b b b b b b b b b b b b f . . .
+        . . . f b b b b b b b b b b b b b b b b f . . .
+        . . . . f 5 5 5 5 5 5 5 5 5 5 5 5 5 5 f . . . .
+        . . . . f 5 5 5 5 5 5 5 5 5 5 5 5 5 5 f . . . .
+        . . . . f 5 5 5 5 5 5 5 5 5 5 5 5 5 5 f . . . .
+        . . . . f 5 5 d d 5 5 5 5 5 5 d d 5 5 f . . . .
+        . . . . f 5 5 d 5 5 5 d d d 5 5 5 5 5 f . . . .
+        . . . . f 5 5 d d d d d d d d d d 5 5 f . . . .
+        . . . . f 5 5 d d 1 8 d d d 8 1 d 5 5 f . . . .
+        . . . . f 5 5 d d 1 8 d d d 8 1 d 5 5 f . . . .
+        . . . . f 5 5 5 5 5 5 5 5 5 5 5 5 5 5 f . . . .
+        . . . . . f f 5 5 5 5 5 5 5 5 5 5 f f . . . . .
+        . . . . . . f 5 5 5 5 5 5 5 5 5 5 f . . . . . .
+        . . . . . . . f 5 5 2 2 2 2 2 5 f . . . . . . .
+        . . . f f f f f 5 5 5 5 5 5 5 5 f f f f f . . .
+        . . f e e e e e 5 5 5 5 5 5 5 5 e e e e e f . .
+        . . f e e e e e e e 5 5 5 5 e e e e e e e f . .
+        . . f e e e e e e e e e e e e e e e e e e f . .
+        . . f 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 f . .
+        . f 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 f .
+        f b b b b b b b b b b b b b b b b b b b b b b f
+    `
+    ]
+    const HERO_B: Image[] = [
+    img`
+        . . . . . f f f f 2 f . . .
+        f . . . f 9 9 9 2 f . . . .
+        1 f . f 9 9 9 9 9 9 f . . .
+        b 1 f f b b b b b b b f . .
+        b 1 f . f d d 9 9 9 f . . .
+        f b f f d d d 9 9 9 f . . .
+        f b 1 f f 9 9 9 9 f f . . .
+        f b 1 f 8 8 8 8 8 8 c f f .
+        . f b 1 8 8 8 8 8 8 c 2 2 f
+        f 5 5 5 5 8 8 8 8 8 c 2 2 f
+        . f b b b 8 8 8 8 8 c 2 2 f
+        . f b b b 8 8 8 8 8 c 2 2 f
+        . . f f e e e e e e e 2 2 f
+        . . . f 8 8 8 8 8 8 c 2 2 f
+        . . . f 8 8 8 c 8 8 c 2 2 f
+        . . . f 8 8 c f 8 8 c 2 2 f
+        . . . f 8 8 c f 8 8 c 2 2 f
+        . . . f 8 8 c f 8 8 c f f .
+        . . . f c c c f c c c f . .
+        . . . . f f f . f f f . . .
+    `,
+    img`
+        . . . . . f a a a f . . . .
+        . . . . f a a a a a f . . .
+        . f f f a a a a a a c f . .
+        f 5 5 c c c c c c c c c f .
+        5 5 1 5 d d d d d d f f . .
+        f 5 5 f d 7 d d d 4 4 f . .
+        . f e f d d d d d 4 4 f . .
+        . f e f 4 d d d d 4 4 f . .
+        . f e f a a a a c 4 4 f . .
+        . f e f a a a a a 4 4 f . .
+        . f e d d a a a a a c f . .
+        . f e d d a a a a a c f . .
+        . f e f a a a a a a c f . .
+        . f e a 5 5 5 5 5 5 5 5 f .
+        . f e a a a a a a a a c f .
+        . f e a a a a a a a a c f .
+        . f e a a a a a a a a c f .
+        . f e a a a a a a a a c f .
+        . f e c c c c c c c c c f .
+        . f e f f f f f f f f f . .
+    `,
+    img`
+        . . . . . . . . . . . . . .
+        . . . . . f f f f . . . . .
+        . . . . f 1 1 1 1 f . . . .
+        . . . f 1 1 1 1 1 b f . . .
+        f f f f e e e e 1 b f . . .
+        5 5 5 f e f e e 1 b f . . .
+        5 b 5 f e e e e 1 b f . . .
+        5 5 5 f f f f 1 1 f f . . .
+        f 5 f f 1 1 1 1 1 1 b f . .
+        f 5 f f 1 1 b 5 5 1 b f . .
+        f 5 f f 1 1 b 5 5 1 b f . .
+        f 5 e e b 5 5 5 5 5 5 f . .
+        f 5 e e 1 5 5 5 5 5 5 f . .
+        f 5 f 1 1 1 b 5 5 1 1 b f .
+        f 5 f 1 1 1 b 5 5 1 1 b f .
+        f 5 f 1 1 1 1 5 5 1 1 b f .
+        f 5 f 1 1 1 1 1 1 1 1 b f .
+        f 5 f 1 1 1 1 1 1 1 1 b f .
+        f 5 f b b b b b b b b b f .
+        . f . f f f f f f f f f . .
+    `
+    ]
+    const TILE_ART: Image[] = [
+    img`
+        8 8 8 8 8 8 8 8
+        8 8 8 8 8 8 8 8
+        8 9 9 8 8 8 8 8
+        8 8 8 9 9 8 8 8
+        8 8 8 8 8 8 8 8
+        8 8 8 8 8 9 9 8
+        8 8 8 8 8 8 8 9
+        8 8 8 8 8 8 8 8
+    `,
+    img`
+        7 7 7 7 7 7 7 7
+        7 7 7 6 7 7 7 7
+        7 7 6 6 6 7 7 7
+        7 7 7 7 7 7 7 7
+        7 7 7 7 7 7 6 7
+        7 6 7 7 7 7 7 7
+        6 6 7 7 7 7 7 7
+        7 7 7 7 7 7 7 7
+    `,
+    img`
+        7 7 6 6 6 6 7 7
+        7 6 6 1 1 6 6 7
+        6 6 6 6 6 6 6 6
+        6 6 6 6 6 6 6 6
+        7 6 6 6 6 6 6 7
+        7 7 6 6 6 6 7 7
+        7 7 7 e e 7 7 7
+        7 7 7 e e 7 7 7
+    `,
+    img`
+        7 7 7 b b 7 7 7
+        7 7 b 1 1 b 7 7
+        7 b b 1 b b d 7
+        7 b b b b b d 7
+        b b b b b b d d
+        b b b b b d d e
+        b b b b d d e e
+        e e e e e e e e
+    `,
+    img`
+        d d d d d d d d
+        d d d d e d d d
+        d e d d d d d d
+        d d d d d d d d
+        d d d d d d d e
+        d d d e d d d d
+        d d d d d d d d
+        e d d d d d d d
+    `,
+    img`
+        8 8 8 8 8 8 8 8
+        e e e e e e e e
+        e d e e d e e d
+        e e e e e e e e
+        e d e e d e e d
+        e e e e e e e e
+        e d e e d e e d
+        e e e e e e e e
+    `,
+    img`
+        7 7 7 2 2 7 7 7
+        7 7 2 2 2 2 7 7
+        7 2 2 2 2 2 2 7
+        2 2 2 2 2 2 2 f
+        7 d d 5 d d d 7
+        7 d 5 5 e d d 7
+        7 d d e e d d 7
+        7 7 7 7 7 7 7 7
+    `,
+    img`
+        7 7 7 b b 7 7 7
+        7 7 b b b b 7 7
+        7 b b f f b b 7
+        7 b f f f c b 7
+        b b f f f b c b
+        b b f f f c b c
+        b c f f f c c c
+        c c c c c c c c
+    `,
+    img`
+        7 7 7 c c 7 7 7
+        7 7 c c c c 7 7
+        7 7 c 5 c c 7 7
+        7 7 c c c c 7 7
+        7 7 c c a c 7 7
+        7 c c c c c c 7
+        7 c c 5 5 c c 7
+        c c c c c c c c
+    `,
+    img`
+        8 8 8 8 8 8 8 8
+        e e e e e e e e
+        e d e e e e d e
+        e e e e e e e e
+        8 e 8 8 8 8 e 8
+        8 e 8 8 8 8 e 8
+        8 8 8 8 8 8 8 8
+        8 8 8 8 8 8 8 8
+    `,
+    img`
+        d d d d d d d d
+        d d d 4 d d d d
+        d d d d d d d d
+        d 4 d d d d d d
+        d d d d d d d 4
+        d d d d d d d d
+        d d d d 4 d d d
+        d d d d d d d d
+    `,
+    img`
+        1 1 1 1 1 1 1 1
+        1 1 1 9 1 1 1 1
+        1 1 1 1 1 1 1 1
+        1 1 1 1 1 9 1 1
+        1 9 1 1 1 1 1 1
+        1 1 1 1 1 1 1 1
+        1 1 1 1 1 1 9 1
+        1 1 1 1 1 1 1 1
+    `,
+    img`
+        d 7 7 d 7 7 d d
+        7 7 7 7 7 7 7 d
+        d 7 e 7 7 e 7 d
+        d d d 7 d d d d
+        d d d e e d d d
+        d d d e e d d d
+        d d e e e e d d
+        d d d d d d d d
+    `,
+    img`
+        1 1 1 6 6 1 1 1
+        1 1 6 6 6 6 1 1
+        1 6 6 6 6 6 6 1
+        1 1 6 6 6 6 1 1
+        1 6 6 6 6 6 6 1
+        6 6 6 6 6 6 6 6
+        1 1 1 e e 1 1 1
+        1 1 1 e e 1 1 1
+    `
+    ]
+    const HERO_MAP = img`
+        . . e e e e . .
+        . e e d d e e .
+        . e d f d f e .
+        . . d d d d . .
+        . 2 8 9 9 8 9 2
+        . 2 8 9 9 8 8 2
+        . . 8 . . 8 . .
+        . f f . . f f .
+    `
+
+    // ---- story ----
+    // speakers: 0 ARIN 1 LYRA 2 BRAM 3 ELDER 4 CAPTAIN 5 VOID KING 6 MORG 7 NEFRA 8 SKALD
+    const NAMES = ["ARIN", "LYRA", "BRAM", "ELDER ALM", "CAPT. REY", "VOID KING", "GEN. MORG", "QUEEN NEFRA", "SKALD"]
+    const F_INTRO = 1
+    const F_CAPT = 2
+    const F_SEEN = 4            // << isle: first landing on each island
+    const F_MORG = 128
+    const F_MET = 256           // << isle: first talk in each town
 
     class Hero {
         idx: number; lv: number; exp: number; hp: number; maxhp: number; mp: number; maxmp: number
@@ -2752,79 +4364,21 @@ namespace Saga {
     let best = 0
     let isNew = false
     let animClock = 0
+    let flags = 0                       // story progress bits (F_*)
+    let faces: Image[] = []
+    let foeImg: Image[] = []            // per battle: recoloured sprite + white flash copy
+    let foeFl: Image[] = []
+    let bgImg: Image = null             // per battle: pre-rendered backdrop
+    let bMorg = false
+    let gotCrys = false
 
     // ---------- art ----------
     function buildArt() {
-        tileImg = [
-            OS.pic(["88888888", "88988888", "89898888", "88888888", "88888988", "88889898", "88888888", "88888888"]),
-            OS.pic(["77777777", "77767777", "77777777", "77777677", "76777777", "77777777", "77777767", "77777777"]),
-            OS.pic(["77767777", "77666777", "76666677", "77ee7767", "7777766a", "77776666", "777777e7", "77777777"]),
-            OS.pic(["77711777", "77111177", "7711dd77", "71dddde7", "7ddddee7", "dddeeeee", "ddeeeeee", "eeeeeeee"]),
-            OS.pic(["dddddddd", "dddddedd", "dddddddd", "dedddddd", "dddddddd", "dddddded", "dddddddd", "ddeddddd"]),
-            OS.pic(["e8e8e8e8", "eeeeeeee", "8e8e8e8e", "eeeeeeee", "e8e8e8e8", "eeeeeeee", "8e8e8e8e", "eeeeeeee"]),
-            OS.pic(["77222277", "72222227", "22222222", "7dddddd7", "7dfddfd7", "7dddddd7", "7ddffdd7", "77777777"]),
-            OS.pic(["77711777", "77111177", "7711dd77", "71dfffe7", "7dfffff7", "ddfffffe", "ddfffffe", "eeeeeeee"]),
-            OS.pic(["777c7777", "77cccc77", "77c5cc77", "77cccc77", "77c55c77", "77cccc77", "7cccccc7", "7cccccc7"]),
-            OS.pic(["88888888", "eeeeeeee", "e1eeee1e", "eeeeeeee", "8e8888e8", "8e8888e8", "88888888", "88888888"]),
-            OS.pic(["dddddddd", "dd4ddddd", "dddddd4d", "dddddddd", "d4dddddd", "ddddd4dd", "dddddddd", "dddd4ddd"]),
-            OS.pic(["11111111", "11191111", "11111191", "11111111", "19111111", "11111111", "11111911", "11111111"]),
-            OS.pic(["dd7dd7dd", "d777777d", "77d77d77", "ddd7dddd", "ddde4ddd", "ddde4ddd", "ddeeeddd", "dddddddd"]),
-            OS.pic(["11161111", "11666111", "16666611", "11666111", "16666661", "66666666", "111ee111", "111ee111"])
-        ]
-        heroMap = OS.pic(["..bbbb..", ".b1111b.", ".b1d1db.", ".bdddd..", "b99999b.", ".9b99b9.", "..9..9..", ".bb..bb."])
-        // battle sprites (drawn facing right, flipped to face the monsters on the left)
-        const knight = OS.pic([
-            "....bbbb....",
-            "...bbbbbb...",
-            "...bdddb....",
-            "...bdfdb....",
-            "....bbb.....",
-            "..2bbbbbb.1.",
-            "..2bbbbbb.1.",
-            ".22bbbbbb.1.",
-            ".22bbbbbb.1.",
-            ".22bbebbbe1.",
-            ".2.bbbbbb.e.",
-            "...bbbbbb...",
-            "...bb..bb...",
-            "...bb..bb...",
-            "...cc..cc...",
-            "..ccc..ccc.."])
-        const mage = OS.pic([
-            ".....aa.....",
-            "....aaa.....",
-            "...aaaa.....",
-            "..aaaaaaa...",
-            "...dddd.....",
-            "...dfdf.....",
-            "...dddd.....",
-            "..aaaaaa..e.",
-            ".aaaaaaaa.e.",
-            ".aaa5aaaa.e.",
-            ".aaaaaaaa.e.",
-            ".aaaaaaaa.e.",
-            "..aaaaaa..e.",
-            "..aaaaaa..e.",
-            "...a..a...e.",
-            "..cc..cc..e."])
-        const cleric = OS.pic([
-            "....1111....",
-            "...111111...",
-            "...1dddd1...",
-            "...1dfdf1...",
-            "...1dddd1...",
-            "..11111111..",
-            ".1111221111.",
-            ".1112222111.",
-            ".1111221111.",
-            ".1111221111.",
-            "..11111111..",
-            "..11111111..",
-            "..11111111..",
-            "...111111...",
-            "...1....1...",
-            "..cc....cc.."])
-        heroImg = [OS.flipped(knight), OS.flipped(mage), OS.flipped(cleric)]
+        tileImg = TILE_ART
+        heroMap = HERO_MAP
+        heroImg = HERO_B
+        faces = PORT
+        bgImg = image.create(160, 78)
         // night palette: everything but the text colours slides towards deep blue
         nightPal = Buffer.create(48)
         for (let i = 0; i < 48; i++) {
@@ -2853,6 +4407,14 @@ namespace Saga {
         my = Math.idiv(i, MW) - 1
         if (!walkable(tileAt(mx, my))) my++
     }
+    function refreshPal() {
+        palNight = isNight()
+        OS.palette(palNight ? nightPal : DAY)
+    }
+    // story scene: dialogue in day colours over the frozen screen, then back to the time of day
+    function story(lines: string[], done: () => void) {
+        OS.story(lines, NAMES, faces, [8, 9, 1, 8], done, DAY)
+    }
     function applyTime() {
         const n = isNight()
         if (n == palNight) return
@@ -2879,6 +4441,7 @@ namespace Saga {
         for (const h of party) { a.push(h.lv); a.push(h.exp); a.push(h.maxhp); a.push(h.maxmp); a.push(h.atk); a.push(h.def); a.push(h.mag); a.push(h.spd) }
         a.push(gold); a.push(items[0]); a.push(items[1]); a.push(items[2]); a.push(items[3])
         a.push(isle); a.push(mx); a.push(my); a.push(crystals); a.push(wTier); a.push(aTier); a.push(tod)
+        a.push(flags)
         return a
     }
     function loadArr(a: number[]) {
@@ -2890,6 +4453,12 @@ namespace Saga {
         }
         gold = a[k++]; items[0] = a[k++]; items[1] = a[k++]; items[2] = a[k++]; items[3] = a[k++]
         isle = a[k++]; mx = a[k++]; my = a[k++]; crystals = a[k++]; wTier = a[k++]; aTier = a[k++]; tod = a[k++]
+        if (k < a.length) flags = a[k++]
+        else {
+            // a save from before the story: mark what the party has already seen
+            flags = F_INTRO | F_CAPT | F_MET | F_SEEN
+            for (let i = 1; i <= crystals; i++) flags |= (F_SEEN << i) | (F_MET << i)
+        }
         mode = M_MAP; moveDir = -1
         palNight = !isNight()
         applyTime()
@@ -2907,8 +4476,21 @@ namespace Saga {
         isNew = false
         best = OS.hiScore(10)
         palNight = true
+        flags = 0
         if (st && st.length >= 36) loadArr(st)
-        else { applyTime(); say("WIN THE CAVE'S CRYSTAL (NORTH-EAST)", 3) }
+        else {
+            applyTime()
+            flags = F_INTRO | F_SEEN | F_MET
+            story([
+                "3:ARIN! LYRA! BRAM! THANK THE STARS YOU CAME.",
+                "3:LAST NIGHT THE SKY TORE OPEN ABOVE THE SEA. THE VOID KING HAS RETURNED.",
+                "0:THE VOID KING? THAT'S A STORY FOR SCARING CHILDREN, ELDER.",
+                "3:A STORY WITH TEETH. HIS SHADOW IS EATING THE LIGHT OF THE CRYSTALS.",
+                "2:THEN WE FIND THEM BEFORE HE DOES. WHERE DO WE BEGIN?",
+                "3:THE EARTH CRYSTAL LIES IN THE CAVE TO THE NORTH-EAST, PAST THE FOREST.",
+                "0:COME ON, YOU TWO. LET'S GO BE HEROES."
+            ], function () { say("FIND THE CAVE (NORTH-EAST)", 3) })
+        }
         inn = stateArr()
     }
     function say(s: string, t: number) { msg = s; msgT = t }
@@ -2950,6 +4532,13 @@ namespace Saga {
             if (crystals == 0) { say("THE SHIP SAILS WHEN YOU HOLD A CRYSTAL", 2.5); my--; return }
             mode = M_SAIL
             sailSel = isle == 0 ? 1 : 0
+            if (!(flags & F_CAPT)) {
+                flags |= F_CAPT
+                story([
+                    "4:AHOY! CAPTAIN REY OF THE SEA-LARK. THE ELDER PAID YOUR PASSAGE.",
+                    "4:I'LL SAIL TO ANY ISLE YOU HOLD A CRYSTAL FOR. THE SEA KNOWS WHO'S WORTHY."
+                ], null)
+            }
             return
         }
         if (t != 5) {
@@ -2970,9 +4559,44 @@ namespace Saga {
         dFloors = DFLOORS[isle]
         mode = M_DUNGEON
     }
+    // what the villain says before each guardian
+    function bossLines(): string[] {
+        if (isle == 0) return [
+            "5:(A VOICE ECHOES) SO THE ELDER SENDS CHILDREN TO DO A KING'S WORK.",
+            "5:MY WYRM WILL MAKE A MEAL OF YOU. LEAVE THE CRYSTAL TO ME.",
+            "1:THEN LET'S GIVE HIM A SHOW. ARIN, UP FRONT!"]
+        if (isle == 1) return [
+            "5:THE SUN CRYSTAL FEEDS MY TITAN. EVERY STEP YOU TAKE IS IN ITS SHADOW.",
+            "2:SHADOWS FADE AT NOON, KING. AND WE BROUGHT THE SUN."
+]
+        if (isle == 2) return [
+            "5:CLEVER LITTLE HEROES. YOU BRING ME THE CRYSTALS ONE BY ONE.",
+            "1:BRING THEM TO HIM? WHAT DOES HE MEAN?",
+            "5:EVERY CRYSTAL YOU WAKE CALLS OUT TO ME. NOW, DRAKE - FREEZE THEM.",
+            "0:IT DOESN'T MATTER WHAT HE WANTS. WE FINISH THIS!"]
+        return [
+            "5:AT LAST. THREE CRYSTALS, CARRIED TO ME BY THE ONLY HANDS THAT COULD WAKE THEM.",
+            "1:YOU NEEDED US. YOU COULDN'T TOUCH THEM YOURSELF.",
+            "5:WITH THEIR LIGHT I WILL OPEN THE HOLLOW, AND THIS WORLD WILL SLEEP IN DARKNESS.",
+            "0:NOT WHILE WE STAND. LYRA, BRAM - TOGETHER!"]
+    }
     function dungeonBattle() {
         dFloor++
-        if (dFloor >= dFloors) { startBattle([isle == 3 ? 33 : isle * 10 + 9], isle + 1, true); return }
+        if (isle == 3 && dFloor == 4 && !(flags & F_MORG)) {
+            story([
+                "6:HALT! GENERAL MORG GUARDS THESE STAIRS. NONE PASS.",
+                "0:WE'VE COME TOO FAR TO TURN BACK NOW.",
+                "6:THE KING PROMISED MY PEOPLE A NEW SUN. YOU WILL NOT TAKE IT FROM US!",
+                "2:HE TRULY BELIEVES IT... HE'S BEEN LIED TO."
+            ], function () { startBattle([34], isle + 1, false); bMorg = true })
+            return
+        }
+        if (dFloor >= dFloors) {
+            const k = isle == 3 ? 33 : isle * 10 + 9
+            if (isle < 3 && crystals > isle) { startBattle([k], isle + 1, true); return }
+            story(bossLines(), function () { startBattle([k], isle + 1, true) })
+            return
+        }
         const base = isle == 3 ? 30 : isle * 10 + 6
         const g: number[] = []
         const n = randint(2, 3)
@@ -2981,13 +4605,32 @@ namespace Saga {
     }
 
     // ---------- battle ----------
+    // shade colour for each body colour (sprites are drawn with body 3 / shade 6 and recoloured)
+    const SHADE = hex`000b0e0a0e04080608080c0c0f0b0c0c`
     function startBattle(group: number[], kind: number, boss: boolean) {
         foes = []
+        foeImg = []
+        foeFl = []
+        bMorg = false
         const n = group.length
         for (let i = 0; i < n; i++) {
-            const big = OS.rd(F_KIND, group[i]) == 7 || OS.rd(F_KIND, group[i]) == 8
-            foes.push(new Foe(group[i], big ? 18 : 12 + (i % 2) * 22, big ? (OS.rd(F_KIND, group[i]) == 8 ? 28 : 38) : 16 + i * 19))
+            const k = group[i]
+            const fk = OS.rd(F_KIND, k)
+            const huge = k >= 34                       // MORG and THE HOLLOW: sprite drawn at double size
+            const big = fk == 7 || fk == 8
+            foes.push(new Foe(k, huge ? 14 : (big ? 14 : 8 + (i % 2) * 24), huge ? 18 : (big ? 30 : 4 + i * 25)))
+            // recolour the kind's sprite for this monster, and make its white hit-flash copy
+            const c = OS.rd(F_COL, k)
+            let im = FOE_ART[fk].clone()
+            im.replace(6, SHADE[c])
+            im.replace(3, c)
+            if (huge) im = im.doubled()
+            const fl = im.clone()
+            for (let col = 2; col < 16; col++) fl.replace(col, 1)
+            foeImg.push(im)
+            foeFl.push(fl)
         }
+        buildBattleBg(kind)
         for (const h of party) { h.atb = Math.random() * 40; h.defend = false; h.sleepT = 0; if (h.status == 2) h.status = 0 }
         bKind = kind
         bBoss = boss
@@ -2996,6 +4639,74 @@ namespace Saga {
         actor = -1
         mode = M_BATTLE
         music.siren.play()
+    }
+
+    // ---------- battle backdrop, drawn once per battle ----------
+    let bgSeed = 1
+    function brnd(n: number): number {
+        bgSeed = (bgSeed * 1103515245 + 12345) & 0x7fffffff
+        return (bgSeed >> 8) % n
+    }
+    function buildBattleBg(kind: number) {
+        const b = bgImg
+        bgSeed = isle * 97 + kind * 13 + 5
+        if (kind == 0) {
+            const night = isNight()
+            // sky: two colours dithered into each other
+            const top = isle == 3 ? 12 : 8
+            const low = isle == 3 ? 10 : 9
+            b.fill(low)
+            b.fillRect(0, 0, 160, 16, top)
+            for (let y = 16; y < 32; y++) for (let x = (y % 2); x < 160; x += 2 + ((y - 16) >> 2)) b.setPixel(x, y, top)
+            if (night || isle == 3) {
+                for (let k = 0; k < 24; k++) b.setPixel(brnd(160), brnd(34), 1)
+                b.fillCircle(132, 11, 6, 1); b.fillCircle(135, 9, 5, top)
+            } else {
+                b.fillCircle(132, 11, 6, 5); b.fillCircle(132, 11, 4, 1)
+                for (let k = 0; k < 3; k++) { const cx = 20 + k * 50 + brnd(10); b.fillRect(cx, 8 + k * 4, 22, 4, 1); b.fillRect(cx + 4, 6 + k * 4, 12, 3, 1) }
+            }
+            // far mountains / dunes
+            const far = isle == 1 ? 4 : (isle == 2 ? 11 : 12)
+            for (let x = 0; x < 160; x++) {
+                const h = Math.floor(10 + Math.sin(x * 0.07 + isle) * 5 + Math.sin(x * 0.19) * 3)
+                b.fillRect(x, 46 - h, 1, h + 4, far)
+                if (isle == 2 && h > 13) b.setPixel(x, 46 - h, 1)
+            }
+            // near features
+            if (isle == 0) for (let k = 0; k < 12; k++) { const x = k * 14 + brnd(6); b.fillRect(x + 4, 42, 2, 8, 14); b.fillCircle(x + 5, 39, 5, 6); b.fillCircle(x + 4, 38, 3, 7) }
+            else if (isle == 1) { for (let k = 0; k < 2; k++) { const x = 30 + k * 70; for (let r = 0; r < 14; r++) b.fillRect(x - r, 34 + r, r * 2 + 1, 1, r % 4 == 3 ? 4 : 5) } }
+            else if (isle == 2) for (let k = 0; k < 14; k++) { const x = k * 12 + brnd(5); for (let r = 0; r < 9; r++) b.fillRect(x - (r >> 1), 37 + r, r + 1, 1, r % 3 == 2 ? 1 : 6); b.fillRect(x, 46, 1, 4, 14) }
+            else for (let k = 0; k < 5; k++) { const x = 10 + k * 34; const y = 12 + brnd(20); b.fillRect(x, y, 14, 4, 10); b.fillRect(x + 3, y + 4, 8, 3, 12) }
+            // ground with perspective lines and texture
+            const g = isle == 0 ? 7 : (isle == 1 ? 13 : (isle == 2 ? 1 : 12))
+            const gd = isle == 0 ? 6 : (isle == 1 ? 4 : (isle == 2 ? 9 : 10))
+            b.fillRect(0, 50, 160, 28, g)
+            for (let k = 0; k < 5; k++) b.fillRect(0, 51 + k * k + k * 2, 160, 1, gd)
+            for (let k = 0; k < 9; k++) b.drawLine(80 + (k - 4) * 6, 50, 80 + (k - 4) * 40, 78, gd)
+            for (let k = 0; k < 40; k++) { const x = brnd(160); const y = 52 + brnd(26); b.setPixel(x, y, gd); b.setPixel(x + 1, y - 1, gd) }
+        } else {
+            const d = kind - 1
+            const wall = d == 0 ? 14 : (d == 1 ? 4 : (d == 2 ? 9 : 10))
+            const dark = d == 0 ? 15 : (d == 1 ? 14 : (d == 2 ? 8 : 12))
+            const lit = d == 2 ? 1 : (d == 1 ? 5 : 13)
+            b.fill(dark)
+            // brick wall
+            for (let y = 2; y < 48; y += 6) for (let x = -((y >> 1) % 2) * 8; x < 160; x += 16) {
+                b.fillRect(x + 1, y, 14, 5, wall)
+                b.fillRect(x + 1, y, 14, 1, lit)
+            }
+            // pillars
+            for (let k = 0; k < 4; k++) {
+                const x = 10 + k * 44
+                b.fillRect(x, 0, 12, 50, dark); b.fillRect(x + 1, 0, 10, 50, wall)
+                b.fillRect(x + 2, 0, 2, 50, lit); b.fillRect(x + 9, 0, 2, 50, dark)
+                b.fillRect(x - 1, 44, 14, 6, lit); b.fillRect(x - 1, 48, 14, 2, dark)
+            }
+            // floor tiles in perspective
+            b.fillRect(0, 50, 160, 28, wall)
+            for (let k = 0; k < 5; k++) b.fillRect(0, 51 + k * k + k * 2, 160, 1, dark)
+            for (let k = 0; k < 11; k++) b.drawLine(80 + (k - 5) * 8, 50, 80 + (k - 5) * 34, 78, dark)
+        }
     }
 
     function aliveFoes(): number { let n = 0; for (const f of foes) if (f.hp > 0) n++; return n }
@@ -3018,7 +4729,7 @@ namespace Saga {
         const d = physDmg(atkOf(h), OS.rd(F_DEF, f.k), mult)
         f.hp = Math.max(0, f.hp - d)
         f.flash = 0.5
-        pop(f.x + 8, f.y, "" + d, 1)
+        pop(fcx(i), f.y, "" + d, 1)
         animTargets |= 1 << (4 + i)
     }
 
@@ -3055,7 +4766,7 @@ namespace Saga {
                     const d = Math.max(1, Math.floor((OS.rd(S_POW, s) + h.mag * 2.2) * (weak ? 2 : 1) * (0.9 + Math.random() * 0.2) - OS.rd(F_DEF, f.k) / 2))
                     f.hp = Math.max(0, f.hp - d)
                     f.flash = 0.5
-                    pop(f.x + 8, f.y, "" + d, weak ? 5 : 1)
+                    pop(fcx(i), f.y, "" + d, weak ? 5 : 1)
                     animTargets |= 1 << (4 + i)
                 }
             } else {
@@ -3125,8 +4836,9 @@ namespace Saga {
         let ti = randint(0, 2)
         for (let k = 0; k < 3 && party[ti].hp <= 0; k++) ti = (ti + 1) % 3
         if (Math.random() < 0.3) for (let i = 0; i < 3; i++) if (party[i].hp > 0 && party[i].hp < party[ti].hp) ti = i
-        const boss = OS.rd(F_KIND, f.k) >= 7
-        const nova = f.k == 33 && f.turns % 3 == 0
+        const boss = OS.rd(F_KIND, f.k) >= 7 || f.k >= 33
+        // VOID KING and THE HOLLOW unleash a party-wide blast every third turn (the HOLLOW every second)
+        const nova = (f.k == 33 && f.turns % 3 == 0) || (f.k == 35 && f.turns % 2 == 0)
         const cast = OS.rd(F_MAG, f.k) > 0 && (nova || Math.random() < 0.4)
         if (cast) {
             animFx = 5
@@ -3212,27 +4924,107 @@ namespace Saga {
         for (const h of party) {
             if (h.hp <= 0) continue
             h.exp += exp
-            while (h.exp >= expNeed(h.lv) && h.lv < 40) {
+            while (h.exp >= expNeed(h.lv) && h.lv < 50) {
                 levelUp(h)
                 winLines.push(H_NAME[h.idx] + " IS NOW LEVEL " + h.lv)
                 for (let s = 0; s < S_NAME.length; s++) if (OS.rd(S_OWN, s) == h.idx && OS.rd(S_LV, s) == h.lv) winLines.push(" LEARNED " + S_NAME[s])
             }
         }
+        gotCrys = false
         if (bBoss && isle < 3 && crystals <= isle) {
+            gotCrys = true
             crystals = isle + 1
             winLines.push("GOT THE " + CRYS[isle] + " CRYSTAL!")
-            winLines.push(crystals < 3 ? "SAIL TO " + ISLE[crystals] + "!" : "THE VOID ISLE APPEARS!")
+            winLines.push(crystals < 3 ? "SAIL TO " + ISLE[crystals] + "!" : "THE VOID ISLE RISES!")
         }
         bstate = B_WIN
         music.powerUp.play()
     }
 
+    function endGame() {
+        mode = M_END
+        isNew = OS.submitScore(10, totalExp() + gold)
+        best = OS.hiScore(10)
+        OS.clearSave()
+    }
+
+    // townsfolk: what they say depends on how far the story has come
+    function townLines(): string[] {
+        const first = !(flags & (F_MET << isle))
+        flags |= F_MET << isle
+        if (isle == 0) {
+            if (crystals == 0) return ["3:THE CAVE IS NORTH-EAST, PAST THE FOREST. REST AT THE INN BEFORE YOU GO."]
+            if (crystals < 3) return ["3:EACH CRYSTAL YOU FREE MAKES THE SKY A LITTLE BRIGHTER."]
+            return ["3:THE TOWER... I SEE IT FROM HERE. GO, AND COME HOME SAFE."]
+        }
+        if (isle == 1) {
+            if (crystals < 2) return first ? [
+                "7:STRANGERS FROM ELM? THE VOID KING'S TITAN HAS TAKEN MY PYRAMID.",
+                "7:BRING IT DOWN AND THE SUN CRYSTAL IS YOURS. MY PEOPLE OWE YOU THAT."
+            ] : ["7:THE PYRAMID LIES NORTH. STRIKE THE TITAN WITH ICE MAGIC - IT HATES THE COLD."]
+            return ["7:THE SUN SHINES ON DUNE AGAIN. MAY IT LIGHT YOUR WAY, HEROES."]
+        }
+        if (isle == 2) {
+            if (crystals < 3) return first ? [
+                "8:HAH! SOUTHERNERS IN THE SNOW. YOU'LL FREEZE BEFORE THE DRAKE FINDS YOU.",
+                "8:THE FROST DRAKE SLEEPS IN THE ICE CAVE, NORTH-WEST. FIRE MELTS ITS SCALES."
+            ] : ["8:FIRE, FRIENDS. THE DRAKE FEARS FIRE. AND STOCK UP ON POTIONS."]
+            return ["8:THE SAGAS WILL SING OF YOU THREE. NOW GO AND FINISH HIM."]
+        }
+        return []
+    }
+
+    function landLines(): string[] {
+        if (isle == 1) return ["1:THE TOWN OF DUNE IS WEST OF THE DOCK. LET'S FIND THE QUEEN."]
+        if (isle == 2) return ["2:THE TOWN OF RIME IS TO THE EAST. STAY CLOSE, AND STAY WARM."]
+        return [
+            "5:WELCOME TO MY ISLE, HEROES. CLIMB MY TOWER. I WILL BE WAITING AT THE TOP.",
+            "2:HE KNOWS WE'RE HERE. SEVEN FLOORS... STAY SHARP."]
+    }
+
+    function crystalLines(): string[] {
+        if (crystals == 1) return [
+            "1:THE EARTH CRYSTAL... IT'S WARM, LIKE A HEARTBEAT.",
+            "2:THE ELDER SAID A SHIP WAITS AT THE DOCK. SAND ISLE IS NEXT."]
+        if (crystals == 2) return [
+            "2:THE SUN CRYSTAL. IT BURNS WITHOUT ANY HEAT.",
+            "1:FROST ISLE IS NEXT. I HOPE YOU PACKED SOMETHING WARM, ARIN."]
+        return [
+            "1:ALL THREE! LOOK - THE SEA IS BOILING. A TOWER IS RISING!",
+            "3:(FROM FAR AWAY) THE VOID ISLE... THE CRYSTALS HAVE CALLED IT UP.",
+            "0:THAT'S WHERE HE IS. NO MORE RUNNING. WE END IT THERE."]
+    }
+
     function afterVictory() {
+        if (bMorg) {
+            flags |= F_MORG
+            mode = M_DUNGEON
+            story([
+                "6:...THE KING... PROMISED US... A NEW SUN...",
+                "2:HE LIED TO HIS OWN PEOPLE TOO. REST NOW, GENERAL."
+            ], null)
+            return
+        }
         if (bBoss && isle == 3) {
-            mode = M_END
-            isNew = OS.submitScore(10, totalExp() + gold)
-            best = OS.hiScore(10)
-            OS.clearSave()
+            if (foes[0].k == 33) {
+                // the Void King falls... and opens the door he was guarding
+                story([
+                    "5:FOOLS... I WAS NEVER THE MASTER. I WAS ONLY... THE DOOR...",
+                    "2:THE SKY IS SPLITTING! SOMETHING IS COMING THROUGH!",
+                    "1:THE CRYSTALS ARE SHINING - ALL THREE! THEY'RE GIVING US THEIR LIGHT!",
+                    "0:THEN THIS IS THE REAL FIGHT. EVERYTHING WE HAVE - NOW!"
+                ], function () {
+                    for (const h of party) { if (h.hp <= 0) h.hp = Math.idiv(h.maxhp, 2); h.mp = h.maxmp }
+                    startBattle([35], 4, true)
+                })
+                return
+            }
+            story([
+                "1:IT'S... GONE. THE HOLLOW IS SEALED. THE CRYSTALS SING TOGETHER.",
+                "3:(FAR AWAY, ON ELM ISLE) THE SKY IS CLEAR AGAIN. THEY DID IT!",
+                "2:LET'S GO HOME. I COULD SLEEP FOR A WEEK.",
+                "0:HOME... AND AFTER THAT, MAYBE THE NEXT ADVENTURE."
+            ], endGame)
             return
         }
         if (bKind > 0 && !bBoss) {
@@ -3247,9 +5039,11 @@ namespace Saga {
         if (bBoss) {
             mode = M_MAP
             my++
-            say(crystals < 3 ? "TAKE THE SHIP (DOCK) TO " + ISLE[crystals] : "SAIL TO THE VOID ISLE", 3)
             OS.saveLabel = "CRYSTALS " + crystals
             OS.save(true)
+            if (gotCrys) story(crystalLines(), function () {
+                say(crystals < 3 ? "TAKE THE SHIP (DOCK) TO " + ISLE[crystals] : "SAIL TO THE VOID ISLE", 3)
+            })
             return
         }
         mode = M_MAP
@@ -3272,6 +5066,7 @@ namespace Saga {
     function shopCount(): number { return 7 }
 
     function onDir(dx: number, dy: number) {
+        if (OS.storyPending()) return
         if (mode == M_BATTLE) {
             if (bstate == B_CMD) cmdSel = (cmdSel + dy + 5) % 5
             else if (bstate == B_SPELL) { if (subList.length > 0) subSel = (subSel + dy + subList.length) % subList.length }
@@ -3285,7 +5080,7 @@ namespace Saga {
             }
             OS.blip(900, 10)
         } else if (mode == M_TOWN) {
-            const n = shop ? shopCount() : 3
+            const n = shop ? shopCount() : 4
             townSel = (townSel + dy + n) % n
             OS.blip(900, 10)
         } else if (mode == M_SAIL) {
@@ -3316,6 +5111,7 @@ namespace Saga {
     }
 
     function onA() {
+        if (OS.storyPending()) return
         if (msgT > 0 && mode == M_MAP) { msgT = 0; return }
         if (mode == M_OVER) { loadArr(inn); return }
         if (mode == M_END) { OS.launch(10); return }
@@ -3328,6 +5124,10 @@ namespace Saga {
             mode = M_MAP
             say("WELCOME TO " + ISLE[isle], 2.5)
             music.powerUp.play()
+            if (!(flags & (F_SEEN << isle))) {
+                flags |= F_SEEN << isle
+                story(landLines(), null)
+            }
             return
         }
         if (mode == M_TOWN) {
@@ -3346,6 +5146,7 @@ namespace Saga {
                         music.baDing.play()
                     } else say("NOT ENOUGH GOLD", 2)
                 } else if (townSel == 1) { shop = true; townSel = 0 }
+                else if (townSel == 2) story(townLines(), null)
                 else { mode = M_MAP; my++ }
             } else {
                 if (townSel == 6) { shop = false; townSel = 1; return }
@@ -3391,6 +5192,7 @@ namespace Saga {
     }
 
     function onB() {
+        if (OS.storyPending()) return
         if (mode == M_MAP && moveDir < 0) { mode = M_STATUS; return }
         if (mode == M_STATUS) { mode = M_MAP; return }
         if (mode == M_OVER || mode == M_END) { OS.toMenu(); return }
@@ -3423,64 +5225,37 @@ namespace Saga {
         const h = party[i]
         if (h.hp <= 0) { t.fillRect(x - 6, y + 10, 14, 4, i == 0 ? 11 : (i == 1 ? 10 : 1)); t.fillRect(x + 8, y + 10, 4, 4, 13); return }
         const fl = h.flash > 0 && Math.floor(h.flash * 20) % 2 == 0
-        if (fl) t.fillRect(x - 5, y - 2, 10, 16, 1)
-        else t.drawTransparentImage(heroImg[i], x - 6, y - 2)
+        if (fl) t.fillRect(x - 5, y - 2, 11, 18, 1)
+        else t.drawTransparentImage(heroImg[i], x - 7, y - 3)
         if (h.status == 1) t.setPixel(x + randint(-4, 4), y - 4, 10)
         if (h.status == 2) t.print("Z", x + 4, y - 8 - Math.floor(animClock * 4) % 3, 9, image.font5)
         if (h.defend) t.drawRect(x - 9, y - 3, 3, 8, 9)
         if (bstate == B_CMD || bstate == B_SPELL || bstate == B_ITEM || bstate == B_TARGET) if (actor == i) t.fillRect(x - 1, y - 7, 2, 3, 5)
     }
 
-    function drawFoe(t: Image, f: Foe) {
+    function drawFoe(t: Image, i: number) {
+        const f = foes[i]
         if (f.hp <= 0) return
         const fl = f.flash > 0 && Math.floor(f.flash * 20) % 2 == 0
-        const c = fl ? 1 : OS.rd(F_COL, f.k)
-        const x = f.x
-        const y = f.y
-        const k = OS.rd(F_KIND, f.k)
-        const bob = Math.floor(animClock * 3 + f.x) % 2
-        if (k == 0) { t.fillCircle(x + 8, y + 10 + bob, 7, c); t.fillRect(x + 1, y + 10, 15, 6, c); t.fillRect(x + 4, y + 7, 2, 2, 15); t.fillRect(x + 10, y + 7, 2, 2, 15); t.setPixel(x + 5, y + 6, 1) }
-        else if (k == 1) { t.fillCircle(x + 8, y + 8, 3, c); for (let s = -1; s <= 1; s += 2) { t.drawLine(x + 8, y + 8, x + 8 + s * 9, y + 3 + bob * 6, c); t.drawLine(x + 8 + s * 9, y + 3 + bob * 6, x + 8 + s * 5, y + 11, c) } t.setPixel(x + 7, y + 7, 2); t.setPixel(x + 9, y + 7, 2) }
-        else if (k == 2) { t.fillRect(x + 2, y + 6, 14, 7, c); t.fillRect(x, y + 3, 6, 6, c); t.setPixel(x + 1, y + 5, 2); for (let l = 0; l < 4; l++) t.fillRect(x + 3 + l * 4, y + 13, 2, 4 - (l + bob) % 2, c); t.drawLine(x + 16, y + 7, x + 19, y + 4, c) }
-        else if (k == 3) { t.fillRect(x + 4, y + 5, 8, 8, c); t.fillCircle(x + 8, y + 2, 4, c); t.setPixel(x + 6, y + 1, 2); t.setPixel(x + 10, y + 1, 2); t.fillRect(x + 4, y + 13, 3, 4, 14); t.fillRect(x + 9, y + 13, 3, 4, 14); t.drawLine(x + 13, y + 6, x + 17, y + bob, 13) }
-        else if (k == 4) { t.fillCircle(x + 8, y + 11, 6, c); t.fillCircle(x + 1, y + 6 - bob, 3, c); t.fillCircle(x + 15, y + 6 - bob, 3, c); t.setPixel(x + 6, y + 8, 15); t.setPixel(x + 10, y + 8, 15) }
-        else if (k == 5) { t.fillCircle(x + 8, y + 7, 6, c); t.fillRect(x + 2, y + 7, 13, 6, c); for (let w = 0; w < 4; w++) t.fillRect(x + 2 + w * 4, y + 13, 2, 2 + (w + bob) % 2 * 2, c); t.fillRect(x + 5, y + 5, 2, 3, 15); t.fillRect(x + 10, y + 5, 2, 3, 15) }
-        else if (k == 6) { t.fillRect(x, y, 18, 20, c); t.fillRect(x - 4, y + 4, 4, 12, c); t.fillRect(x + 18, y + 4, 4, 12, c); t.fillRect(x + 4, y + 4, 3, 2, 2); t.fillRect(x + 11, y + 4, 3, 2, 2); t.drawLine(x + 2, y + 12, x + 15, y + 12, 14) }
-        else if (k == 7) {
-            t.fillRect(x + 6, y + 10, 22, 12, c); t.fillRect(x, y + 2, 9, 8, c); t.fillRect(x + 4, y + 8, 5, 6, c)
-            t.setPixel(x + 2, y + 4, 5); t.setPixel(x + 3, y + 4, 5)
-            t.drawLine(x + 14, y + 10, x + 22, y - 6 + bob * 3, c); t.drawLine(x + 22, y - 6 + bob * 3, x + 30, y + 8, c); t.drawLine(x + 14, y + 10, x + 30, y + 8, c)
-            for (let l = 0; l < 3; l++) t.fillRect(x + 9 + l * 7, y + 22, 3, 4, c)
-            t.drawLine(x + 28, y + 16, x + 36, y + 12, c)
-        } else if (k == 8) {
-            t.fillRect(x + 4, y + 8, 22, 28, c); t.fillRect(x, y + 12, 6, 18, c); t.fillRect(x + 24, y + 12, 6, 18, c)
-            t.fillCircle(x + 15, y + 4, 6, 12); t.fillRect(x + 12, y + 2, 2, 2, 2); t.fillRect(x + 17, y + 2, 2, 2, 2)
-            for (let p = 0; p < 4; p++) t.fillRect(x + 9 + p * 4, y - 4, 2, 3, 5)
-            t.fillCircle(x + 15, y + 20, 3 + bob, 2)
-        } else if (k == 9) {                    // scorpion / serpent
-            for (let s = 0; s < 4; s++) t.fillCircle(x + 3 + s * 4, y + 13 - (s == 3 ? 2 : 0), 3, c)
-            t.drawLine(x + 16, y + 10, x + 18, y + 3 + bob, c); t.drawLine(x + 18, y + 3 + bob, x + 14, y + 1, c); t.setPixel(x + 14, y + 2, 2)
-            t.fillCircle(x + 1, y + 10, 2, c); t.setPixel(x, y + 9, 2)
-            t.drawLine(x - 2, y + 7, x - 4, y + 5 - bob, c)
-        } else if (k == 10) {                   // skeleton / ghoul / mummy
-            t.fillCircle(x + 8, y + 3, 3, c); t.setPixel(x + 7, y + 2, 15); t.setPixel(x + 9, y + 2, 15)
-            t.fillRect(x + 7, y + 6, 2, 8, c)
-            for (let r = 0; r < 3; r++) t.drawLine(x + 5, y + 7 + r * 2, x + 11, y + 7 + r * 2, c)
-            t.drawLine(x + 4, y + 7, x + 1, y + 11 + bob, c); t.drawLine(x + 12, y + 7, x + 15, y + 11 - bob, c)
-            t.drawLine(x + 7, y + 14, x + 5, y + 19, c); t.drawLine(x + 9, y + 14, x + 11, y + 19, c)
-        } else {                                // floating eye
-            for (let tl = 0; tl < 4; tl++) t.drawLine(x + 3 + tl * 4, y + 14, x + 2 + tl * 4 + bob, y + 20, c)
-            t.fillCircle(x + 8, y + 8, 7, c); t.fillCircle(x + 8, y + 8, 5, 1)
-            t.fillCircle(x + 8 + bob, y + 8, 2, 15); t.setPixel(x + 7 + bob, y + 7, 1)
+        const bob = Math.floor(animClock * 3 + i) % 2
+        const im = fl ? foeFl[i] : foeImg[i]
+        t.drawTransparentImage(im, f.x, f.y + bob)
+        // boss health bar
+        if (bBoss || bMorg) {
+            const w = Math.floor(im.width * f.hp / OS.rd(F_HP, f.k))
+            t.fillRect(f.x, f.y - 4, im.width, 2, 15)
+            t.fillRect(f.x, f.y - 4, w, 2, 2)
         }
     }
+    function fcx(i: number): number { return foes[i].x + (foeImg[i].width >> 1) }
+    function fcy(i: number): number { return foes[i].y + (foeImg[i].height >> 1) }
 
     function drawFx(t: Image) {
         if (bstate != B_ANIM || animT > 0.45) return
         const p = animT / 0.45
         if (animFx == 7) { t.fillCircle(30, 40, Math.floor(10 + p * 50), p < 0.5 ? 1 : 5); return }
         for (let i = 0; i < 3; i++) if (animTargets & (1 << i)) fxAt(t, heroX(i), heroY(i) + 6, p)
-        for (let i = 0; i < foes.length; i++) if (animTargets & (1 << (4 + i))) fxAt(t, foes[i].x + 9, foes[i].y + 9, p)
+        for (let i = 0; i < foes.length; i++) if (animTargets & (1 << (4 + i))) fxAt(t, fcx(i), fcy(i), p)
     }
     function fxAt(t: Image, x: number, y: number, p: number) {
         if (animFx == 0) { const o = Math.floor(p * 12) - 6; t.drawLine(x - 6 + o, y - 8, x + 2 + o, y + 6, 1); t.drawLine(x - 3 + o, y - 8, x + 5 + o, y + 6, 9) }
@@ -3500,7 +5275,7 @@ namespace Saga {
         for (let ty = ty0; ty <= ty0 + 15 && ty < MH; ty++)
             for (let tx = tx0; tx <= tx0 + 20 && tx < MW; tx++) {
                 let k = tileAt(tx, ty)
-                if (k == 0 && (Math.floor(animClock * 2) + tx + ty) % 2 == 0) { t.drawImage(tileImg[0], tx * 8 - cx + 1, ty * 8 - cy); continue }
+                if (k == 0 && (Math.floor(animClock * 2) + tx + ty) % 2 == 0) { t.drawImage(tileImg[k], tx * 8 - cx + 1, ty * 8 - cy); continue }
                 t.drawImage(tileImg[k], tx * 8 - cx, ty * 8 - cy)
             }
         const fx = mx * 8 + (moveDir >= 0 ? DXS[moveDir] * moveP : 0) - cx
@@ -3519,29 +5294,22 @@ namespace Saga {
     }
 
     function renderBattle(t: Image) {
-        // backdrop: sky (day/night) over island ground, or the dungeon's own walls
-        const night = isNight() && bKind == 0
-        if (bKind == 0) {
-            t.fillRect(0, 0, 160, 50, night ? 15 : 9)
-            if (night) { for (let k = 0; k < 14; k++) t.setPixel((k * 37) % 160, (k * 13) % 44, 1); t.fillCircle(40, 14, 5, 1) }
-            else t.fillRect(0, 36, 160, 14, isle == 1 ? 13 : 8)
-            const g = isle == 0 ? 7 : (isle == 1 ? 13 : (isle == 2 ? 1 : 12))
-            t.fillRect(0, 50, 160, 28, g)
-            for (let k = 0; k < 6; k++) t.drawLine(0, 52 + k * 5, 159, 52 + k * 5, isle == 2 ? 9 : (isle == 1 ? 4 : 6))
-        } else {
-            const d = bKind - 1
-            const wall = d == 0 ? 14 : (d == 1 ? 4 : (d == 2 ? 9 : 10))
-            const dark = d == 0 ? 15 : (d == 1 ? 14 : (d == 2 ? 8 : 12))
-            t.fillRect(0, 0, 160, 50, dark)
-            for (let k = 0; k < 8; k++) t.fillRect(k * 20 + 4, 6, 12, 44, wall)
-            if (d == 1) for (let y = 8; y < 50; y += 6) t.drawLine(0, y, 159, y, 14)
-            t.fillRect(0, 50, 160, 28, wall)
-            for (let k = 0; k < 6; k++) t.drawLine(0, 52 + k * 5, 159, 52 + k * 5, dark)
+        t.drawImage(bgImg, 0, 0)
+        if (bKind > 0) {
+            // torch flames on the pillars flicker
+            for (let k = 0; k < 4; k++) {
+                const x = 15 + k * 44
+                const fl = (Math.floor(animClock * 10) + k) % 3
+                t.fillRect(x, 20, 2, 4, 14)
+                t.fillRect(x - 1, 15 - fl, 4, 5 + fl, 4)
+                t.fillRect(x, 17 - fl, 2, 3, 5)
+            }
         }
-        for (const f of foes) {
-            const step = bstate == B_ANIM && animSide == 1 && foes[animWho] == f && animT < 0.3 ? 6 : 0
+        for (let i = 0; i < foes.length; i++) {
+            const f = foes[i]
+            const step = bstate == B_ANIM && animSide == 1 && animWho == i && animT < 0.3 ? 6 : 0
             f.x += step
-            drawFoe(t, f)
+            drawFoe(t, i)
             f.x -= step
         }
         for (let i = 0; i < 3; i++) {
@@ -3557,7 +5325,7 @@ namespace Saga {
         }
         if (bstate == B_TARGET) {
             const blink = Math.floor(animClock * 6) % 2
-            if (tSide == 0) { const f = foes[tIdx]; t.fillRect(f.x - 6 + blink, f.y + 6, 4, 3, 5); OS.center(t, F_NAME[f.k], 2, 1, image.font5) }
+            if (tSide == 0) { const f = foes[tIdx]; t.fillRect(f.x - 5 + blink, fcy(tIdx) - 1, 4, 3, 5); OS.center(t, F_NAME[f.k], 2, 1, image.font5) }
             else { t.fillRect(heroX(tIdx) - 14 + blink, heroY(tIdx) + 4, 4, 3, 5); OS.center(t, H_NAME[tIdx], 2, 1, image.font5) }
         }
         win(t, 0, 78, 160, 42)
@@ -3598,12 +5366,29 @@ namespace Saga {
     }
 
     function renderTown(t: Image) {
-        const roof = isle == 0 ? 2 : (isle == 1 ? 4 : 9)
-        t.fill(isle == 2 ? 1 : 14)
-        for (let k = 0; k < 5; k++) { t.fillRect(8 + k * 32, 20, 24, 20, 13); t.fillRect(6 + k * 32, 14, 28, 7, roof); t.fillRect(17 + k * 32, 30, 6, 10, 15); t.fillRect(10 + k * 32, 24, 4, 4, isNight() ? 5 : 9) }
-        t.fillRect(0, 40, 160, 80, isle == 1 ? 4 : 13)
-        win(t, 22, 44, 116, 72)
-        OS.center(t, shop ? "SHOP OF " + TOWN[isle] : "TOWN OF " + TOWN[isle], 48, 5, image.font5)
+        // street scene: sky, a row of houses with lit windows, cobbles
+        const roof = isle == 0 ? 2 : (isle == 1 ? 4 : 8)
+        const wallc = 13
+        t.fill(9)
+        for (let k = 0; k < 5; k++) {
+            const x = 4 + k * 32
+            const h = 18 + (k % 2) * 4
+            t.fillRect(x, 40 - h, 26, h, wallc)
+            t.fillRect(x, 40 - h, 1, h, 1)
+            for (let r = 0; r < 7; r++) t.fillRect(x - 2 + r, 40 - h - 7 + r, 30 - r * 2, 1, r == 6 ? 15 : roof)
+            t.fillRect(x + 10, 40 - 9, 6, 9, 14); t.setPixel(x + 14, 40 - 5, 5)
+            const lit = isNight() ? 5 : 9
+            t.fillRect(x + 3, 40 - h + 4, 4, 4, lit); t.fillRect(x + 19, 40 - h + 4, 4, 4, lit)
+            t.drawRect(x + 3, 40 - h + 4, 4, 4, 14); t.drawRect(x + 19, 40 - h + 4, 4, 4, 14)
+        }
+        t.fillRect(0, 40, 160, 80, isle == 2 ? 1 : 11)
+        for (let y = 42; y < 120; y += 4) for (let x = (y >> 2) % 2 * 4; x < 160; x += 8) t.fillRect(x, y, 6, 3, isle == 2 ? 9 : 13)
+        // the town's speaker
+        const who = isle == 0 ? 3 : (isle == 1 ? 7 : 8)
+        if (!shop && isle < 3) { t.fillRect(124, 44, 30, 30, 15); t.drawImage(faces[who], 127, 47); t.drawRect(124, 44, 30, 30, 9) }
+        win(t, shop ? 22 : 6, 44, shop ? 116 : 114, 72)
+        if (shop) OS.center(t, "SHOP OF " + TOWN[isle], 48, 5, image.font5)
+        else t.print("TOWN OF " + TOWN[isle], 12, 48, 5, image.font5)
         if (shop) {
             const tier = isle + 1
             for (let i = 0; i < 7; i++) {
@@ -3616,8 +5401,8 @@ namespace Saga {
             }
             if (townSel < 4) t.print("x" + items[townSel], 120, 58 + townSel * 8, 9, image.font5)
         } else {
-            const opts = ["INN " + (10 + isle * 15) + "G (SAVE)", "SHOP", "LEAVE"]
-            for (let i = 0; i < 3; i++) t.print((townSel == i ? ">" : " ") + opts[i], 30, 62 + i * 10, townSel == i ? 5 : 1, image.font5)
+            const opts = ["INN " + (10 + isle * 15) + "G (SAVE)", "SHOP", "TALK", "LEAVE"]
+            for (let i = 0; i < 4; i++) t.print((townSel == i ? ">" : " ") + opts[i], 12, 60 + i * 11, townSel == i ? 5 : 1, image.font5)
         }
         win(t, 104, 0, 56, 11)
         t.print(gold + "G", 108, 3, 5, image.font5)
@@ -3628,7 +5413,7 @@ namespace Saga {
         win(t, 30, 30, 100, 60)
         OS.center(t, "SAIL TO", 35, 5, image.font5)
         const n = Math.min(4, crystals + 1)
-        for (let i = 0; i < n; i++) t.print((sailSel == i ? ">" : " ") + (i == isle ? "STAY HERE" : ISLE[i]), 40, 47 + i * 9, sailSel == i ? 5 : 1, image.font5)
+        for (let i = 0; i < n; i++) t.print((sailSel == i ? ">" : " ") + (i == isle ? "STAY HERE" : ISLE[i]), 40, 45 + i * 9, sailSel == i ? 5 : 1, image.font5)
     }
 
     function renderStatus(t: Image) {
@@ -3667,9 +5452,9 @@ namespace Saga {
             OS.center(t, "B: MENU", 72, 1, image.font5)
         } else if (mode == M_END) {
             t.fill(12)
-            for (let i = 0; i < 3; i++) { const c = i == 0 ? 7 : (i == 1 ? 5 : 9); t.fillRect(56 + i * 20, 26, 8, 14, c); t.fillRect(58 + i * 20, 24, 4, 2, c) }
+            for (let i = 0; i < 3; i++) { const c = i == 0 ? 7 : (i == 1 ? 5 : 9); t.fillRect(56 + i * 20, 26, 8, 14, c); t.fillRect(58 + i * 20, 24, 4, 2, c); t.setPixel(58 + i * 20, 28, 1) }
             OS.center(t, "THE CRYSTALS SHINE AGAIN", 54, 5, image.font5)
-            OS.center(t, "THE VOID IS SEALED", 64, 1, image.font5)
+            OS.center(t, "THE HOLLOW IS SEALED", 64, 1, image.font5)
             OS.center(t, "SCORE " + (totalExp() + gold) + (isNew ? "  NEW RECORD!" : "  BEST " + best), 78, 1, image.font5)
             OS.center(t, "A: NEW GAME   B: MENU", 94, 9, image.font5)
         }
@@ -3700,19 +5485,36 @@ namespace Saga {
     }
 
     export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(8)
-        m.fillRect(0, 17, 24, 7, 12)
-        m.drawRect(0, 0, 24, 24, 1)
-        m.fillRect(14, 4, 5, 9, 9); m.fillRect(15, 2, 3, 2, 9); m.fillRect(15, 13, 3, 2, 9); m.fillRect(15, 5, 1, 6, 1)
-        m.drawLine(4, 18, 11, 5, 1); m.drawLine(5, 18, 12, 5, 11); m.drawLine(3, 14, 9, 17, 14)
-        m.fillRect(3, 19, 3, 2, 5)
-        m.fillCircle(20, 19, 2, 5)
-        return m
+        return img`
+1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+1 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 1
+1 8 8 8 8 8 8 8 8 8 8 8 8 8 8 9 9 9 8 8 8 8 8 1
+1 8 8 8 8 8 8 8 8 8 8 8 8 8 8 9 9 9 8 8 8 8 8 1
+1 8 8 8 8 8 8 8 8 8 8 8 8 8 9 9 9 9 9 8 8 8 8 1
+1 8 8 8 8 8 8 8 8 8 8 1 b 8 9 1 9 9 9 8 8 8 8 1
+1 8 8 8 8 8 8 8 8 8 1 b 8 8 9 1 9 9 9 8 8 8 8 1
+1 8 8 8 8 8 8 8 8 8 1 b 8 8 9 1 9 9 9 8 8 8 8 1
+1 8 8 8 8 8 8 8 8 1 b 8 8 8 9 1 9 9 9 8 8 8 8 1
+1 8 8 8 8 8 8 8 8 1 b 8 8 8 9 1 9 9 9 8 8 8 8 1
+1 8 8 8 8 8 8 8 1 b 8 8 8 8 9 1 9 9 9 8 8 8 8 1
+1 8 8 8 8 8 8 8 1 b 8 8 8 8 9 9 9 9 9 8 8 8 8 1
+1 8 8 8 8 8 8 1 b 8 8 8 8 8 9 9 9 9 9 8 8 8 8 1
+1 8 8 8 8 8 8 1 b 8 8 8 8 8 8 9 9 9 8 8 8 8 8 1
+1 8 8 e e 8 1 b 8 8 8 8 8 8 8 9 9 9 8 8 8 8 8 1
+1 8 8 8 8 e e b 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 1
+1 8 8 8 8 1 b e e 8 8 8 8 8 8 8 8 8 8 8 8 8 8 1
+1 c c c c 1 b c c e c c c c c c c c c c c c c 1
+1 c c c 1 b c c c c c c c c c c c c c 5 5 5 c 1
+1 c c 5 5 5 c c c c c c c c c c c c c 5 5 5 c 1
+1 c c 5 5 5 c c c c c c c c c c c c c 5 5 5 c 1
+1 c c c c c c c c c c c c c c c c c c c c c c 1
+1 c c c c c c c c c c c c c c c c c c c c c c 1
+1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+        `
     }
 
     OS.register(10, "CRYSTAL SAGA", "Island-hopping RPG", "RPG", start, icon,
-        "D-PAD=WALK;B (MAP)=PARTY STATUS;DOCK=SAIL ISLANDS;TOWN=INN SAVES/SHOP;CRYSTALS=WIN DUNGEONS;NIGHT=UNDEAD +25% XP;BATTLE=UP/DN + A;B FIGHT=BACK;POISON=HP DRAIN/TURN;SLEEP=WAKES WHEN HIT;ANTIDOTE=CURES BOTH;WEAKNESS=YELLOW DAMAGE;HASTE=ALLY ACTS NOW")
+        "D-PAD=WALK;B (MAP)=PARTY STATUS;DOCK=SAIL ISLANDS;TOWN=INN/SHOP/TALK;CRYSTALS=3 DUNGEONS;DIALOGUE=A NEXT, B SKIP;NIGHT=UNDEAD +25% XP;BATTLE=UP/DN + A;B FIGHT=BACK;POISON=HP DRAIN/TURN;SLEEP=WAKES WHEN HIT;ANTIDOTE=CURES BOTH;WEAKNESS=YELLOW DAMAGE;HASTE=ALLY ACTS NOW")
 }
 
 // ============================================================
@@ -3867,7 +5669,13 @@ namespace Maze {
                 scaredImg.push(im)
             }
         lifeImg = munchImg[3 * 3 + 2]
-        gemImg = OS.pic(["..5..", ".545.", "54145", ".545.", "..5.."])
+        gemImg = img`
+. . 5 . .
+. 5 4 5 .
+5 4 1 4 5
+. 5 4 5 .
+. . 5 . .
+`
 
         kind = Buffer.create(MW * MH)
         dots = Buffer.create(MW * MH)
@@ -4302,16 +6110,32 @@ namespace Maze {
 
     // menu icon (drawn in the default palette; only the menu uses it)
     export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(15)
-        m.drawRect(0, 0, 24, 24, 8)
-        m.drawLine(5, 5, 18, 5, 8); m.drawLine(5, 5, 5, 12, 8)
-        m.drawLine(18, 11, 18, 18, 8); m.drawLine(10, 18, 18, 18, 8)
-        for (let k = 0; k < 5; k++) m.setPixel(8 + k * 2, 9, 13)
-        m.fillRect(3, 14, 5, 5, 6); m.setPixel(6, 15, 1); m.fillRect(7, 16, 1, 2, 15)
-        m.fillRect(12, 12, 5, 4, 2); m.setPixel(13, 13, 1); m.setPixel(15, 13, 1)
-        m.fillRect(19, 2, 3, 3, 13)
-        return m
+        return img`
+8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8
+8 f f f f f f f f f f f f f f f f f f f f f f 8
+8 f f f f f f f f f f f f f f f f f f d d d f 8
+8 f f f f f f f f f f f f f f f f f f d d d f 8
+8 f f f f f f f f f f f f f f f f f f d d d f 8
+8 f f f f 8 8 8 8 8 8 8 8 8 8 8 8 8 8 f f f f 8
+8 f f f f 8 f f f f f f f f f f f f f f f f f 8
+8 f f f f 8 f f f f f f f f f f f f f f f f f 8
+8 f f f f 8 f f f f f f f f f f f f f f f f f 8
+8 f f f f 8 f f d f d f d f d f d f f f f f f 8
+8 f f f f 8 f f f f f f f f f f f f f f f f f 8
+8 f f f f 8 f f f f f f f f f f f f 8 f f f f 8
+8 f f f f 8 f f f f f f 2 2 2 2 2 f 8 f f f f 8
+8 f f f f f f f f f f f 2 1 2 1 2 f 8 f f f f 8
+8 f f 6 6 6 6 6 f f f f 2 2 2 2 2 f 8 f f f f 8
+8 f f 6 6 6 1 6 f f f f 2 2 2 2 2 f 8 f f f f 8
+8 f f 6 6 6 6 f f f f f f f f f f f 8 f f f f 8
+8 f f 6 6 6 6 f f f f f f f f f f f 8 f f f f 8
+8 f f 6 6 6 6 6 f f 8 8 8 8 8 8 8 8 8 f f f f 8
+8 f f f f f f f f f f f f f f f f f f f f f f 8
+8 f f f f f f f f f f f f f f f f f f f f f f 8
+8 f f f f f f f f f f f f f f f f f f f f f f 8
+8 f f f f f f f f f f f f f f f f f f f f f f 8
+8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8
+        `
     }
 
     OS.register(3, "MAZE MUNCH", "Maze chase, 3 mazes", "ARCADE", start, icon,

@@ -151,7 +151,13 @@ namespace Maze {
                 scaredImg.push(im)
             }
         lifeImg = munchImg[3 * 3 + 2]
-        gemImg = OS.pic(["..5..", ".545.", "54145", ".545.", "..5.."])
+        gemImg = img`
+. . 5 . .
+. 5 4 5 .
+5 4 1 4 5
+. 5 4 5 .
+. . 5 . .
+`
 
         kind = Buffer.create(MW * MH)
         dots = Buffer.create(MW * MH)
@@ -586,16 +592,32 @@ namespace Maze {
 
     // menu icon (drawn in the default palette; only the menu uses it)
     export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(15)
-        m.drawRect(0, 0, 24, 24, 8)
-        m.drawLine(5, 5, 18, 5, 8); m.drawLine(5, 5, 5, 12, 8)
-        m.drawLine(18, 11, 18, 18, 8); m.drawLine(10, 18, 18, 18, 8)
-        for (let k = 0; k < 5; k++) m.setPixel(8 + k * 2, 9, 13)
-        m.fillRect(3, 14, 5, 5, 6); m.setPixel(6, 15, 1); m.fillRect(7, 16, 1, 2, 15)
-        m.fillRect(12, 12, 5, 4, 2); m.setPixel(13, 13, 1); m.setPixel(15, 13, 1)
-        m.fillRect(19, 2, 3, 3, 13)
-        return m
+        return img`
+8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8
+8 f f f f f f f f f f f f f f f f f f f f f f 8
+8 f f f f f f f f f f f f f f f f f f d d d f 8
+8 f f f f f f f f f f f f f f f f f f d d d f 8
+8 f f f f f f f f f f f f f f f f f f d d d f 8
+8 f f f f 8 8 8 8 8 8 8 8 8 8 8 8 8 8 f f f f 8
+8 f f f f 8 f f f f f f f f f f f f f f f f f 8
+8 f f f f 8 f f f f f f f f f f f f f f f f f 8
+8 f f f f 8 f f f f f f f f f f f f f f f f f 8
+8 f f f f 8 f f d f d f d f d f d f f f f f f 8
+8 f f f f 8 f f f f f f f f f f f f f f f f f 8
+8 f f f f 8 f f f f f f f f f f f f 8 f f f f 8
+8 f f f f 8 f f f f f f 2 2 2 2 2 f 8 f f f f 8
+8 f f f f f f f f f f f 2 1 2 1 2 f 8 f f f f 8
+8 f f 6 6 6 6 6 f f f f 2 2 2 2 2 f 8 f f f f 8
+8 f f 6 6 6 1 6 f f f f 2 2 2 2 2 f 8 f f f f 8
+8 f f 6 6 6 6 f f f f f f f f f f f 8 f f f f 8
+8 f f 6 6 6 6 f f f f f f f f f f f 8 f f f f 8
+8 f f 6 6 6 6 6 f f 8 8 8 8 8 8 8 8 8 f f f f 8
+8 f f f f f f f f f f f f f f f f f f f f f f 8
+8 f f f f f f f f f f f f f f f f f f f f f f 8
+8 f f f f f f f f f f f f f f f f f f f f f f 8
+8 f f f f f f f f f f f f f f f f f f f f f f 8
+8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8
+        `
     }
 
     OS.register(3, "MAZE MUNCH", "Maze chase, 3 mazes", "ARCADE", start, icon,

@@ -30,22 +30,25 @@ screen and home bar, for example `"VOLUME 1: ACTION"`) and the games, in home-sc
 
 ### Flash budget
 
-A cartridge must fit in the micro:bit V2's **344 KB program area** (see [HARDWARE.md](HARDWARE.md)).
-MakeCode's engine plus the OS take about 150 KB, which leaves about **193 KB for games**. Each
-game adds roughly this much (measured with real N3 builds, version 4):
+A cartridge must fit in the micro:bit V2's **344 KB program area**, minus about **8 KB** the
+compiler keeps in reserve (see [HARDWARE.md](HARDWARE.md#flash-budget-three-cartridges-of-four-games)).
+MakeCode's engine plus the OS take about 150 KB of it. Roughly what each game adds in version 5
+(each measured alone with the OS; approximate):
 
 | Game | Size | | Game | Size |
 |---|---|---|---|---|
-| Hellbit | 68 KB | | Fist Clash | 41 KB |
-| Crystal Saga | 63 KB | | Iron Storm | 39 KB |
-| City Heist | 61 KB | | Pip's Quest | 34 KB |
-| Dead Night | 50 KB | | Nitro Run | 28 KB |
-| Night Hunter | 47 KB | | Maze Munch | 23 KB |
-| Dash Rush | 42 KB | | Block Drop | 17 KB |
+| Hellbit | ~68 KB | | Dash Rush | ~43 KB |
+| Crystal Saga | ~78 KB | | Fist Clash | ~41 KB |
+| City Heist | ~61 KB | | Iron Storm | ~37 KB |
+| Dead Night | ~59 KB | | Nitro Run | ~31 KB |
+| Night Hunter | ~50 KB | | Pip's Quest | ~31 KB |
+| Block Drop | ~23 KB | | Maze Munch | ~22 KB |
 
-Games share some engine code, so a cartridge is a little smaller than the sum of its games.
-Current free space: volume 1 **20.7 KB**, volume 2 **21.9 KB**, volume 3 **27.1 KB**.
-If MakeCode says **"program too big by N bytes"**, move a game to another cartridge or remove one.
+Games in one cartridge share engine code, and the story dialogue box (about 4 KB) is counted
+once per cartridge, so a cartridge is not exactly the sum of its games.
+**Free space now: volume 1 1,920 bytes, volume 2 4,736 bytes, volume 3 1,616 bytes.** All three
+are nearly full: adding to a game usually means saving space somewhere else first.
+If MakeCode says **"program too big by N bytes"**, that is exactly how much has to go.
 
 ## Size tools
 
@@ -53,6 +56,19 @@ If MakeCode says **"program too big by N bytes"**, move a game to another cartri
   (`const T = [1, 2, 3, ...]`, at least 5 numbers, never written to) as flash `hex` buffers and
   their reads as `OS.rd(T, i)` / `OS.rdf(T, i)`. The modules in `src/` are already converted;
   run it on new games.
+- **Art as `img` literals.** `tools/art.py` is a small pixel-art kit (shapes, auto-shading,
+  outlines) that prints sprites as MakeCode `img` literals and saves preview sheets to `/tmp`.
+  The scripts in `art/` drew the story portraits, Crystal Saga's monsters, heroes and tiles, and
+  Night Hunter's and Dead Night's characters:
+
+  ```
+  python3 art/gen_saga.py      # writes art/saga_art.ts
+  python3 art/night_art.py     # writes art/night_art.ts
+  python3 art/zombie_art.py    # writes art/zombie_art.ts
+  ```
+
+  Paste the output into the game module. Crystal Saga's game module uses the first 14 of the
+  generated map tiles (the last two belonged to a removed island).
 
 ## Testing checklist before committing
 
@@ -62,4 +78,5 @@ If MakeCode says **"program too big by N bytes"**, move a game to another cartri
   - MENU → SAVE GAME ("GAME SAVED"), MOVE LIST, any options, RESUME;
   - MENU → EXIT TO BIT-OS → A; back on the home screen;
   - open the game again → CONTINUE restores the save.
+- For story games: play the first scene through with A, and skip one with B.
 - Download to the micro:bit and check there is no "program too big" message.

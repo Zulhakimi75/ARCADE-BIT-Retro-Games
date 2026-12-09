@@ -894,16 +894,32 @@ namespace Dash {
     }
 
     export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(9)
-        m.fillRect(0, 15, 24, 9, 14)
-        for (let k = 0; k < 24; k += 8) m.fillRect(k, 17, 4, 7, 4)
-        m.fillRect(0, 14, 24, 2, 7)
-        m.fillCircle(12, 9, 5, 7); m.drawLine(8, 7, 16, 11, 6)
-        m.fillRect(13, 7, 3, 2, 1)
-        for (let k = 0; k < 3; k++) m.drawLine(1, 6 + k * 3, 5, 6 + k * 3, 1)
-        m.fillCircle(20, 5, 2, 5); m.setPixel(19, 4, 1)
-        return m
+        return img`
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 1 5 5 9 9
+9 9 9 9 9 9 9 9 9 7 7 7 7 7 7 7 9 9 9 5 5 5 9 9
+9 1 1 1 1 1 9 9 7 7 7 7 7 7 7 7 7 9 9 5 5 5 9 9
+9 9 9 9 9 9 9 9 6 6 7 7 7 1 1 1 7 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 7 7 6 6 7 1 1 1 7 9 9 9 9 9 9 9
+9 1 1 1 1 1 9 9 7 7 7 7 6 6 7 7 7 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 7 7 7 7 7 7 6 6 7 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 7 7 7 7 7 7 7 7 6 9 9 9 9 9 9 9
+9 1 1 1 1 1 9 9 7 7 7 7 7 7 7 7 7 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 7 7 7 7 7 7 7 9 9 9 9 9 9 9 9
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+e e e e e e e e e e e e e e e e e e e e e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+        `
     }
 
     OS.register(11, "DASH RUSH", "High-speed runner, 4 zones", "SPEED", start, icon,

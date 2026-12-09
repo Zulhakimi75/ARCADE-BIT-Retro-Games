@@ -1,4 +1,4 @@
-# How Cytron-Retro (BIT-OS 4) works
+# How Cytron-Retro (BIT-OS 5) works
 
 ## Overview
 
@@ -56,13 +56,16 @@ The home screen shows the games in registration order. Removing a namespace remo
 | Function | Purpose |
 |---|---|
 | `register`, `volume`, `boot`, `launch`, `toMenu` | registry, cartridge name, switching games |
-| `palette(buf)` | set the game's 16-colour palette (the menu swaps in its own and restores this one) |
+| `palette(buf)` | set the game's 16-colour palette (the menu swaps in its own and restores this one; called from a menu option, it takes effect on RESUME) |
 | `onSave(fn)` | `fn` returns the game state as `number[]`, or `null` when it can't be saved right now; set `OS.saveLabel` (e.g. `"LEVEL 3"`) |
 | `loadState()` | the saved state if the player chose CONTINUE, else `null` (returned once) |
 | `save(quiet)`, `clearSave()`, `hasSave(id)` | save now (quiet = "AUTOSAVED" for checkpoints), delete, check |
 | `option(labelFn, actFn)` | add a game option to the game menu (e.g. MINIMAP: ON) |
 | `noCombo()` | the game uses hold-B, so A + B does not open the menu |
 | `toast(msg)` | short banner message |
+| `story(lines, names, faces, colours, done, pal)` | queue a story scene (see below); `pal` is a palette to show it in, or `null` |
+| `storyPending()`, `talking()` | a scene is queued / on screen |
+| `talk(lines, names, faces, colours, done)` | open a dialogue box straight away (`story` calls this) |
 | `hiScore(id)`, `submitScore(id, s)` | high scores; flash is written only for a new record |
 | `endCard(...)` | shared GAME OVER / SCORE / BEST / retry card |
 | `Clock.tick(max)` | frame time from `control.millis()`, clamped to 0…max |
@@ -86,11 +89,33 @@ and a **seed** for generated maps, so the map is regenerated identically instead
 4. EXIT asks for confirmation ("UNSAVED PROGRESS WILL BE LOST", every line at most 16
    characters so it stays in its box); RESUME pops the scene and restores the game's palette.
 
+### Story scenes
+
+`OS.story()` shows a dialogue box with the speaker's 24 × 24 portrait over the frozen game:
+
+```ts
+OS.story([
+    "1:(RADIO) IS ANYONE OUT THERE? THIS IS DR. HALE.",
+    "0:I HEAR YOU, DOC."
+], NAMES, PORTRAITS, [15, 3, 1, 4], function () { /* after the last line */ }, null)
+```
+
+- Each line is `"S:text"`, where `S` is a speaker digit indexing `names` and `faces`.
+- Colours are `[box, border, text, name tag]` in the game's palette.
+- The scene opens a few frames after the call, from the game's own update loop, so a game can
+  call `story()` anywhere, even in `start()`. The game is paused with `pushScene()` while it is
+  open, exactly like the menu.
+- Text wraps at 19 characters a row, four rows a page; a longer line continues on the next page
+  by itself. The text types out; **A** completes the line or moves on, **B** skips the scene.
+- The scene code is only compiled into a cartridge if one of its games calls `story()`: the hook
+  is installed on first use.
+
 ### Home screen and battery
 
 The home screen is a carousel of game cards with the cartridge name at the top left and the
-battery gauge at the top right. The battery is read once a second, smoothed, and its text is
-cached so it costs nothing per frame. See [HARDWARE.md](HARDWARE.md#battery-gauge).
+battery gauge at the top right (also shown in the game menu). The battery is read once a second
+(eight samples averaged), smoothed, run through an AA discharge curve and cached, so it costs
+nothing per frame. B on the home screen switches alkaline / rechargeable. See [HARDWARE.md](HARDWARE.md#battery-gauge).
 
 ## Lessons from real hardware (please keep these)
 
@@ -104,6 +129,14 @@ cached so it costs nothing per frame. See [HARDWARE.md](HARDWARE.md#battery-gaug
    number plus RAM. `tools/convert_tables.py` converts them. A hex string must have no spaces and
    the right length (a palette is exactly 96 hex characters), or the game panics on start.
 5. **Never add two `hex` literals together** (TS2365): write one literal.
+6. **Store art as `img` literals**, not as text rows (`OS.pic([...])`) or as drawing code. A literal
+   costs half a byte per pixel; text rows cost a byte per pixel plus the code that builds the
+   array, and each drawing call costs tens of bytes. Converting the old sprites and the 12 home
+   icons to literals saved several KB per cartridge. Literals are read-only until modified, at which
+   point the runtime copies them, so `clone()`, `replace()` and drawing on them are all fine.
+7. **Logic is the expensive part**: about 80 bytes of flash per line of compiled game code.
+   Library code is only included when something calls it, so the first game in a cartridge to use
+   a feature (the dialogue box, string splitting...) pays for it.
 
 ## Writing a new game
 

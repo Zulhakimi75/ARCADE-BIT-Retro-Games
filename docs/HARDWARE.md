@@ -47,6 +47,7 @@ Cytron-Retro cartridge replaces it; to get MicroCode back, flash it again from C
 | B | second action (reload, kick, jump, back); hold-B actions in Hellbit, Dead Night, City Heist |
 | MENU | the Cytron-Retro game menu |
 | A + B held 0.6 s | opens the game menu too, in games that don't use hold-B |
+| B on the home screen | battery type: alkaline / rechargeable |
 
 ## Flash budget: three cartridges of four games
 
@@ -58,18 +59,19 @@ Measured from real micro:bit V2 (N3) builds:
 | **Program area** (MakeCode engine + OS + games) | `0x1D000 – 0x72FFF` | **344 KB** |
 | Reserved (bootloader, settings: saves and high scores) | from `0x73000` | n/a |
 
-The engine and the OS take about 150 KB of the program area, leaving about 193 KB for games.
-The upgraded games (version 4) are much bigger than before (see [BUILDING.md](BUILDING.md#flash-budget)),
-so six per cartridge no longer fits; four does:
+The compiler also keeps about **8 KB** of the program area in reserve, so a cartridge must stop
+about 8 KB short of `0x73000`. If it doesn't, MakeCode refuses it with *"program too big by N bytes"*.
+The free space below is what remains after that reserve: what you can still add.
 
 | Cartridge | Games | Free flash |
 |---|---|---|
-| `bit_os_volume1.ts` · ACTION | Hellbit, Dead Night, Iron Storm, Block Drop | **20.7 KB** (21 152 bytes) |
-| `bit_os_volume2.ts` · ARCADE | City Heist, Nitro Run, Dash Rush, Fist Clash | **21.9 KB** (22 464 bytes) |
-| `bit_os_volume3.ts` · RPG | Pip's Quest, Night Hunter, Crystal Saga, Maze Munch | **27.1 KB** (27 760 bytes) |
+| `bit_os_volume1.ts` · ACTION | Hellbit, Dead Night, Nitro Run, Block Drop | **1,920 bytes** |
+| `bit_os_volume2.ts` · ARCADE | City Heist, Iron Storm, Dash Rush, Fist Clash | **4,736 bytes** |
+| `bit_os_volume3.ts` · RPG | Pip's Quest, Night Hunter, Crystal Saga, Maze Munch | **1,616 bytes** |
 
-City Heist sits in volume 2 and Block Drop in volume 1 because of these sizes: swapping them
-would push volume 1 over the limit.
+All three are nearly full. As a guide, one line of game logic costs about 80 bytes once compiled,
+while art stored as `img` literals costs half a byte per pixel. Iron Storm and Nitro Run swapped
+cartridges in version 5 so that the story games fit.
 
 ## RAM
 
@@ -79,29 +81,52 @@ micro:bit; on boot only that game builds its images, maps and tables, so each ga
 
 ## Battery gauge
 
-The home screen shows a battery bar and percentage in the top-right corner
-(green above 50 %, yellow above 20 %, red below).
+The home screen and the game menu show a battery bar and percentage in the top-right corner
+(green above 50 %, yellow above 20 %, red below, blinking at 10 % or less). In a game, a
+**LOW BATTERY - SAVE!** banner appears once when the charge reaches 10 %.
 
 The micro:bit has no battery sensor of its own, and the ARCADE:BIT guide does not describe a
-battery-voltage line to the micro:bit (the console has its own low-power LED). So the gauge reads
-an analog pin, by default **P1**, once a second, and shows **`--%`** while nothing is connected
-(a reading under 300).
+battery-voltage line to the micro:bit (the console only has its own low-power LED). So the gauge
+reads the 4 × AA pack on edge pin **P1** through a voltage divider. Until that is wired it shows **`--%`**
+(any reading under 300 counts as "nothing connected").
 
-To make it live, wire the battery's + terminal to P1 through a **voltage divider** so that P1 never
-sees more than 3.3 V, with ground shared. Then set the calibration constants at the top of the
-battery section in `src/00_os.ts`:
+### Wiring
+
+```
+battery pack +  ──[ R1 200 kΩ ]──┬── P1
+                                 │
+GND ─────────────[ R2 100 kΩ ]───┘
+```
+
+R1 = 200 kΩ, R2 = 100 kΩ divides by 3, so even fresh lithium AA cells (7.2 V) put under
+2.5 V on the pin. Ground must be shared with the micro:bit.
+
+### How the percentage is worked out
+
+1. Eight readings are averaged, once a second.
+2. Pin volts = reading × 3.3 / 1023; pack volts = pin volts × 3; cell volts = pack volts / 4.
+3. Cell volts are smoothed, then looked up on a **real discharge curve** (0.90–1.60 V in 0.05 V
+   steps) rather than a straight line, because AA cells sag quickly at first, stay flat in the
+   middle and drop off at the end:
+   - **Alkaline** (default): 1.50 V ≈ 95 %, 1.30 V ≈ 50 %, 1.20 V ≈ 27 %, 1.10 V ≈ 9 %.
+   - **Rechargeable NiMH**: a flat 1.2 V plateau: 1.30 V ≈ 88 %, 1.25 V ≈ 65 %, 1.20 V ≈ 35 %.
+4. The number never creeps upward from noise: it only rises by 5 % or more (new batteries).
+
+Press **B on the home screen** to switch between **AA: ALKALINE** and **AA: RECHARGEABLE**; the
+choice is remembered.
+
+### Settings in `src/00_os.ts`
 
 ```ts
 const BATT_PIN = DAL.CFG_PIN_P1   // analog pin used
-const BATT_FULL = 651             // reading for a full battery
-const BATT_EMPTY = 512            // reading for an empty battery
+const BATT_DIV = 3.0              // divider ratio (R1 + R2) / R2
+const BATT_VREF = 3.3             // ADC reference = the micro:bit supply
+const BATT_CELLS = 4              // AA cells in series
+const BATT_CAL = 1.0              // trim: multimeter pack volts / gauge pack volts
 ```
 
-Readings run 0–1023 for 0–3.3 V. The defaults suit a 3.7 V LiPo through a 1:2 divider
-(4.2 V → 651, 3.3 V → 512). For the ARCADE:BIT's 4 × AA pack (about 6.0 V fresh, about 4.4 V flat)
-through a 1:2 divider (for example two 100 kΩ resistors), use about **`BATT_FULL = 930`** and
-**`BATT_EMPTY = 682`**. Better still, measure your own: print `analogRead()` with fresh and
-with flat batteries and use those numbers. Rebuild the cartridges afterwards.
+To calibrate, measure the pack with a multimeter and compare it with what the gauge implies;
+set `BATT_CAL` to the ratio (for example 1.03), then rebuild the cartridges.
 
 ## Performance notes
 

@@ -11,13 +11,16 @@ The game is frozen while the menu is open. Saving is refused, with a "CAN'T SAVE
 in a few in-between states (a fight in progress, a battle, a select screen). Several games also
 **autosave** at checkpoints, noted below.
 
+Story scenes (Dead Night, Night Hunter, Crystal Saga) freeze the game under a dialogue box with
+the speaker's portrait: **A** shows the rest of the line or moves on, **B** skips the scene.
+
 Contents: [Volume 1: ACTION](#volume-1-action) · [Volume 2: ARCADE](#volume-2-arcade) · [Volume 3: RPG](#volume-3-rpg)
 
 ---
 
 ## Volume 1: ACTION
 
-### Hellbit · Doom-style FPS
+### Hellbit · raycast FPS
 
 <img src="screenshots/hellbit.png" width="240"> <img src="screenshots/hellbit_wheel.png" width="240"> <img src="screenshots/hellbit_minimap.png" width="240">
 
@@ -38,12 +41,12 @@ next one; clearing a level autosaves.
 - **Menu option:** **MINIMAP: ON/OFF**, a corner map of the level (remembered).
 - Hold-B is the wheel, so only MENU opens the game menu.
 
-### Dead Night · zombie survival horror
+### Dead Night · survival horror
 
-<img src="screenshots/zombie.png" width="240">
+<img src="screenshots/zombie.png" width="240"> <img src="screenshots/zombie_story.png" width="240"> <img src="screenshots/zombie_survivor.png" width="240">
 
-Top-down survival with a flashlight cone in the dark. Survive 10 nights; on night 10 reach the
-rescue helicopter.
+Top-down survival with a flashlight cone in the dark. Survive 10 nights; after night 10 reach
+the rescue helicopter.
 
 | Control | Action |
 |---|---|
@@ -51,53 +54,72 @@ rescue helicopter.
 | A | shoot (bash when out of ammo) |
 | tap B | reload |
 | hold B | swap gun |
+| story scenes | A next line, B skip |
 
-- **Six zombie types:** walker, runner, crawler, spitter, tank, abomination.
-- **Infection:** bites raise an infection meter; antidotes take 50 % off.
-- **Flashlight battery** drains; battery pickups recharge it. After each night a supply crate drops: follow its flare to find it.
+- **Story:** each night opens with a radio scene. **Dr. Hale**, whose *Project Lazarus* started the
+  outbreak, and **June**, the rescue pilot, talk you through the nights, and Hale's own story turns
+  darker as they go.
+- **Survivors:** on nights 3, 6 and 9 someone calls for help (**Lily**, **Walt**, **Priya**). A white
+  arrow points to them and a timer counts down, faster when zombies are near them. Reach them in
+  time and they give you supplies (battery, shotgun shells, antidote + medkit); miss them and they turn.
+- **Endings:** the final scene changes with how many survivors you saved, and whether Priya, who
+  carries Hale's cure notes, got out.
+- **Six zombie types:** walker, runner, crawler, spitter, tank and the abomination (nights 5 and 10).
+- **Infection:** bites raise an infection meter. **Above 50 % it keeps rising on its own**; at 100 %
+  you turn. Antidotes take 50 % off.
+- **Flashlight battery** drains (twice as fast in the **fog of night 7**); battery pickups recharge it.
+  After each night a supply crate drops: follow its flare to find it.
 - Only MENU opens the game menu.
 
-### Iron Storm · run-and-gun
+### Nitro Run · pseudo-3D racer
 
-<img src="screenshots/iron.png" width="240">
-
-Side-scrolling commando through jungle stages with parallax, water pits and a core to destroy at the end.
+<img src="screenshots/racer.png" width="240"> <img src="screenshots/racer_select.png" width="240">
 
 | Control | Action |
 |---|---|
-| Left / Right | run |
-| B | jump · Down + B drops through a platform |
-| A (hold) | shoot |
-| Up / Up + side | aim up / diagonally |
-| Down | go prone · in the air: shoot down |
+| Left / Right | steer |
+| A | gas |
+| B / Down | brake |
+| Up | nitro boost |
 
-- **Weapon pods:** **M** machine gun, **S** spread shot, **L** piercing laser.
-- Saves record the stage.
+- **Tracks:** Sunset Coast, Desert Dunes, Neon City, Alpine Pass, **all open from the start**.
+  **Cars:** Viper, Bolt, Bruiser, Ghost, each with its own speed, acceleration, grip and armour.
+- Each track has its own sky (dithered gradient, sun glow, parallax clouds), skyline, two kinds
+  of roadside scenery and billboards. Cars are detailed (glass, light clusters, chrome, rims) and cast shadows.
+- Visibility: lane radar, flashing chevrons for cars ahead, tail lights; speed lines at full boost.
+- Checkpoints give time and nitro; passing cars refills nitro. Each track keeps its own best score.
 
 ### Block Drop · falling blocks
 
-<img src="screenshots/blocks.png" width="240">
+<img src="screenshots/blocks_modes.png" width="240"> <img src="screenshots/blocks.png" width="240">
 
 | Control | Action |
 |---|---|
+| Up / Down, A | choose a mode |
 | Left / Right (hold) | move |
 | Down / Up | soft drop / hard drop |
 | A | rotate |
 | B | hold piece |
 
+- **Modes:**
+  - **MARATHON**: classic; level up every 10 lines.
+  - **TURBO**: starts at level 8, levels up every 5 lines, double points.
+  - **SPRINT 40**: clear 40 lines as fast as you can; the record is your best time.
+  - **ULTRA 2:00**: the highest score you can make in two minutes.
+- Each mode keeps its own record (Marathon's is the console high score).
+- **Themes** (game menu, remembered): CLASSIC, NEON, POCKET (four greens), CANDY, SUNSET.
 - Scoring: 100–800 × level for lines, **T-spins**, **back-to-back** ×1.5, combos.
-- Level up every 10 lines; each level has its own frame colour theme.
-- SAVE GAME stores the whole board.
+- SAVE GAME stores the whole board, the mode and its timer.
 
 ---
 
 ## Volume 2: ARCADE
 
-### City Heist · Vice-style open world
+### City Heist · open-world crime
 
 <img src="screenshots/heist.png" width="240">
 
-Top-down open-world crime with an 80s Vice City-style HUD: clock, money, wanted stars, weapon
+Top-down open-world crime with an 80s neon HUD: clock, money, wanted stars, weapon
 icon and a round radar.
 
 | Control | Action |
@@ -116,20 +138,22 @@ icon and a round radar.
 - **Menu options:** **STEER: DIRECT / TANK** (TANK keeps the old rotate-and-throttle controls), **RADAR: ON / OFF**.
 - Only MENU opens the game menu.
 
-### Nitro Run · pseudo-3D racer
+### Iron Storm · run-and-gun
 
-<img src="screenshots/racer.png" width="240"> <img src="screenshots/racer_select.png" width="240">
+<img src="screenshots/iron.png" width="240">
+
+Side-scrolling commando through jungle stages with parallax, water pits and a core to destroy at the end.
 
 | Control | Action |
 |---|---|
-| Left / Right | steer |
-| A | gas |
-| B / Down | brake |
-| Up | nitro boost |
+| Left / Right | run |
+| B | jump · Down + B drops through a platform |
+| A (hold) | shoot |
+| Up / Up + side | aim up / diagonally |
+| Down | go prone · in the air: shoot down |
 
-- **Tracks:** Sunset Coast, Desert Dunes, Neon City, Alpine Pass. **Cars:** Viper, Bolt, Bruiser, Ghost, each with its own speed, acceleration, grip and armour.
-- Visibility: lane radar, flashing chevrons for cars ahead, tail lights.
-- Checkpoints give time and nitro; passing cars refills nitro; 5 checkpoints unlock the next track.
+- **Weapon pods:** **M** machine gun, **S** spread shot, **L** piercing laser.
+- Saves record the stage.
 
 ### Dash Rush · high-speed runner
 
@@ -176,14 +200,18 @@ icon and a round radar.
 | A / Up | jump (hold for higher) · **press again in the air to double jump** |
 
 - **Worlds:** Grassland, Desert, Cave, Snowfield, Castle, with moving platforms and springs.
+- **Springs** launch you high (to the coin ledges above them) whether or not you hold jump.
+- **No going back:** the screen only scrolls forward, and its left edge is a wall.
+- **Losing a life restarts the level** from its beginning, with the coins and score you had when
+  you entered it. At GAME OVER, A retries the same level with 3 fresh lives.
 - Stomp beetles, hoppers and bats; never stomp the spiky ones. Head-bump gem blocks.
 - 100 coins = extra life. Reach the flag to clear a level.
 
-### Night Hunter · vampire-hunting action
+### Night Hunter · gothic action
 
-<img src="screenshots/night.png" width="240"> <img src="screenshots/night_boss.png" width="240">
+<img src="screenshots/night.png" width="240"> <img src="screenshots/night_story.png" width="240"> <img src="screenshots/night_boss.png" width="240">
 
-Gothic whip action under a blood moon.
+Whip action under a blood moon.
 
 | Control | Action |
 |---|---|
@@ -192,28 +220,42 @@ Gothic whip action under a blood moon.
 | B | jump (fixed arc) |
 | A | crack the whip |
 | Up + A | sub-weapon (costs 1 heart) |
+| story scenes | A next line, B skip |
 
+- **Story:** the hunter **Kael** climbs Count **Voras**'s castle to save his sister **Elin** before the
+  full moon turns her. Old **Oswin** and **Sister Mara** help him along the way; they stand at the
+  start of their stages, and every stage opens with a scene. Voras taunts you before each of his fights.
+- Seven story stages and an epilogue, then the castle continues as **Endless Night** (EN on the HUD).
 - **Sub-weapons:** dagger (fast), axe (high arc), holy water (floor flames), cross (boomerang).
 - Whip candles for items; cracked walls hide meat.
 - **Bosses:** the **Vampire Lord** on odd stages, the Night Wyrm on even ones.
 
-### Crystal Saga · island-hopping RPG
+### Crystal Saga · story RPG
 
-<img src="screenshots/saga.png" width="240"> <img src="screenshots/saga_battle.png" width="240"> <img src="screenshots/saga_sail.png" width="240">
-<br><img src="screenshots/saga_night.png" width="240"> <img src="screenshots/saga_status.png" width="240">
+<img src="screenshots/saga_story.png" width="240"> <img src="screenshots/saga.png" width="240"> <img src="screenshots/saga_battle.png" width="240">
+<br><img src="screenshots/saga_boss.png" width="240"> <img src="screenshots/saga_town.png" width="240"> <img src="screenshots/saga_status.png" width="240">
 
 | Control | Action |
 |---|---|
 | D-pad | walk |
 | B (on the map) | party status |
 | in battle | Up / Down + A to choose, B to go back |
+| story scenes | A next line, B skip |
 
-- **Party:** Arin, Lyra, Bram. **Islands:** Elm, Sand, Frost, Void; sail between them from the docks.
+- **Story:** the Void King is draining the crystals. Elder Alm sends **Arin**, **Lyra** and **Bram**
+  after the EARTH (Elm Isle cave), SUN (Sand Isle pyramid) and FROST (Frost Isle ice cave) crystals.
+  All three raise the **Void Isle**, whose seven-floor tower holds **General Morg** (floor 4), the
+  Void King, and the thing he serves: **THE HOLLOW**, a second, final battle.
+- Story scenes with portraits: the elder, **Captain Rey** (who sails you between islands), **Queen
+  Nefra** of Dune, **Skald** of Rime, the Void King and Morg. Each guardian has its own scene, and
+  each crystal is followed by one. Use **TALK** in towns for hints that change as the story moves on.
 - **Day and night:** at night undead roam and give +25 % XP.
-- 34 monster types, 12 spells (including Haste), gear tiers, treasure chests.
-- **Status effects:** poison drains HP each turn, sleep ends when hit; an antidote cures both. Yellow numbers mean you hit a weakness.
-- Collect the crystals from each island's dungeon to win. Towns have an inn (saves) and a shop.
-- Saving works on the map, not in battle.
+- 36 monsters drawn as detailed sprites (recoloured per species), 12 spells (including Haste),
+  gear tiers, treasure between dungeon floors. Battles have drawn backdrops for each island and
+  dungeon, with flickering torches underground.
+- **Status effects:** poison drains HP each turn, sleep ends when hit; an antidote cures both.
+  Yellow numbers mean you hit a weakness.
+- Towns have an inn (heal and save), a shop and TALK. Saving works on the map, not in battle.
 
 ### Maze Munch · maze chase
 

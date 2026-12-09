@@ -6,7 +6,7 @@
 //
 //  VOLUME 2: ARCADE
 //   CITY HEIST   open-world crime
-//   NITRO RUN    pseudo-3D racer
+//   IRON STORM   run-and-gun
 //   DASH RUSH    high-speed runner
 //   FIST CLASH   1-on-1 fighter
 //
@@ -102,7 +102,7 @@ namespace OS {
     // games set their palette through here so the menu can restore it
     export function palette(p: Buffer) {
         gamePal = p
-        image.setPalette(p)
+        if (!menuOn) image.setPalette(p)      // from a menu option: applied on RESUME
     }
 
     // ---------- shared services ----------
@@ -226,6 +226,114 @@ namespace OS {
         const id = games[curGame].id
         settings.remove("sv" + id)
         settings.remove("sl" + id)
+    }
+
+    // ---------- story dialogue (shared by the story games) ----------
+    // talk(lines, names, faces, colours, done): each line is "S:text" where S is a
+    // speaker digit indexing names[] and faces[]. The game is frozen under the box
+    // (pushScene); A types out / advances, B skips the scene; done() runs at the end.
+    // colours = [box, border, text, name tag]
+    let tkLines: string[] = null
+    let tkNames: string[] = null
+    let tkFaces: Image[] = null
+    let tkCol: number[] = null
+    let tkDone: () => void = null
+    let tkBg: Image = null
+    let tkI = 0
+    let tkN = 0
+    let tkWho = 0
+    let tkRows: string[] = []
+
+    export function talking(): boolean { return tkLines != null }
+
+    // story(): queue a scene; it opens a few frames later from the game's own update loop,
+    // so a game can call it anywhere (even in start()). pal: colours to show it in (or null).
+    let stQ: string[] = null
+    let stNames: string[] = null
+    let stFaces: Image[] = null
+    let stCol: number[] = null
+    let stDone: () => void = null
+    let stPal: Buffer = null
+    let stFrames = 0
+    export function story(lines: string[], names: string[], faces: Image[], col: number[], done: () => void, pal: Buffer) {
+        if (lines.length == 0) { if (done) done(); return }
+        stQ = lines; stNames = names; stFaces = faces; stCol = col; stDone = done; stPal = pal
+        if (stFrames == 0) { stFrames = 1; game.onUpdate(storyTick) }   // hooked on first use only
+    }
+    export function storyPending(): boolean { return stQ != null }
+    function storyTick() {
+        stFrames++
+        if (!stQ || stFrames < 4 || menuOn) return
+        const l = stQ
+        const d = stDone
+        stQ = null
+        if (stPal) image.setPalette(stPal)
+        talk(l, stNames, stFaces, stCol, function () {
+            if (gamePal) image.setPalette(gamePal)
+            if (d) d()
+        })
+    }
+
+    function tkLoad() {
+        const ln = tkLines[tkI]
+        tkWho = ln.charCodeAt(0) - 48
+        let txt = ln.substr(2)
+        // greedy word wrap, 19 characters a row beside the face
+        tkRows = []
+        while (txt.length > 19) {
+            if (tkRows.length == 4) {                  // too long for the box: continue on a new page
+                tkLines.insertAt(tkI + 1, ln.substr(0, 2) + txt)
+                txt = ""
+                break
+            }
+            let cut = 19
+            while (cut > 0 && txt.charAt(cut) != " ") cut--
+            if (cut == 0) cut = 19
+            tkRows.push(txt.substr(0, cut))
+            txt = txt.substr(cut + 1)
+        }
+        if (txt.length > 0) tkRows.push(txt)
+        tkN = 0
+    }
+
+    function tkNext() {
+        if (tkN < 80) { tkN = 80; return }
+        tkI++
+        if (tkI < tkLines.length) { tkLoad(); return }
+        const d = tkDone
+        tkLines = null
+        tkBg = null
+        game.popScene()
+        if (d) d()
+    }
+
+    export function talk(lines: string[], names: string[], faces: Image[], col: number[], done: () => void) {
+        tkLines = lines; tkNames = names; tkFaces = faces; tkCol = col; tkDone = done
+        tkI = 0
+        tkLoad()
+        tkBg = screen.clone()
+        game.pushScene()
+        controller.A.onEvent(ControllerButtonEvent.Pressed, tkNext)
+        controller.B.onEvent(ControllerButtonEvent.Pressed, function () { tkI = tkLines.length; tkN = 80; tkNext() })
+        scene.createRenderable(0, function (t: Image, c: scene.Camera) {
+            if (!tkLines) return
+            tkN += 1.5                                  // typewriter
+            t.drawImage(tkBg, 0, 0)
+            t.fillRect(0, 80, 160, 40, tkCol[0])
+            t.drawRect(2, 82, 156, 36, tkCol[1])
+            t.fillRect(5, 86, 28, 28, 15)
+            t.drawImage(tkFaces[tkWho], 7, 88)
+            const nm = tkNames[tkWho]
+            t.fillRect(4, 72, nm.length * 6 + 6, 10, tkCol[1])
+            t.print(nm, 7, 73, tkCol[3], image.font5)
+            let left = Math.floor(tkN)
+            for (let i = 0; i < tkRows.length && i < 4; i++) {
+                const r = tkRows[i]
+                t.print(left >= r.length ? r : r.substr(0, Math.max(0, left)), 38, 87 + i * 8, tkCol[2], image.font5)
+                left -= r.length
+            }
+            if (left > 0 && (control.millis() >> 8) % 2 == 0) t.fillRect(150, 112, 4, 3, tkCol[3])
+        })
     }
 
     // ---------- banner messages ----------
@@ -417,6 +525,8 @@ namespace OS {
                 center(t, "A: YES    B: NO", 76, 5, image.font5)
                 return
             }
+            t.fillRect(118, 0, 42, 13, 15)
+            drawBattery(t)
             const h = 34 + mItems.length * 10
             const y0 = 60 - (h >> 1)
             panel(t, 24, y0, 112, h, 15, 8, 12)
@@ -433,11 +543,17 @@ namespace OS {
 
     function installExit() {
         exitLast = control.millis()
+        battNimh = settings.exists("os_bat") && settings.readNumber("os_bat") == 1
         game.onUpdate(function () {
             const now = control.millis()
             const dt = Math.max(0, Math.min(0.1, (now - exitLast) / 1000))
             exitLast = now
             if (hintLeft > 0) hintLeft -= dt
+            readBattery(false)
+            if (!battWarned && battPct >= 0 && battPct <= 10) {
+                battWarned = true                      // once per game: time to save
+                toast("LOW BATTERY " + battStr + " - SAVE!")
+            }
             if (combo && controller.A.isPressed() && controller.B.isPressed()) {
                 exitHeld += dt
                 if (exitHeld >= 0.6) openMenu()
@@ -583,31 +699,61 @@ namespace OS {
 
     const BOOT_T = 1.8
 
-    // ---------- battery (top-right of the home screen) ----------
-    // The micro:bit V2 has no battery sensor, so the level is read from an edge pin.
-    // Wire the battery to BATT_PIN through a voltage divider and set the two raw
-    // readings (0-1023, 3.3 V = 1023) for a full and an empty battery.
-    // Defaults: a 3.7 V LiPo through a 1:2 divider (4.2 V full -> 651, 3.3 V empty -> 512).
+    // ---------- battery gauge (home screen and game menu, top right) ----------
+    // The ARCADE:BIT runs on 4 x AA cells in series (about 6.4 V fresh, 4.0 V flat)
+    // and the micro:bit has no battery sensor, so the pack is read on an edge pin
+    // through a voltage divider: pack + -- R1 --+-- R2 -- GND, with the middle to BATT_PIN.
+    // BATT_DIV = (R1 + R2) / R2. The default 3.0 (R1 = 200k, R2 = 100k) keeps the pin
+    // under 2.5 V even with fresh lithium AA cells (7.2 V).
+    // The percentage comes from the cell voltage under load through a real discharge
+    // curve (alkaline or NiMH), not a straight line: AA cells sag fast at first,
+    // stay flat in the middle and drop off at the end.
     const BATT_PIN = DAL.CFG_PIN_P1
-    const BATT_FULL = 651
-    const BATT_EMPTY = 512
-    const BATT_MIN_VALID = 300      // below this nothing is connected: show "--%"
+    const BATT_DIV = 3.0            // divider ratio (R1 + R2) / R2
+    const BATT_VREF = 3.3           // ADC reference = the micro:bit supply
+    const BATT_CELLS = 4            // AA cells in series
+    const BATT_CAL = 1.0            // trim: multimeter pack volts / gauge pack volts
+    const BATT_MIN_VALID = 300      // raw reading below this = nothing wired: "--%"
+    // percentage at each cell voltage, 0.90 V .. 1.60 V in 0.05 V steps
+    // alkaline (Energizer E91-class curve at a ~100 mA load) and NiMH (flat 1.2 V plateau)
+    const BATT_ALK = hex`0001020509101b26323f4b565f6364`
+    const BATT_NIMH = hex`00000103060c234158616464646464`
+    let battNimh = false            // chemistry, chosen on the home screen (B button)
     let battPct = -1
-    let battRaw = -1
+    let battV = -1                  // smoothed cell voltage
     let battNext = 0
     let battStr = "--%"
+    let battWarned = false
+    let battMsgT = 0
 
-    function readBattery() {
+    function battCurve(v: number): number {
+        const tb = battNimh ? BATT_NIMH : BATT_ALK
+        const f = (v - 0.9) / 0.05
+        if (f <= 0) return tb[0]
+        if (f >= 14) return tb[14]
+        const i = Math.floor(f)
+        return tb[i] + (tb[i + 1] - tb[i]) * (f - i)
+    }
+
+    // one reading = 8 samples averaged; then smoothed, with hysteresis so the number
+    // never creeps upward from noise (it only rises by 5 or more, e.g. new batteries)
+    function readBattery(force: boolean) {
         const now = control.millis()
-        if (now < battNext) return
-        battNext = now + 1000                       // once a second is plenty
-        let raw = -1
+        if (!force && now < battNext) return
+        battNext = now + 1000
         const pin = pins.pinByCfg(BATT_PIN) as AnalogInPin
-        if (pin) raw = pin.analogRead()
-        if (raw < BATT_MIN_VALID) { battPct = -1; battStr = "--%"; return }
-        battRaw = battRaw < 0 ? raw : battRaw + (raw - battRaw) * 0.3   // smooth out noise
-        const p = clamp(Math.round((battRaw - BATT_EMPTY) * 100 / (BATT_FULL - BATT_EMPTY)), 0, 100)
-        if (p != battPct) { battPct = p; battStr = p + "%" }
+        if (!pin) return
+        let raw = 0
+        for (let i = 0; i < 8; i++) raw += pin.analogRead()
+        raw = raw / 8
+        if (raw < BATT_MIN_VALID) { battPct = -1; battV = -1; battStr = "--%"; return }
+        const v = raw * BATT_VREF / 1023 * BATT_DIV * BATT_CAL / BATT_CELLS
+        battV = battV < 0 ? v : battV + (v - battV) * 0.25
+        const p = clamp(Math.round(battCurve(battV)), 0, 100)
+        if (battPct < 0 || p < battPct || p >= battPct + 5) {
+            battPct = p
+            battStr = p + "%"
+        }
     }
 
     function drawBattery(s: Image) {
@@ -621,6 +767,8 @@ namespace OS {
             const c = battPct > 50 ? 7 : (battPct > 20 ? 5 : 2)
             if (w > 0) s.fillRect(x + 1, y + 1, w, 5, c)
         }
+        const low = battPct >= 0 && battPct <= 10
+        if (low && (control.millis() >> 9) % 2 == 0) s.fillRect(x + 1, y + 1, 11, 5, 2)   // blink when nearly flat
         s.print(battStr, x - 2 - battStr.length * 6, 3, battPct >= 0 && battPct <= 20 ? 2 : 1, image.font5)
     }
 
@@ -681,6 +829,17 @@ namespace OS {
         controller.right.onEvent(ControllerButtonEvent.Pressed, function () { homeMove(1) })
         controller.up.onEvent(ControllerButtonEvent.Pressed, function () { homeMove(-1) })
         controller.down.onEvent(ControllerButtonEvent.Pressed, function () { homeMove(1) })
+        battNimh = settings.exists("os_bat") && settings.readNumber("os_bat") == 1
+        readBattery(true)
+        controller.B.onEvent(ControllerButtonEvent.Pressed, function () {
+            if (!bootDone || launching >= 0) return
+            battNimh = !battNimh                      // battery type: alkaline / rechargeable
+            settings.writeNumber("os_bat", battNimh ? 1 : 0)
+            battPct = -1
+            readBattery(true)
+            battMsgT = t + 1.6
+            blip(660, 30)
+        })
         controller.A.onEvent(ControllerButtonEvent.Pressed, function () {
             if (!bootDone) { t = BOOT_T; return }
             if (launching < 0) {
@@ -695,7 +854,7 @@ namespace OS {
             last = now
             t += dt
             if (t >= BOOT_T) bootDone = true
-            readBattery()
+            readBattery(false)
             slide -= sgn(slide) * Math.min(Math.abs(slide), dt * 7)
             for (let i = 0; i < sx.length; i++) {
                 sx[i] -= sv[i] * dt
@@ -757,6 +916,11 @@ namespace OS {
             s.print(hs, 156 - hs.length * 6, 101, 5, image.font5)
             if (Math.floor(t * 2.5) % 2 == 0) { s.fillRect(x + 45, y + 67, 13, 8, 7); s.print("A", x + 49, y + 68, 15, image.font5) }
 
+            if (t < battMsgT) {
+                const m = battNimh ? "AA: RECHARGEABLE" : "AA: ALKALINE"
+                s.fillRect(158 - m.length * 6 - 4, 13, m.length * 6 + 6, 9, 8)
+                s.print(m, 158 - m.length * 6 - 1, 15, 5, image.font5)
+            }
             // launch transition: the card zooms to full screen
             if (launching >= 0) {
                 const k = Math.min(1, launching)
@@ -2122,18 +2286,32 @@ namespace Heist {
     }
 
     export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(3)
-        m.fillRect(0, 0, 24, 6, 10)
-        m.fillRect(0, 6, 24, 6, 4)
-        m.fillRect(0, 12, 24, 12, 3)
-        m.fillCircle(12, 13, 6, 5)
-        m.fillRect(0, 17, 24, 7, 15)
-        m.fillRect(3, 4, 1, 14, 14); m.fillRect(1, 3, 5, 2, 7); m.fillRect(0, 4, 2, 1, 7); m.fillRect(5, 4, 2, 1, 7)
-        m.fillRect(9, 18, 10, 4, 3); m.fillRect(11, 17, 6, 2, 3); m.fillRect(12, 18, 4, 1, 9)
-        m.setPixel(18, 19, 5); m.setPixel(9, 19, 2)
-        m.fillRect(17, 2, 2, 2, 1); m.fillRect(20, 3, 2, 2, 1)
-        return m
+        return img`
+a a a a a a a a a a a a a a a a a a a a a a a a
+a a a a a a a a a a a a a a a a a a a a a a a a
+a a a a a a a a a a a a a a a a a 1 1 a a a a a
+a 7 7 7 7 7 a a a a a a a a a a a 1 1 a 1 1 a a
+7 7 7 7 7 7 7 a a a a a a a a a a a a a 1 1 a a
+a a a e a a a a a a a a a a a a a a a a a a a a
+4 4 4 e 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4
+4 4 4 e 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4
+4 4 4 e 4 4 4 4 4 5 5 5 5 5 5 5 4 4 4 4 4 4 4 4
+4 4 4 e 4 4 4 4 5 5 5 5 5 5 5 5 5 4 4 4 4 4 4 4
+4 4 4 e 4 4 4 5 5 5 5 5 5 5 5 5 5 5 4 4 4 4 4 4
+4 4 4 e 4 4 4 5 5 5 5 5 5 5 5 5 5 5 4 4 4 4 4 4
+3 3 3 e 3 3 3 5 5 5 5 5 5 5 5 5 5 5 3 3 3 3 3 3
+3 3 3 e 3 3 3 5 5 5 5 5 5 5 5 5 5 5 3 3 3 3 3 3
+3 3 3 e 3 3 3 5 5 5 5 5 5 5 5 5 5 5 3 3 3 3 3 3
+3 3 3 e 3 3 3 5 5 5 5 5 5 5 5 5 5 5 3 3 3 3 3 3
+3 3 3 e 3 3 3 5 5 5 5 5 5 5 5 5 5 5 3 3 3 3 3 3
+f f f e f f f f f f f 3 3 3 3 3 3 f f f f f f f
+f f f f f f f f f 3 3 3 9 9 9 9 3 3 3 f f f f f
+f f f f f f f f f 2 3 3 3 3 3 3 3 3 5 f f f f f
+f f f f f f f f f 3 3 3 3 3 3 3 3 3 3 f f f f f
+f f f f f f f f f 3 3 3 3 3 3 3 3 3 3 f f f f f
+f f f f f f f f f f f f f f f f f f f f f f f f
+f f f f f f f f f f f f f f f f f f f f f f f f
+        `
     }
 
     OS.register(6, "CITY HEIST", "Vice-style open world", "CRIME", start, icon,
@@ -2141,702 +2319,948 @@ namespace Heist {
 }
 
 // ============================================================
-//  GAME 2: NITRO RUN - pseudo-3D arcade racer, 4 tracks, 4 cars
-//   SELECT  Up/Down pick TRACK or CAR row, Left/Right change, A race
-//   RACE    Left/Right steer, A gas, B brake, Up NITRO (meter)
-//   Reach checkpoints before the timer runs out. Close passes and
-//   checkpoints refill nitro. Reach 5 checkpoints to unlock the next
-//   track. Cars ahead show tail lights, a warning chevron when close,
-//   and a dot on the lane radar (right edge).
+//  GAME 9: IRON STORM - run-and-gun commando
+//   Left/Right run, B jump (Down+B drops through bridges)
+//   A shoot (hold to keep firing), aim with the D-pad:
+//   Up = up, Up+side = diagonal, Down = go prone (diagonal down in the air)
+//   Shoot the flying pods for weapons: M machine gun, S spread shot,
+//   L laser (pierces). Every stage has its own time of day.
+//   One hit costs a life. Destroy the fortress core to clear the stage.
 //
-//  Tech: scanline road renderer (one fillRect batch per row, curvature
-//  integrated per row), lookup tables for depth and scale, sprites are
-//  pre-scaled once at load so drawing is a single blit each.
+//  Tech: fixed pools for bullets/enemies/explosions (no allocation in
+//  play), enemies sleep until the camera reaches them, one-way bridges
+//  are a tile flag, the camera only scrolls forward so the level never
+//  needs to be re-simulated behind you.
 // ============================================================
-namespace Racer {
-    // per-track palettes: 0 - | 1 white | 2 red | 3 dark red | 4 yellow | 5 orange | 6 sky light | 7 sky
-    // 8 ground light | 9 ground dark | 10 road | 11 road dark | 12 far hills | 13 near hills | 14 accent | 15 black
-    const PALS = [
-        hex`000000ffffffe02020801010ffe040ff9020a0d8ff5090e050b030307a206a6a724a4a526a5088202850d8c080101018`,
-        hex`000000ffffffe02020801010ffe040ff9020ffd890f09040e0b060c08a407070705858589a5030703020309a30101018`,
-        hex`000000ffffffff3060801030ffe040ff902030286010083030304020203050506038384828285018183840e0ff101018`,
-        hex`000000ffffffe02020801010ffe040ff9020d0e0f090a8c8f0f4ffc8d0e06a6a724a4a528090a8506078205030101018`
-    ]
-    const TNAME = ["SUNSET COAST", "DESERT DUNES", "NEON CITY", "ALPINE PASS"]
-    const CNAME = ["VIPER", "BOLT", "BRUISER", "GHOST"]
-    // car stats: top speed, acceleration, grip, toughness (0..1 crash slow-down kept)
-    const C_TOP = [32, 36, 30, 34]
-    const C_ACC = [16, 13, 18, 15]
-    const C_GRIP = [2.1, 1.8, 2.3, 2.6]
-    const C_TOUGH = [0.5, 0.4, 0.75, 0.5]
-    const C_BODY = [2, 4, 7, 1]
-    const C_DARK = [3, 5, 13, 12]
+namespace Iron {
+    const PAL = hex`000000ffffffe83838902020ffe040ff9028e8b0883878e858a8482c68308a60385a3c209098a05058607848a0101018`
+    // 1 white | 2 red | 3 dark red | 4 yellow | 5 orange | 6 skin | 7 blue | 8 jungle | 9 dark green
+    // 10 brown | 11 dark brown | 12 metal | 13 dark metal | 14 dusk | 15 black
+    const TS = 8
+    const LH = 15
+    const T_GRASS = 1
+    const T_ROCK = 2
+    const T_BRIDGE = 3          // one-way: stand on it, jump up through it
+    const T_METAL = 4
+    const GRAV = 900
+    const E_RUNNER = 0
+    const E_RIFLE = 1
+    const E_TURRET = 2
+    const E_POD = 3
+    const E_PICK = 4
+    const E_CORE = 5
+    const E_GUN = 6
+    const NB = 16               // player bullets
+    const NEB = 24              // enemy bullets
+    const NX = 16               // explosions
 
-    const W = 160
-    const H = 120
-    const HOR = 52              // horizon row
-    const NSEG = 640            // track length in segments (one lap)
-    const DEPTH = 60
-    const DRAW = 85             // sprite draw distance (segments) - far enough to see traffic coming
-    const ROAD_PX = 76
-    const CHECK_LEN = 220
-    const NCARS = 11
-    const SIZES = hex`05000700090009000c000f00130018001d002200`
-
-    const ZT: number[] = []
-    const PX: number[] = []
-    const CX: number[] = []
-    let CURV: number[] = []
-    let MT: number[] = []
-
-    class Car {
-        z: number
-        x: number
-        speed: number
-        col: number
-        laneT: number
-        tx: number
-        passed: boolean
-        constructor() {
-            this.z = 0; this.x = 0; this.speed = 0; this.col = 0; this.laneT = 0; this.tx = 0; this.passed = false
+    class En {
+        kind: number; x: number; y: number; vx: number; vy: number; hp: number; t: number; cd: number
+        alive: boolean; awake: boolean; face: number; flash: number; sub: number
+        constructor(kind: number, x: number, y: number) {
+            this.kind = kind; this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.t = 0
+            this.cd = 1 + Math.random(); this.alive = true; this.awake = false; this.face = -1; this.flash = 0; this.sub = 0
+            this.hp = kind == E_TURRET ? 6 : (kind == E_CORE ? 30 : (kind == E_GUN ? 8 : 1))
         }
     }
 
-    let carImgs: Image[][] = []     // [colour][size]
-    let sceneImgs: Image[] = []     // roadside sprite for this track, per size
-    let signImgs: Image[] = []
-    let playerImgs: Image[] = []    // left, centre, right
-    let bigCar: Image = null
-    let cars: Car[] = []
+    let LW = 0
+    let tiles: Buffer = null
+    let tileImg: Image[] = []
+    let farImg: Image = null
+    let midImg: Image = null
+    let pR: Image[] = []          // player: stand, run1, run2, run3 (facing right)
+    let pL: Image[] = []
+    let proneR: Image = null
+    let proneL: Image = null
+    let ball: Image[] = []
+    let e1R: Image[] = []         // runner frames
+    let e1L: Image[] = []
+    let e2R: Image = null         // rifleman
+    let e2L: Image = null
+    let turretImg: Image = null
+    let podImg: Image[] = []
+    let capImg: Image = null
+    let coreImg: Image = null
+    let medal: Image = null
+    let ens: En[] = []
+    let clock: OS.Clock = null
+    // bullet pools (struct of arrays: no objects created while playing)
+    const bx: number[] = []
+    const by: number[] = []
+    const bvx: number[] = []
+    const bvy: number[] = []
+    const bl: number[] = []
+    const bk: number[] = []          // 0 normal, 1 laser (pierces)
+    const ex: number[] = []
+    const ey: number[] = []
+    const evx: number[] = []
+    const evy: number[] = []
+    const el: number[] = []
+    const xx: number[] = []
+    const xy: number[] = []
+    const xt: number[] = []
+    const xr: number[] = []
 
-    const LMAX = 48
-    const lDz: number[] = []
-    const lX: number[] = []
-    const lKind: number[] = []
-    const lRef: number[] = []
-    let lN = 0
-
-    // state
-    let track = 0
-    let carSel = 0
-    let unlocked = 1
-    let selRow = 0
-    let pos = 0
-    let speed = 0
-    let playerX = 0
-    let steerVis = 0
-    let timeLeft = 0
-    let dist = 0
-    let checks = 0
-    let nextCheck = 0
-    let crashT = 0
-    let shakeT = 0
-    let state = -1              // -1 select, 0 countdown, 1 racing, 2 over
-    let stateT = 0
-    let bgOff = 0
-    let msgT = 0
-    let msg = ""
+    // player
+    let px = 0
+    let py = 0
+    let vx = 0
+    let vy = 0
+    let face = 1
+    let onGround = false
+    let prone = false
+    let aimX = 1
+    let aimY = 0
+    let weapon = 0              // 0 rifle, 1 machine gun, 2 spread
+    let fireCd = 0
+    let inv = 0
+    let dead = false
+    let deadT = 0
+    let runT = 0
+    let spin = 0
+    let dropT = 0
+    let muzzleT = 0
+    let waveT = 0
+    // game
+    let camX = 0
+    let stage = 1
+    let lives = 3
     let score = 0
-    let passes = 0
-    let nitro = 50
-    let boosting = false
+    let nextLife = 20000
+    let spawnT = 2
+    let podT = 6
+    let bossX = 0
+    let clearT = 0
+    let over = false
     let best = 0
     let isNew = false
-    let engineT = 0
-    let last = 0
-    let built = false
+    let seed = 1
+    let stageScore = 0
 
-    // ---------- assets ----------
-    function scaleImg(src: Image, w: number): Image {
-        const h = Math.max(1, Math.idiv(src.height * w, src.width))
-        const out = image.create(w, h)
-        for (let y = 0; y < h; y++) {
-            const sy = Math.idiv(y * src.height, h)
-            for (let x = 0; x < w; x++) {
-                const c = src.getPixel(Math.idiv(x * src.width, w), sy)
-                if (c) out.setPixel(x, y, c)
-            }
-        }
-        return out
+    function rnd(): number {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff
+        return (seed >> 8) / 8388608
     }
+    function rint(a: number, b: number): number { return a + Math.floor(rnd() * (b - a + 1)) }
 
-    function makeCar(body: number, dark: number, tilt: number, style: number): Image {
-        const m = image.create(32, 18)
-        m.fillRect(8 + tilt, style == 0 ? 1 : 0, 16, 7, dark)      // roof
-        m.fillRect(10 + tilt, style == 0 ? 2 : 1, 12, 4, 13)       // rear window
-        m.fillRect(11 + tilt, 2, 3, 1, 6)                          // glint
-        m.fillRect(2, 6, 28, 8, body)                              // body
-        m.fillRect(2, 6, 28, 1, 1)
-        m.fillRect(2, 12, 28, 2, dark)
-        if (style == 1) { m.fillRect(1, 4, 30, 2, 15); m.fillRect(4, 5, 2, 2, 15); m.fillRect(26, 5, 2, 2, 15) }   // spoiler
-        if (style == 2) { m.fillRect(13, 6, 2, 8, 1); m.fillRect(17, 6, 2, 8, 1) }   // racing stripes
-        if (style == 3) m.fillRect(2, 9, 28, 1, 2)                 // pin stripe
-        m.fillRect(3, 8, 6, 2, 2); m.fillRect(4, 8, 4, 1, 5)        // tail lights
-        m.fillRect(23, 8, 6, 2, 2); m.fillRect(24, 8, 4, 1, 5)
-        m.fillRect(13, 9, 6, 3, 1); m.fillRect(14, 10, 4, 1, 15)    // plate
-        m.fillRect(1, 13, 30, 2, 15)                                // bumper
-        m.fillRect(1, 14, 7, 4, 15); m.fillRect(24, 14, 7, 4, 15)   // tyres
-        m.fillRect(2, 15, 5, 1, 11); m.fillRect(25, 15, 5, 1, 11)
+    // ---------- art ----------
+    // soldier template: f hair, 6 face/arms, 2 bandana, 8 torso, 7 pants, b boots
+    const UPPER = [
+        "...fff....",
+        "..ff666...",
+        "..222266..",
+        "...6666...",
+        "...666....",
+        "..8888....",
+        ".888886...",
+        ".68.886...",
+        ".6..888...",
+        "....777..."]
+    function soldier(legs: string[], map: Buffer): Image {
+        const im = OS.pic(UPPER.concat(legs))
+        im.mapRect(0, 0, im.width, im.height, map)
+        return im
+    }
+    function cmap(torso: number, pants: number, band: number): Buffer {
+        const m = control.createBuffer(16)
+        for (let i = 0; i < 16; i++) m[i] = i
+        m[8] = torso; m[7] = pants; m[2] = band
         return m
     }
 
-    function makeScenery(t: number): Image {
-        const m = image.create(16, 28)
-        if (t == 0) {               // palm
-            m.drawLine(8, 27, 9, 8, 5); m.drawLine(9, 27, 10, 8, 3)
-            for (let k = 0; k < 5; k++) {
-                const a = -2.8 + k * 0.7
-                m.drawLine(9, 8, 9 + Math.round(Math.cos(a) * 8), 8 + Math.round(Math.sin(a) * 4) + 3, 9)
-                m.drawLine(9, 7, 9 + Math.round(Math.cos(a) * 7), 7 + Math.round(Math.sin(a) * 4) + 3, 8)
-            }
-        } else if (t == 1) {        // cactus
-            m.fillRect(6, 6, 4, 22, 14); m.fillRect(7, 6, 1, 22, 1)
-            m.fillRect(1, 12, 4, 3, 14); m.fillRect(1, 7, 3, 6, 14)
-            m.fillRect(11, 15, 4, 3, 14); m.fillRect(12, 9, 3, 7, 14)
-        } else if (t == 2) {        // street lamp
-            m.fillRect(7, 4, 2, 24, 12)
-            m.fillRect(2, 3, 8, 2, 12)
-            m.fillRect(1, 5, 4, 2, 4); m.fillRect(0, 7, 6, 1, 14)
-        } else {                    // snowy pine
-            for (let k = 0; k < 4; k++) {
-                const y = 2 + k * 6
-                const w = 3 + k * 2
-                m.fillRect(8 - w, y + 4, w * 2, 3, 14)
-                m.fillRect(8 - w + 2, y + 2, w * 2 - 4, 2, 14)
-                m.fillRect(8 - w + 2, y + 2, w * 2 - 4, 1, 1)
-            }
-            m.fillRect(7, 24, 2, 4, 3)
+    function buildArt() {
+        tileImg = [null,
+            img`
+8 8 9 8 8 8 9 8
+8 9 8 9 8 9 8 9
+a 9 a a 8 a 9 a
+a a a a a a a a
+a b a a a a b a
+a a a a a a a a
+a a a b a a a a
+a a a a a a b a
+`,
+            img`
+a a a a a a a a
+a b a a a a b a
+a a a a b a a a
+a b a a a a a a
+a a a a a a a a
+b a a a a b a b
+a a a a a a a a
+a a b a a a a a
+`,
+            img`
+c c c c c c c c
+1 c 1 c 1 c 1 c
+d c d d d c d d
+d . . d . . d .
+d . . d . . d .
+. . . . . . . .
+. . . . . . . .
+. . . . . . . .
+`,
+            img`
+c c c c c c c c
+c 1 d d d d d d
+c d c c c c c d
+c d c 1 2 c c d
+c d c d d c c d
+c d c c c c c d
+c d d d d d d d
+d d d d d d d d
+`
+        ]
+        // far mountains and a closer jungle layer (palms)
+        farImg = image.create(160, 50)
+        for (let i = 0; i < 160; i++) {
+            const a = i * 6.2832 / 160
+            const h = Math.floor(28 + 8 * Math.sin(a * 3) + 6 * Math.sin(a * 7 + 1) + 3 * Math.sin(a * 13))
+            farImg.fillRect(i, 50 - h, 1, h, 13)
+            farImg.setPixel(i, 50 - h, 12)
         }
-        return m
-    }
-
-    function makeSign(): Image {
-        const m = image.create(16, 20)
-        m.fillRect(7, 8, 2, 12, 10)
-        m.fillRect(0, 0, 16, 9, 4)
-        m.drawRect(0, 0, 16, 9, 15)
-        for (let k = 0; k < 3; k++) {
-            m.drawLine(4 + k * 4, 2, 6 + k * 4, 4, 15)
-            m.drawLine(6 + k * 4, 4, 4 + k * 4, 6, 15)
+        midImg = image.create(160, 44)
+        for (let i = 0; i < 160; i++) {
+            const h = Math.floor(10 + 4 * Math.sin(i * 0.21) + 3 * Math.sin(i * 0.57 + 2))
+            midImg.fillRect(i, 44 - h, 1, h, 9)
         }
-        return m
-    }
-
-    function buildStatic() {
-        for (let y = 0; y < H; y++) {
-            if (y <= HOR) { ZT.push(0); PX.push(0); CX.push(80); continue }
-            ZT.push(DEPTH / (y - HOR))
-            PX.push(0)
-            CX.push(80)
-        }
-        const zb = ZT[H - 1]
-        for (let y = HOR + 1; y < H; y++) PX[y] = ROAD_PX * zb / ZT[y]
-        // traffic: bright bodies so they stand out from the road and sky
-        const bodies = [4, 1, 5, 2]
-        const darks = [5, 12, 3, 3]
-        carImgs = []
-        for (let c = 0; c < bodies.length; c++) {
-            const base = makeCar(bodies[c], darks[c], 0, c)
-            const row: Image[] = []
-            for (let s = 0; s < 10; s++) row.push(scaleImg(base, OS.rd(SIZES, s)))
-            carImgs.push(row)
-        }
-        const sign = makeSign()
-        signImgs = []
-        for (let s = 0; s < 10; s++) signImgs.push(scaleImg(sign, OS.rd(SIZES, s)))
-        for (let i = 0; i < LMAX; i++) { lDz.push(0); lX.push(0); lKind.push(0); lRef.push(0) }
-        sizeLut = control.createBuffer(41)
-        for (let w = 0; w <= 40; w++) {
-            let k = 9
-            for (let s = 0; s < 10; s++) if (OS.rd(SIZES, s) >= w) { k = s; break }
-            sizeLut[w] = k
-        }
-        built = true
-    }
-
-    function buildTrackArt() {
-        const sc = makeScenery(track)
-        sceneImgs = []
-        for (let s = 0; s < 10; s++) sceneImgs.push(scaleImg(sc, OS.rd(SIZES, s)))
-        const b = C_BODY[carSel]
-        const d = C_DARK[carSel]
-        playerImgs = [makeCar(b, d, -1, carSel), makeCar(b, d, 0, carSel), makeCar(b, d, 1, carSel)]
-        bigCar = playerImgs[1].doubled()
-        // far scenery heights: hills, mesas, skyline, peaks
-        MT = []
-        for (let i = 0; i < 256; i++) {
-            const a = i * 6.2832 / 256
-            let h = Math.floor(12 + 6 * Math.sin(a * 3) + 4 * Math.sin(a * 7 + 1) + 2 * Math.sin(a * 17 + 2))
-            if (track == 1) h = h > 14 ? 18 : 8                          // flat-topped mesas
-            else if (track == 2) h = 8 + ((Math.idiv(i, 6) * 37) % 17)    // city blocks
-            else if (track == 3) h = Math.floor(10 + 10 * Math.abs(Math.sin(a * 5)) + 4 * Math.sin(a * 11))
-            MT.push(h)
-        }
-    }
-
-    function buildTrack() {
-        // each track has its own curve character, always the same layout
-        let sd = track * 7919 + 13
-        CURV = []
-        let i = 0
-        const sharp = [0.03, 0.022, 0.045, 0.05][track]
-        while (i < NSEG) {
-            sd = (sd * 1103515245 + 12345) & 0x7fffffff
-            const r1 = (sd >> 8) / 8388608
-            sd = (sd * 1103515245 + 12345) & 0x7fffffff
-            const r2 = (sd >> 8) / 8388608
-            const len = 24 + Math.floor(r1 * 40)
-            const k = Math.floor(r2 * 10)
-            const dir = (sd & 256) ? -1 : 1
-            let c = 0
-            if (k < 3) c = 0
-            else if (k < 7) c = dir * (0.015 + r1 * 0.02)
-            else c = dir * (sharp + r2 * 0.015)
-            for (let j = 0; j < len && i < NSEG; j++) {
-                const e = Math.min(1, Math.min(j, len - j) / 10)
-                CURV.push(c * e)
-                i++
+        for (let k = 0; k < 6; k++) {
+            const x = 12 + k * 27
+            const top = 6 + (k * 7) % 9
+            midImg.drawLine(x, 44, x + 2, top, 11)
+            midImg.drawLine(x + 1, 44, x + 3, top, 11)
+            for (let f = 0; f < 5; f++) {
+                const a = -2.6 + f * 1.05
+                midImg.drawLine(x + 3, top, x + 3 + Math.floor(Math.cos(a) * 9), top + Math.floor(Math.sin(a) * 5) + 3, 8)
+                midImg.drawLine(x + 3, top + 1, x + 3 + Math.floor(Math.cos(a) * 8), top + Math.floor(Math.sin(a) * 5) + 4, 9)
             }
         }
-        for (let j = 0; j < 40; j++) CURV[j] = 0
+        const pm = cmap(6, 7, 2)
+        const legStand = ["...7777...", "...77.77..", "...77..77.", "...77..77.", "...bb..bb.", "..bbb..bbb"]
+        const legRun1 = ["...7777...", "..777.77..", ".77....77.", "77.....77.", "bb.....bb.", "b.......bb"]
+        const legRun2 = ["...7777...", "...7777...", "...777....", "...77.7...", "...bb.b...", "..bbb.bb.."]
+        const legRun3 = ["...7777...", "...77777..", "..77...77.", "..77....7b", ".bb.....bb", ".bb......."]
+        pR = [soldier(legStand, pm), soldier(legRun1, pm), soldier(legRun2, pm), soldier(legRun3, pm)]
+        pL = []
+        for (const im of pR) pL.push(OS.flipped(im))
+        proneR = img`
+. . . . . . . . . . . f f f . .
+b b b 7 7 7 7 8 8 8 6 6 2 6 6 .
+b b b 7 7 7 7 8 8 8 6 6 2 2 2 .
+`
+        proneL = OS.flipped(proneR)
+        const b0 = img`
+. . . b b b . . . .
+. . b 7 7 7 f . . .
+. b 7 7 f 6 6 6 . .
+. 7 7 8 8 6 6 . . .
+b 7 8 8 8 8 8 6 6 .
+b 7 8 8 8 8 8 6 . .
+. 7 8 8 8 8 6 6 . .
+. . 2 2 8 6 . . . .
+. . . 6 6 6 . . . .
+. . . . . . . . . .
+`
+        ball = [b0, OS.flipped(b0)]
+        const b2 = b0.clone(); b2.flipX(); b2.flipY(); ball.push(b2)
+        const b3 = b0.clone(); b3.flipY(); ball.push(b3)
+        const rm = cmap(13, 12, 13)
+        e1R = [soldier(legRun1, rm), soldier(legRun3, rm)]
+        e1L = [OS.flipped(e1R[0]), OS.flipped(e1R[1])]
+        e2R = soldier(legStand, cmap(10, 11, 3))
+        e2L = OS.flipped(e2R)
+        turretImg = img`
+. . . d d d d d d d d . . .
+. . d c c c c c c c c d . .
+. d c c 1 c c c c 1 c c d .
+d c c c c c c c c c c c d .
+d c d d d d d d d d d c d .
+d c d 2 d 2 d 2 d 2 d c d .
+d c d d d d d d d d d d d .
+d d d d d d d d d d d d d .
+`
+        podImg = [img`
+1 . . . . . . . . . . 1
+1 1 . c c c c c c . 1 1
+. 1 c c 4 c c 4 c c 1 .
+. . c c c c c c c c . .
+. . . d d d d d d . . .
+. . . . d 2 2 d . . . .
+`, img`
+. . . . . . . . . . . .
+. . . c c c c c c . . .
+1 1 c c 4 c c 4 c c 1 1
+1 1 c c c c c c c c 1 1
+. . . d d d d d d . . .
+. . . . d 2 2 d . . . .
+`]
+        capImg = img`
+4 . . . . . . . . . 4
+4 4 . 2 2 2 2 2 . 4 4
+. 4 4 2 4 4 4 2 4 . .
+. . 4 2 2 2 2 2 4 . .
+. . . 2 2 2 2 2 . . .
+. . . . 2 2 2 . . . .
+`
+        coreImg = image.create(16, 22)
+        coreImg.fill(13)
+        coreImg.drawRect(0, 0, 16, 22, 12)
+        coreImg.fillRect(2, 2, 12, 1, 12)
+        coreImg.fillRect(2, 19, 12, 1, 15)
+        for (let k = 0; k < 4; k++) { coreImg.setPixel(2 + k * 4, 4, 1); coreImg.setPixel(2 + k * 4, 17, 1) }
+        coreImg.fillCircle(8, 11, 6, 15)
+        medal = img`
+. 7 7 .
+7 4 4 7
+. 4 4 .
+. 4 4 .
+. 1 . .
+`
+        for (let i = 0; i < NB; i++) { bx.push(0); by.push(0); bvx.push(0); bvy.push(0); bl.push(0); bk.push(0) }
+        for (let i = 0; i < NEB; i++) { ex.push(0); ey.push(0); evx.push(0); evy.push(0); el.push(0) }
+        for (let i = 0; i < NX; i++) { xx.push(0); xy.push(0); xt.push(0); xr.push(0) }
     }
 
-    function race() {
-        OS.palette(PALS[track])
-        buildTrackArt()
-        buildTrack()
-        pos = 0
-        speed = 0
-        playerX = 0
-        timeLeft = 45
-        dist = 0
-        checks = 0
-        nextCheck = CHECK_LEN
-        crashT = 0
-        shakeT = 0
-        state = 0
-        stateT = 3
-        bgOff = 0
-        msgT = 0
-        score = 0
-        passes = 0
-        nitro = 50
-        isNew = false
-        cars = []
-        for (let i = 0; i < NCARS; i++) {
-            const c = new Car()
-            c.z = 40 + i * (NSEG / NCARS)
-            c.x = [-0.6, 0, 0.6][randint(0, 2)]
-            c.tx = c.x
-            c.speed = 11 + Math.random() * 10 + track * 1.5
-            c.col = randint(0, 3)
-            c.laneT = 2 + Math.random() * 4
-            cars.push(c)
+    // ---------- level ----------
+    function setT(tx: number, ty: number, v: number) {
+        if (tx >= 0 && ty >= 0 && tx < LW && ty < LH) tiles[ty * LW + tx] = v
+    }
+    function getT(tx: number, ty: number): number {
+        if (tx < 0 || tx >= LW) return T_METAL
+        if (ty < 0 || ty >= LH) return 0
+        return tiles[ty * LW + tx]
+    }
+    function groundTop(tx: number): number {
+        for (let ty = 0; ty < LH; ty++) { const t = getT(tx, ty); if (t == T_GRASS || t == T_METAL || t == T_BRIDGE) return ty }
+        return LH + 2
+    }
+
+    function generate() {
+        seed = stage * 9973 + 5
+        LW = Math.min(170 + stage * 25, 280)
+        tiles = Buffer.create(LW * LH)
+        ens = []
+        let tx = 0
+        let h = 3
+        while (tx < LW - 34) {
+            let len = rint(5, 10)
+            if (tx < 12) { len = 12; h = 3 }
+            else if (rnd() < 0.16) {
+                const g = rint(2, 3)
+                const bridge = rnd() < 0.55
+                for (let k = 0; k < g; k++) if (bridge) setT(tx + k, LH - h, T_BRIDGE)
+                tx += g
+                continue
+            } else h = Math.max(2, Math.min(6, h + rint(-1, 1) * rint(1, 2)))
+            for (let k = 0; k < len; k++)
+                for (let yy = LH - h; yy < LH; yy++) setT(tx + k, yy, yy == LH - h ? T_GRASS : T_ROCK)
+            const top = LH - h
+            if (tx > 14) {
+                if (len >= 6 && rnd() < 0.45 && top - 4 > 2) {
+                    const pl = rint(3, 5)
+                    const p0 = tx + rint(0, len - pl)
+                    for (let k = 0; k < pl; k++) setT(p0 + k, top - 4, T_BRIDGE)
+                    if (rnd() < 0.6) ens.push(new En(E_RIFLE, (p0 + 1) * TS + 4, (top - 4) * TS))
+                }
+                if (rnd() < 0.18 + stage * 0.04) {
+                    const b0 = tx + rint(1, len - 3)
+                    setT(b0, top - 1, T_METAL); setT(b0 + 1, top - 1, T_METAL)
+                    setT(b0, top - 2, T_METAL); setT(b0 + 1, top - 2, T_METAL)
+                    ens.push(new En(E_TURRET, b0 * TS + 8, (top - 2) * TS))
+                } else if (rnd() < 0.4) ens.push(new En(E_RIFLE, (tx + rint(2, len - 2)) * TS + 4, top * TS))
+            }
+            tx += len
         }
-        best = trackBest(track)
+        // fortress: flat ground, then a metal wall with guns and a core
+        for (let k = tx; k < LW; k++) for (let yy = LH - 3; yy < LH; yy++) setT(k, yy, yy == LH - 3 ? T_GRASS : T_ROCK)
+        const wall = LW - 6
+        for (let k = wall; k < LW; k++) for (let yy = 0; yy < LH - 3; yy++) setT(k, yy, T_METAL)
+        bossX = wall * TS
+        const core = new En(E_CORE, bossX - 4, (LH - 3) * TS - 22)
+        core.hp = 26 + stage * 8
+        ens.push(core)
+        ens.push(new En(E_GUN, bossX - 4, (LH - 3) * TS - 58))
+        ens.push(new En(E_GUN, bossX - 4, (LH - 3) * TS - 84))
     }
 
-    function trackBest(t: number): number {
-        const k = "nr_b" + t
-        return settings.exists(k) ? settings.readNumber(k) : 0
+    // ---------- collision ----------
+    function solidAt(x: number, y: number): boolean {
+        const t = getT(Math.floor(x / TS), Math.floor(y / TS))
+        return t == T_GRASS || t == T_ROCK || t == T_METAL
     }
-
-    function toSelect() {
-        state = -1
-        OS.palette(PALS[track])
-        buildTrackArt()
-    }
-
-    function segAt(z: number): number {
-        let s = Math.floor(z) % NSEG
-        if (s < 0) s += NSEG
-        return s
-    }
-
-    let sizeLut: Buffer = null
-    function sizeIndex(w: number): number {
-        const i = Math.ceil(w)
-        return i < 0 ? 0 : (i > 40 ? 9 : sizeLut[i])
-    }
-
-    // ---------- update ----------
-    function update() {
-        const now = control.millis()
-        const dt = Math.max(0, Math.min(0.05, (now - last) / 1000))
-        last = now
-        if (state == -1) { bgOff += dt * 20; return }
-
-        const TOP = C_TOP[carSel]
-        if (state == 2) {
-            speed = Math.max(0, speed - 30 * dt)
-        } else if (state == 0) {
-            stateT -= dt
-            const before = Math.ceil(stateT + dt)
-            if (Math.ceil(stateT) != before && stateT > 0) OS.blip(440, 120)
-            if (stateT <= 0) { state = 1; msg = "GO!"; msgT = 0.8; OS.blip(880, 250) }
+    // floor for something falling: solid tiles, or a bridge top when coming from above
+    function landAt(x: number, yOld: number, yNew: number): number {
+        const tx = Math.floor(x / TS)
+        for (let ty = Math.floor(yOld / TS); ty <= Math.floor(yNew / TS); ty++) {
+            const t = getT(tx, ty)
+            if (t == T_GRASS || t == T_ROCK || t == T_METAL) return ty * TS
+            if (t == T_BRIDGE && yOld <= ty * TS + 0.5 && dropT <= 0) return ty * TS
         }
+        return -1
+    }
 
-        let steer = 0
-        if (controller.left.isPressed()) steer -= 1
-        if (controller.right.isPressed()) steer += 1
-        const gas = state == 1 && controller.A.isPressed()
-        const brake = state == 1 && (controller.B.isPressed() || controller.down.isPressed())
-        boosting = state == 1 && controller.up.isPressed() && nitro > 0 && crashT <= 0
-        if (boosting) nitro = Math.max(0, nitro - 35 * dt)
-        else if (state == 1) nitro = Math.min(100, nitro + 2 * dt)
+    // ---------- pools ----------
+    function fire(x: number, y: number, dx: number, dy: number, kind: number) {
+        for (let i = 0; i < NB; i++) if (bl[i] <= 0) {
+            const sp = kind == 1 ? 260 : 190
+            bx[i] = x; by[i] = y; bvx[i] = dx * sp; bvy[i] = dy * sp; bl[i] = 0.9; bk[i] = kind
+            return
+        }
+    }
+    function enemyFire(x: number, y: number, tx: number, ty: number, sp: number, spread: number) {
+        const a = Math.atan2(ty - y, tx - x) + spread
+        for (let i = 0; i < NEB; i++) if (el[i] <= 0) {
+            ex[i] = x; ey[i] = y; evx[i] = Math.cos(a) * sp; evy[i] = Math.sin(a) * sp; el[i] = 4
+            return
+        }
+    }
+    function boom(x: number, y: number, r: number) {
+        let k = 0
+        for (let i = 1; i < NX; i++) if (xt[i] <= 0) { k = i; break } else if (xt[i] > xt[k]) k = i
+        xx[k] = x; xy[k] = y; xt[k] = 0.35; xr[k] = r
+    }
+    function addScore(n: number) {
+        score += n
+        if (score >= nextLife) { nextLife += 20000; lives++; music.powerUp.play() }
+    }
 
-        const offroad = Math.abs(playerX) > 1.05
-        let top = offroad ? TOP * 0.35 : TOP
-        if (boosting) top *= 1.4
-        if (crashT > 0) crashT -= dt
-        const acc = C_ACC[carSel] * (boosting ? 1.8 : 1)
-        if ((gas || boosting) && crashT <= 0) speed += (speed < top ? acc : -20) * dt
-        else if (brake) speed -= 36 * dt
-        else speed -= 6 * dt
-        if (speed > top) speed -= 30 * dt
-        if (speed < 0) speed = 0
+    // ---------- player ----------
+    function killPlayer() {
+        if (dead || inv > 0 || clearT > 0) return
+        dead = true
+        deadT = 0
+        vy = -220
+        vx = -face * 60
+        music.wawawawaa.play()
+    }
 
-        const sNorm = speed / TOP
-        if (state != 0) playerX += steer * dt * C_GRIP[carSel] * (0.25 + 0.75 * Math.min(1, sNorm)) * (speed > 0.5 ? 1 : 0)
-        const curHere = CURV[segAt(pos + 1)]
-        playerX -= curHere * speed * speed * 0.012 * dt
-        if (playerX < -2.2) playerX = -2.2
-        if (playerX > 2.2) playerX = 2.2
-        steerVis += (steer - steerVis) * Math.min(1, dt * 10)
+    function respawn() {
+        lives--
+        if (lives < 0) {
+            over = true
+            isNew = OS.submitScore(8, score)
+            best = OS.hiScore(8)
+            return
+        }
+        dead = false
+        px = camX + 24
+        py = 8
+        vx = 0
+        vy = 0
+        inv = 2.2
+        weapon = 0
+        for (let i = 0; i < NEB; i++) el[i] = 0
+    }
 
-        pos += speed * dt
-        if (pos >= NSEG) pos -= NSEG
-        dist += speed * dt
-        bgOff += curHere * speed * dt * 30
-        if (offroad && speed > 4) shakeT = 0.05
+    function updatePlayer(dt: number) {
+        if (dead) {
+            deadT += dt
+            vy += GRAV * dt
+            px += vx * dt
+            py += vy * dt
+            if (deadT > 1.3) respawn()
+            return
+        }
+        const l = controller.left.isPressed()
+        const r = controller.right.isPressed()
+        const u = controller.up.isPressed()
+        const d = controller.down.isPressed()
+        let h = (r ? 1 : 0) - (l ? 1 : 0)
+        if (h != 0) face = h
+        prone = onGround && d && h == 0
+        vx = prone ? 0 : h * 56
+        if (onGround && h != 0) runT += dt
+        // aim
+        if (u && h == 0) { aimX = 0; aimY = -1 }
+        else if (u) { aimX = face * 0.7071; aimY = -0.7071 }
+        else if (d && !onGround && h == 0) { aimX = 0; aimY = 1 }
+        else if (d && !onGround) { aimX = face * 0.7071; aimY = 0.7071 }
+        else { aimX = face; aimY = 0 }
+        if (dropT > 0) dropT -= dt
+        // move
+        const nx = px + vx * dt
+        if (!solidAt(nx + 3 * OS.sgn(vx), py - 4) && !solidAt(nx + 3 * OS.sgn(vx), py - 11)) px = nx
+        if (px < camX + 4) px = camX + 4
+        if (px > LW * TS - 4) px = LW * TS - 4
+        vy = Math.min(320, vy + GRAV * dt)
+        const ny = py + vy * dt
+        onGround = false
+        if (vy >= 0) {
+            const land = landAt(px, py, ny)
+            if (land >= 0) { py = land; vy = 0; onGround = true; spin = 0 }
+            else py = ny
+        } else {
+            if (solidAt(px, ny - 12)) { vy = 0 } else py = ny
+        }
+        if (!onGround) spin += dt * 14
+        if (py > LH * TS + 10) { inv = 0; killPlayer() }
+        // shoot
+        fireCd -= dt
+        if (controller.A.isPressed() && fireCd <= 0) {
+            let count = 0
+            for (let i = 0; i < NB; i++) if (bl[i] > 0) count++
+            const maxB = weapon == 1 ? 10 : (weapon == 2 ? 15 : (weapon == 3 ? 5 : 4))
+            if (count < maxB) {
+                const gx = px + aimX * 8
+                const gy = (prone ? py - 3 : py - 9) + aimY * 7
+                if (weapon == 2) {
+                    const a = Math.atan2(aimY, aimX)
+                    for (let k = -2; k <= 2; k++) fire(gx, gy, Math.cos(a + k * 0.18), Math.sin(a + k * 0.18), 0)
+                    fireCd = 0.26
+                } else if (weapon == 3) {
+                    fire(gx, gy, aimX, aimY, 1)
+                    fireCd = 0.22
+                } else {
+                    fire(gx, gy, aimX, aimY, 0)
+                    fireCd = weapon == 1 ? 0.08 : 0.16
+                }
+                muzzleT = 0.05
+                OS.blip(weapon == 2 ? 330 : (weapon == 3 ? 1500 : 900), 15)
+            }
+        }
+        if (inv > 0) inv -= dt
+        if (muzzleT > 0) muzzleT -= dt
+    }
 
-        if (state == 1) {
-            timeLeft -= dt
-            if (dist >= nextCheck) {
-                checks++
-                const bonus = Math.max(14, 26 - checks)
-                timeLeft += bonus
-                nextCheck += CHECK_LEN
-                nitro = Math.min(100, nitro + 20)
-                msg = "CHECKPOINT +" + bonus
-                msgT = 1.5
-                music.baDing.play()
-                if (checks == 5 && track + 1 < 4 && unlocked < track + 2) {
-                    unlocked = track + 2
-                    msg = TNAME[track + 1] + " UNLOCKED!"
-                    msgT = 2.5
-                    OS.saveLabel = unlocked + " TRACKS"
-                    OS.save(true)
+    function onJump() {
+        if (dead || over || clearT > 0) return
+        if (!onGround) return
+        if (controller.down.isPressed() && getT(Math.floor(px / TS), Math.floor(py / TS)) == T_BRIDGE) {
+            dropT = 0.25
+            py += 2
+            onGround = false
+            return
+        }
+        vy = -310
+        onGround = false
+        OS.blip(500, 30)
+    }
+
+    // ---------- enemies ----------
+    function hitEnemy(e: En, dmg: number) {
+        e.hp -= dmg
+        e.flash = 0.06
+        if (e.hp > 0) { OS.blip(1400, 10); return }
+        e.alive = false
+        boom(e.x, e.y - 4, e.kind >= E_TURRET ? 10 : 6)
+        OS.blip(150, 60)
+        if (e.kind == E_RUNNER) addScore(100)
+        else if (e.kind == E_RIFLE) addScore(200)
+        else if (e.kind == E_TURRET) addScore(500)
+        else if (e.kind == E_GUN) addScore(1000)
+        else if (e.kind == E_POD) {
+            addScore(300)
+            const p = new En(E_PICK, e.x, e.y)
+            p.sub = randint(1, 3)
+            p.vy = -120
+            p.awake = true
+            ens.push(p)
+        } else if (e.kind == E_CORE) {
+            addScore(5000)
+            clearT = 3
+            for (const o of ens) if (o.kind == E_GUN && o.alive) { o.alive = false; boom(o.x, o.y, 12) }
+            for (let k = 0; k < 6; k++) boom(bossX - 10 + Math.random() * 30, (LH - 3) * TS - Math.random() * 90, 12)
+            music.bigCrash.play()
+        }
+    }
+
+    function enemyBox(e: En): number {
+        // returns half width * 100 + height (packed to avoid allocating)
+        if (e.kind == E_RUNNER || e.kind == E_RIFLE) return 400 + 12
+        if (e.kind == E_TURRET) return 800 + 10
+        if (e.kind == E_CORE) return 800 + 16
+        if (e.kind == E_GUN) return 600 + 10
+        return 500 + 8
+    }
+
+    function updateEnemies(dt: number) {
+        const right = camX + 168
+        for (let i = ens.length - 1; i >= 0; i--) {
+            const e = ens[i]
+            if (!e.alive) { ens.removeAt(i); continue }
+            if (!e.awake) { if (e.x < right) e.awake = true; else continue }
+            if (e.x < camX - 24 && e.kind != E_PICK) { ens.removeAt(i); continue }
+            e.t += dt
+            if (e.flash > 0) e.flash -= dt
+            const dxp = px - e.x
+            const dyp = (py - 8) - e.y
+            if (e.kind == E_RUNNER || e.kind == E_PICK) {
+                if (e.kind == E_RUNNER) {
+                    // run, turn at walls, jump gaps
+                    const ahead = e.x + OS.sgn(e.vx) * 5
+                    if (solidAt(ahead, e.y - 6)) e.vx = -e.vx
+                    if (e.vy == 0 && groundTop(Math.floor(ahead / TS)) > LH && rnd() < 0.9) e.vy = -250
+                }
+                e.vy = Math.min(320, e.vy + GRAV * dt)
+                const ny = e.y + e.vy * dt
+                if (e.vy >= 0) {
+                    const land = landAt(e.x, e.y, ny)
+                    if (land >= 0) { e.y = land; e.vy = 0 } else e.y = ny
+                } else e.y = ny
+                e.x += e.vx * dt
+                if (e.y > LH * TS + 10) { e.alive = false; continue }
+            } else if (e.kind == E_RIFLE) {
+                e.face = dxp < 0 ? -1 : 1
+                e.cd -= dt
+                if (e.cd <= 0 && Math.abs(dxp) < 150 && !dead) { e.cd = Math.max(0.9, 2.1 - stage * 0.15) + Math.random(); enemyFire(e.x + e.face * 6, e.y - 8, px, py - 8, 80, 0) }
+            } else if (e.kind == E_TURRET || e.kind == E_GUN) {
+                // snap aim to 8 directions
+                const a = Math.round(Math.atan2(dyp, dxp) / (Math.PI / 4)) * (Math.PI / 4)
+                e.sub = a
+                e.cd -= dt
+                if (e.cd <= 0 && Math.abs(dxp) < 150 && !dead) {
+                    e.cd = e.kind == E_GUN ? 1.6 : Math.max(0.9, 1.6 - stage * 0.1)
+                    const ox = e.x + Math.cos(a) * 9
+                    const oy = e.y + Math.sin(a) * 9
+                    if (e.kind == E_GUN) { for (let k = -1; k <= 1; k++) enemyFire(ox, oy, px, py - 8, 75, k * 0.25) }
+                    else enemyFire(ox, oy, ox + Math.cos(a), oy + Math.sin(a), 85, 0)
+                }
+            } else if (e.kind == E_POD) {
+                e.x += 42 * dt
+                e.y = e.vy + Math.sin(e.t * 3) * 14
+                if (e.x > camX + 180) { e.alive = false; continue }
+            }
+            // touching the player
+            if (!dead && inv <= 0 && e.kind != E_CORE && e.kind != E_GUN && e.kind != E_TURRET) {
+                const box = enemyBox(e)
+                const hw = Math.idiv(box, 100)
+                const hh = box % 100
+                const ptop = prone ? py - 5 : py - 13
+                if (Math.abs(e.x - px) < hw + 3 && e.y - hh < py && e.y > ptop) {
+                    if (e.kind == E_PICK) {
+                        weapon = e.sub
+                        e.alive = false
+                        addScore(500)
+                        music.baDing.play()
+                    } else if (e.kind != E_POD) killPlayer()
                 }
             }
-            if (timeLeft <= 0) {
-                timeLeft = 0
-                state = 2
-                score = Math.floor(dist * 10) + passes * 50
-                isNew = score > trackBest(track)
-                if (isNew) settings.writeNumber("nr_b" + track, score)
-                OS.submitScore(1, score)
-                best = trackBest(track)
-                music.powerDown.play()
+        }
+        // runners keep coming from ahead (and later from behind too)
+        spawnT -= dt
+        if (spawnT <= 0 && camX < bossX - 200) {
+            spawnT = Math.max(0.8, 2.6 - stage * 0.25) + Math.random()
+            const fromBack = stage > 1 && Math.random() < 0.25
+            const sxp = fromBack ? camX - 4 : camX + 164
+            const top = groundTop(Math.floor(sxp / TS))
+            if (top < LH) {
+                const e = new En(E_RUNNER, sxp, top * TS)
+                e.vx = fromBack ? 52 : -52
+                e.awake = true
+                ens.push(e)
             }
         }
-        if (state != 2) score = Math.floor(dist * 10) + passes * 50
-        if (msgT > 0) msgT -= dt
-        if (shakeT > 0) shakeT -= dt
-
-        // traffic
-        for (const c of cars) {
-            c.z += c.speed * dt
-            if (c.z >= NSEG) c.z -= NSEG
-            c.laneT -= dt
-            if (c.laneT <= 0) {
-                c.laneT = 2 + Math.random() * 4
-                c.tx = [-0.6, 0, 0.6][randint(0, 2)]
-            }
-            c.x += (c.tx - c.x) * Math.min(1, dt * 1.5)
-            let dz = c.z - pos
-            if (dz < -NSEG / 2) dz += NSEG
-            if (dz > NSEG / 2) dz -= NSEG
-            if (dz > 0 && dz < 1.0 && Math.abs(c.x - playerX) < 0.42 && crashT <= 0) {
-                crashT = 0.7
-                shakeT = 0.35
-                speed = Math.min(speed, c.speed * C_TOUGH[carSel] + speed * (C_TOUGH[carSel] - 0.4))
-                c.z = pos + 1.2
-                OS.blip(110, 200)
-            }
-            // close pass bonus: nitro + points
-            if (dz > 2) c.passed = false
-            if (!c.passed && dz < 0 && dz > -1.5 && state == 1) {
-                c.passed = true
-                passes++
-                if (Math.abs(c.x - playerX) < 0.75 && crashT <= 0) { nitro = Math.min(100, nitro + 12); msg = "CLOSE PASS!"; msgT = 0.6 }
-            }
-        }
-
-        engineT -= dt
-        if (engineT <= 0 && state == 1) {
-            engineT = 0.22
-            OS.blip(70 + Math.floor(speed * (boosting ? 9 : 7)), 60)
+        podT -= dt
+        if (podT <= 0 && camX < bossX - 220) {
+            podT = 14 + Math.random() * 8
+            const pod = new En(E_POD, camX - 8, 0)
+            pod.vy = 24 + Math.random() * 20
+            pod.awake = true
+            ens.push(pod)
         }
     }
 
-    // ---------- render ----------
-    function addItem(dz: number, x: number, kind: number, ref: number) {
-        if (lN >= LMAX) return
-        lDz[lN] = dz
-        lX[lN] = x
-        lKind[lN] = kind
-        lRef[lN] = ref
-        lN++
+    function updateBullets(dt: number) {
+        for (let i = 0; i < NB; i++) {
+            if (bl[i] <= 0) continue
+            bl[i] -= dt
+            bx[i] += bvx[i] * dt
+            by[i] += bvy[i] * dt
+            if (bx[i] < camX - 4 || bx[i] > camX + 164 || by[i] < -4 || by[i] > 124 || solidAt(bx[i], by[i])) {
+                // bullets stop on walls, except the fortress face where the core sits
+                if (!(bx[i] >= bossX - 2 && bx[i] < bossX + 6)) { bl[i] = 0; continue }
+            }
+            for (const e of ens) {
+                if (!e.alive || !e.awake || e.kind == E_PICK) continue
+                const box = enemyBox(e)
+                const hw = Math.idiv(box, 100)
+                const hh = box % 100
+                const cy = e.kind == E_TURRET || e.kind == E_GUN || e.kind == E_CORE || e.kind == E_POD ? e.y + hh : e.y   // top-anchored kinds
+                if (Math.abs(bx[i] - e.x) < hw && by[i] < cy && by[i] > cy - hh) {
+                    if (bk[i] == 1) {
+                        if (e.flash <= 0) hitEnemy(e, 2)       // laser: pierces, hits each target once per pass
+                        if (e.kind == E_CORE || e.kind == E_GUN) { bl[i] = 0; break }
+                        continue
+                    }
+                    bl[i] = 0
+                    hitEnemy(e, 1)
+                    break
+                }
+            }
+        }
+        const ptop = prone ? py - 5 : py - 13
+        for (let i = 0; i < NEB; i++) {
+            if (el[i] <= 0) continue
+            el[i] -= dt
+            ex[i] += evx[i] * dt
+            ey[i] += evy[i] * dt
+            if (ex[i] < camX - 8 || ex[i] > camX + 168 || ey[i] > 124 || ey[i] < -8) { el[i] = 0; continue }
+            if (!dead && inv <= 0 && Math.abs(ex[i] - px) < 4 && ey[i] < py && ey[i] > ptop) { el[i] = 0; killPlayer() }
+        }
+        for (let i = 0; i < NX; i++) if (xt[i] > 0) xt[i] -= dt
     }
 
-    function drawSky(t: Image) {
-        t.fillRect(0, 0, W, 22, 7)
-        t.fillRect(0, 22, W, HOR - 22, 6)
-        const sunX = 120 - (Math.floor(bgOff * 0.3) % 200 + 200) % 200
-        if (track == 2) { if (sunX > -10) { t.fillCircle(sunX, 14, 6, 1); t.fillCircle(sunX + 3, 12, 5, 7) } }
-        else if (sunX > -10) t.fillCircle(sunX, 18, 7, track == 3 ? 1 : 4)
-        const off = Math.floor(bgOff)
-        for (let x = 0; x < W; x += 4) {
-            const h = MT[(x + off) & 255]
-            t.fillRect(x, HOR - h, 4, h + 1, 12)
-            if (track == 3 && h > 16) t.fillRect(x, HOR - h, 4, 2, 1)          // snow caps
-            if (track == 2 && ((x + off) & 7) == 0) t.setPixel(x + 1, HOR - h + 3, 4)   // lit windows
-            const h2 = MT[(x * 2 + off * 2 + 97) & 255] >> 1
-            t.fillRect(x, HOR - h2, 4, h2 + 1, 13)
-            if (track == 2 && ((x + off * 2) % 12) == 0) t.setPixel(x + 2, HOR - h2 + 2, 14)
+    function update() {
+        const dt = clock.tick(0.04)
+        if (over) return
+        updatePlayer(dt)
+        // camera only moves forward; it locks at the fortress
+        const target = Math.min(px - 64, LW * TS - 160)
+        if (target > camX) camX = target
+        updateEnemies(dt)
+        updateBullets(dt)
+        if (clearT > 0) {
+            clearT -= dt
+            if (Math.random() < 0.3) boom(bossX - 10 + Math.random() * 40, (LH - 3) * TS - Math.random() * 100, 10)
+            if (clearT <= 0) {
+                addScore(3000)
+                stage++
+                generate()
+                stageScore = score
+                camX = 0
+                px = 24; py = 40; vx = 0; vy = 0; inv = 1.5
+                for (let i = 0; i < NEB; i++) el[i] = 0
+                for (let i = 0; i < NB; i++) bl[i] = 0
+                spawnT = 2; podT = 5
+                applyTheme()
+                OS.saveLabel = "STAGE " + stage
+                OS.save(true)
+            }
+        }
+        waveT += dt
+    }
+
+    // ---------- drawing ----------
+    // sky bands per stage theme: dusk, night, day
+    const SKY = hex`0e0305050f0f0e0e07070c0c`
+    function applyTheme() { }
+
+    function drawWater(t: Image, cx: number) {
+        // pits are flooded: animated water where the bottom row is empty
+        const tx0 = cx >> 3
+        const ox = cx & 7
+        for (let tx = 0; tx <= 20; tx++) {
+            const wx = tx0 + tx
+            if (wx >= LW) break
+            if (tiles[(LH - 1) * LW + wx] != 0) continue
+            const x = tx * TS - ox
+            t.fillRect(x, 112, TS, 8, 7)
+            const ph = Math.floor(waveT * 6 + wx * 3) % 8
+            t.setPixel(x + ph, 112, 1)
+            t.setPixel(x + (ph + 4) % 8, 114, 12)
         }
     }
 
     function render(t: Image) {
-        if (state == -1) { renderSelect(t); return }
-        const sk = shakeT > 0 ? randint(-1, 1) : 0
-        drawSky(t)
-
-        let wx = 0
-        let wdx = 0
-        let prevZ = 0
-        for (let y = H - 1; y > HOR; y--) {
-            const z = ZT[y]
-            const zz = pos + z
-            const si = segAt(zz)
-            const dz = z - prevZ
-            prevZ = z
-            wdx += CURV[si] * dz
-            wx += wdx * dz
-            const p = PX[y]
-            const cx = 80 + (wx - playerX) * p + sk
-            CX[y] = cx
-            const stripe = (Math.floor(zz * 0.5) & 1) == 0
-            const rum = p * 0.14 + 1
-            const l = Math.floor(cx - p)
-            const rw = Math.floor(p * 2)
-            t.fillRect(0, y, W, 1, stripe ? 8 : 9)
-            t.fillRect(Math.floor(l - rum), y, Math.floor(rum), 1, stripe ? 2 : 1)
-            t.fillRect(l + rw, y, Math.floor(rum), 1, stripe ? 2 : 1)
-            t.fillRect(l, y, rw, 1, stripe ? 10 : 11)
-            if (!stripe) {
-                const lw = Math.max(1, Math.floor(p * 0.03))
-                t.fillRect(Math.floor(cx - p / 3), y, lw, 1, track == 2 ? 14 : 1)
-                t.fillRect(Math.floor(cx + p / 3), y, lw, 1, track == 2 ? 14 : 1)
+        const cx = Math.floor(camX)
+        const th = ((stage - 1) % 3) * 4
+        t.fillRect(0, 0, 160, 24, SKY[th])
+        t.fillRect(0, 24, 160, 14, SKY[th + 1])
+        t.fillRect(0, 38, 160, 14, SKY[th + 2])
+        t.fillRect(0, 52, 160, 42, SKY[th + 3])
+        if (th == 0) t.fillCircle(120, 36, 9, 4)
+        else if (th == 4) { t.fillCircle(126, 16, 6, 1); t.fillCircle(129, 14, 5, SKY[th]) }
+        else t.fillCircle(30, 14, 7, 4)
+        if (th == 4) for (let k = 0; k < 14; k++) t.setPixel((k * 37 + 11) % 160, (k * 23) % 40, 12)
+        const f = Math.floor(cx * 0.2) % 160
+        t.drawTransparentImage(farImg, -f, 34)
+        t.drawTransparentImage(farImg, 160 - f, 34)
+        const m = Math.floor(cx * 0.5) % 160
+        t.drawTransparentImage(midImg, -m, 50)
+        t.drawTransparentImage(midImg, 160 - m, 50)
+        t.fillRect(0, 94, 160, 26, 9)
+        drawWater(t, cx)
+        const tx0 = cx >> 3
+        const ox = cx & 7
+        for (let tx = 0; tx <= 20; tx++) {
+            const wx = tx0 + tx
+            if (wx >= LW) break
+            for (let ty = 0; ty < LH; ty++) {
+                const id = tiles[ty * LW + wx]
+                if (id) t.drawTransparentImage(tileImg[id], tx * TS - ox, ty * TS)
             }
         }
-
-        lN = 0
-        const step = 6
-        for (let s = Math.ceil(pos / step) * step; s < pos + DRAW; s += step) {
-            const dz = s - pos
-            if (dz < 1) continue
-            const si = segAt(s)
-            const side = (Math.idiv(si, step) & 1) == 0 ? -1 : 1
-            const isSign = Math.abs(CURV[si]) > 0.03 && (Math.idiv(si, step) % 3 == 0)
-            addItem(dz, side * (isSign ? 1.45 : 1.8 + (si % 5) * 0.12), isSign ? 2 : 1, 0)
-            if (si % 4 == 0) addItem(dz, -side * 2.4, 1, 0)
-        }
-        for (let i = 0; i < cars.length; i++) {
-            let dz = cars[i].z - pos
-            if (dz < 0) dz += NSEG
-            if (dz > 0.6 && dz < DRAW) addItem(dz, cars[i].x, 0, i)
-        }
-        for (let i = 1; i < lN; i++) {
-            const d = lDz[i], x = lX[i], k = lKind[i], r = lRef[i]
-            let j = i - 1
-            while (j >= 0 && lDz[j] < d) {
-                lDz[j + 1] = lDz[j]; lX[j + 1] = lX[j]; lKind[j + 1] = lKind[j]; lRef[j + 1] = lRef[j]
-                j--
+        // fortress lights
+        if (bossX - cx < 170) {
+            const bxs = bossX - cx
+            for (let k = 0; k < 5; k++) {
+                const on = Math.floor(waveT * 3 + k) % 3 == 0
+                t.fillRect(bxs + 10 + (k % 2) * 16, 10 + k * 16, 4, 3, on ? 2 : 3)
             }
-            lDz[j + 1] = d; lX[j + 1] = x; lKind[j + 1] = k; lRef[j + 1] = r
         }
-        const blink = Math.floor(control.millis() / 150) % 2 == 0
-        for (let i = 0; i < lN; i++) {
-            let y = Math.floor(HOR + DEPTH / lDz[i])
-            if (y >= H) y = H - 1
-            if (y <= HOR) continue
-            const p = PX[y]
-            const sx = CX[y] + lX[i] * p
-            let im: Image
-            if (lKind[i] == 0) im = carImgs[cars[lRef[i]].col][sizeIndex(0.42 * p)]
-            else if (lKind[i] == 1) im = sceneImgs[sizeIndex(0.55 * p)]
-            else im = signImgs[sizeIndex(0.4 * p)]
-            if (sx + im.width < 0 || sx - im.width > W) continue
-            const x0 = Math.floor(sx - (im.width >> 1))
-            const y0 = y - im.height + 1
-            t.drawTransparentImage(im, x0, y0)
-            if (lKind[i] == 0) {
-                // tail lights stay visible at any distance; a chevron warns when a car is close in your lane
-                const hw = im.width >> 1
-                const ly = y0 + (im.height >> 1)
-                t.setPixel(x0 + 1, ly, 2); t.setPixel(x0 + im.width - 2, ly, 2)
-                if (lDz[i] > 30) { t.setPixel(x0 + 1, ly - 1, 5); t.setPixel(x0 + im.width - 2, ly - 1, 5) }
-                if (lDz[i] < 28 && Math.abs(cars[lRef[i]].x - playerX) < 0.55 && blink) {
-                    const cxp = x0 + hw
-                    const cy = y0 - 4
-                    t.drawLine(cxp - 3, cy - 2, cxp, cy + 1, 4)
-                    t.drawLine(cxp + 3, cy - 2, cxp, cy + 1, 4)
+        // enemies
+        for (const e of ens) {
+            if (!e.awake) continue
+            const x = Math.floor(e.x) - cx
+            const y = Math.floor(e.y)
+            if (x < -20 || x > 180) continue
+            const fl = e.flash > 0
+            if (e.kind == E_RUNNER) {
+                const fr = Math.floor(e.t * 8) % 2
+                const im = e.vx > 0 ? e1R[fr] : e1L[fr]
+                if (fl) t.fillRect(x - 3, y - 16, 6, 16, 1); else t.drawTransparentImage(im, x - 5, y - 16)
+            } else if (e.kind == E_RIFLE) {
+                if (fl) t.fillRect(x - 3, y - 16, 6, 16, 1)
+                else t.drawTransparentImage(e.face > 0 ? e2R : e2L, x - 5, y - 16)
+                const gx = e.face > 0 ? x + 2 : x - 9
+                t.fillRect(gx, y - 10, 7, 2, 13)
+                t.fillRect(gx + (e.face > 0 ? 5 : 0), y - 11, 2, 1, 15)
+            } else if (e.kind == E_TURRET || e.kind == E_GUN) {
+                if (fl) t.fillRect(x - 7, y, 14, 8, 1); else t.drawTransparentImage(turretImg, x - 7, y)
+                const ax = Math.round(Math.cos(e.sub) * 9)
+                const ay = Math.round(Math.sin(e.sub) * 9)
+                t.drawLine(x, y + 3, x + ax, y + 3 + ay, 15)
+                t.drawLine(x + 1, y + 3, x + 1 + ax, y + 3 + ay, 13)
+                t.fillCircle(x, y + 3, 2, fl ? 1 : 12)
+                t.setPixel(x, y + 3, 2)
+            } else if (e.kind == E_CORE) {
+                t.drawTransparentImage(coreImg, x - 8, y - 2)
+                const pulse = Math.floor(e.t * 6) % 2
+                t.fillCircle(x, y + 9, 5, fl ? 1 : (pulse ? 2 : 3))
+                t.fillCircle(x, y + 9, 2, 4)
+                t.setPixel(x - 1, y + 8, 1)
+            } else if (e.kind == E_POD) {
+                t.drawTransparentImage(podImg[Math.floor(e.t * 8) % 2], x - 6, y + 1)
+            } else if (e.kind == E_PICK) {
+                if (Math.floor(e.t * 6) % 2 == 0 || e.vy == 0) {
+                    t.drawTransparentImage(capImg, x - 5, y - 9)
+                    t.print(e.sub == 1 ? "M" : (e.sub == 2 ? "S" : "L"), x - 2, y - 8, 1, image.font5)
                 }
             }
         }
-
-        // player car
-        const vis = steerVis < -0.35 ? 0 : (steerVis > 0.35 ? 2 : 1)
-        const bounce = (shakeT > 0 || (Math.abs(playerX) > 1.05 && speed > 3)) ? randint(0, 1) : 0
-        t.drawTransparentImage(playerImgs[vis], 64 + sk, 99 - bounce)
-        if (boosting) {
-            const f = randint(0, 2)
-            t.fillRect(68 + sk, 115 - bounce, 4, 2 + f, 5); t.fillRect(88 + sk, 115 - bounce, 4, 2 + f, 5)
-            t.fillRect(69 + sk, 115 - bounce, 2, 1, 4); t.fillRect(89 + sk, 115 - bounce, 2, 1, 4)
+        // player
+        if (!(inv > 0 && Math.floor(inv * 16) % 2 == 0) && !over) {
+            const x = Math.floor(px) - cx
+            const y = Math.floor(py)
+            if (dead) {
+                t.drawTransparentImage(face > 0 ? proneL : proneR, x - 8, y - 4)
+            } else if (prone) {
+                t.drawTransparentImage(face > 0 ? proneR : proneL, x - 8, y - 4)
+                const gx = face > 0 ? x + 6 : x - 13
+                t.fillRect(gx, y - 3, 7, 2, 13)
+                if (muzzleT > 0) t.fillCircle(face > 0 ? gx + 8 : gx - 1, y - 3, 2, 4)
+            } else if (!onGround) {
+                t.drawTransparentImage(ball[Math.floor(spin) % 4], x - 5, y - 12)
+            } else {
+                const fr = Math.abs(vx) > 1 ? 1 + Math.floor(runT * 10) % 3 : 0
+                t.drawTransparentImage(face > 0 ? pR[fr] : pL[fr], x - 5, y - 16)
+                // rifle follows the aim
+                const sx = x + face
+                const sy = y - 9
+                const ex2 = sx + Math.round(aimX * 9)
+                const ey2 = sy + Math.round(aimY * 9)
+                t.drawLine(sx, sy, ex2, ey2, 13)
+                t.drawLine(sx, sy + 1, ex2, ey2 + 1, 15)
+                t.setPixel(sx + Math.round(aimX * 3), sy + Math.round(aimY * 3), 6)
+                if (muzzleT > 0) { t.fillCircle(ex2 + Math.round(aimX * 2), ey2 + Math.round(aimY * 2), 2, 4); t.setPixel(ex2 + Math.round(aimX * 2), ey2 + Math.round(aimY * 2), 1) }
+            }
         }
-        if (crashT > 0 && Math.floor(crashT * 20) % 2 == 0) {
-            t.fillCircle(72, 102, 3, 5)
-            t.fillCircle(88, 101, 2, 4)
+        for (let i = 0; i < NB; i++) if (bl[i] > 0) {
+            const x = Math.floor(bx[i]) - cx
+            const y = Math.floor(by[i])
+            if (bk[i] == 1) {
+                t.drawLine(x, y, x - Math.round(bvx[i] / 40), y - Math.round(bvy[i] / 40), 7)
+                t.drawLine(x, y, x - Math.round(bvx[i] / 80), y - Math.round(bvy[i] / 80), 1)
+            } else if (weapon == 2) { t.fillCircle(x, y, 2, 2); t.setPixel(x, y, 1) }
+            else { t.fillRect(x - 1, y - 1, 2, 2, 1); t.setPixel(x - 2, y, 4) }
         }
-
-        // HUD
-        const tl = Math.ceil(timeLeft)
-        t.fillRect(62, 1, 36, 13, 15)
-        t.drawRect(62, 1, 36, 13, tl <= 10 && state == 1 ? 2 : 4)
-        const ts = "" + tl
-        t.print(ts, 80 - ts.length * 3, 4, tl <= 10 ? 2 : 4, image.font8)
-        OS.shadow(t, "SCORE", 3, 2, 1, 15, image.font5)
-        OS.shadow(t, "" + score, 3, 9, 4, 15, image.font5)
-        OS.shadow(t, "BEST", 124, 2, 1, 15, image.font5)
-        OS.shadow(t, "" + best, 124, 9, 4, 15, image.font5)
-        // lane radar: cars within 60 segments, you at the bottom
-        t.fillRect(149, 20, 10, 42, 15)
-        t.drawRect(149, 20, 10, 42, 11)
-        for (const c of cars) {
-            let dz = c.z - pos
-            if (dz < 0) dz += NSEG
-            if (dz > 60) continue
-            const ry = 58 - Math.floor(dz * 0.62)
-            const rx = 153 + Math.round((c.x - playerX) * 3)
-            if (rx >= 150 && rx <= 157) t.fillRect(rx, ry, 2, 2, dz < 20 ? 2 : 4)
+        for (let i = 0; i < NEB; i++) if (el[i] > 0) { t.fillRect(Math.floor(ex[i]) - cx - 1, Math.floor(ey[i]) - 1, 3, 3, 5); t.setPixel(Math.floor(ex[i]) - cx, Math.floor(ey[i]), 1) }
+        for (let i = 0; i < NX; i++) if (xt[i] > 0) {
+            const k = 1 - xt[i] / 0.35
+            const r = Math.floor(xr[i] * (0.4 + k * 0.6))
+            const X = Math.floor(xx[i]) - cx
+            const Y = Math.floor(xy[i])
+            t.fillCircle(X, Y, r, k < 0.5 ? 4 : 5)
+            if (k > 0.3) t.fillCircle(X, Y, Math.floor(r / 2), k > 0.7 ? 3 : 2)
+            if (k < 0.4) t.fillCircle(X, Y, Math.max(1, Math.floor(r / 3)), 1)
+            if (k > 0.5) for (let d = 0; d < 4; d++) t.setPixel(X + Math.floor(Math.cos(d * 1.6 + xr[i]) * r * 1.4), Y + Math.floor(Math.sin(d * 1.6 + xr[i]) * r * 1.4), 11)
         }
-        t.fillRect(153, 58, 2, 3, 1)
-        // speed + nitro
-        const kmh = Math.floor(speed * 9)
-        OS.bar(t, 2, 110, 44, 8, speed / (C_TOP[carSel] * 1.4), speed > C_TOP[carSel] ? 5 : 4, 11, 15)
-        OS.shadow(t, kmh + "KM/H", 112, 102, 1, 15, image.font5)
-        OS.shadow(t, "NOS", 112, 112, boosting ? 5 : 6, 15, image.font5)
-        OS.bar(t, 131, 111, 27, 7, nitro / 100, boosting ? 5 : 7, 11, 15)
-
-        if (state == 0) {
-            const n = "" + Math.ceil(stateT)
-            t.fillRect(66, 30, 28, 20, 15)
-            t.drawRect(66, 30, 28, 20, 4)
-            t.print(n, 77, 36, 4, image.font8)
-            OS.center(t, TNAME[track], 22, 1, image.font5)
+        // HUD: medals = lives, weapon box, stage, score
+        for (let i = 0; i < Math.min(lives, 6); i++) t.drawTransparentImage(medal, 3 + i * 6, 2)
+        if (weapon > 0) {
+            t.fillRect(42, 1, 10, 9, 15)
+            t.drawRect(42, 1, 10, 9, 4)
+            t.print(weapon == 1 ? "M" : (weapon == 2 ? "S" : "L"), 45, 3, 4, image.font5)
         }
-        if (msgT > 0 && state != 2) OS.center(t, msg, 22, Math.floor(msgT * 8) % 2 == 0 ? 4 : 1, image.font5)
-        if (state == 2) OS.endCard(t, "TIME UP", score, best, isNew, 15, 1, 4)
+        OS.shadow(t, "STAGE " + stage, 58, 3, 1, 15, image.font5)
+        OS.shadow(t, "" + score, 156 - ("" + score).length * 6, 3, 1, 15, image.font5)
+        if (clearT > 0) {
+            t.fillRect(26, 34, 108, 14, 15)
+            OS.center(t, "FORTRESS DESTROYED", 38, Math.floor(clearT * 6) % 2 ? 4 : 1, image.font5)
+        }
+        if (camX >= LW * TS - 161 && clearT <= 0 && !over) OS.center(t, "SHOOT THE CORE!", 22, 2, image.font5)
+        if (over) OS.endCard(t, "GAME OVER", score, best, isNew, 15, 1, 4)
     }
 
-    function renderSelect(t: Image) {
-        drawSky(t)
-        t.fillRect(0, HOR, W, H - HOR, 9)
-        for (let y = HOR + 2; y < H; y += 4) t.fillRect(0, y, W, 2, 8)
-        t.fillRect(0, 0, W, 13, 15)
-        OS.center(t, "CHOOSE TRACK AND CAR", 4, 4, image.font5)
-        // track row
-        const locked = track >= unlocked
-        t.fillRect(8, 17, 144, 14, selRow == 0 ? 15 : 11)
-        t.drawRect(8, 17, 144, 14, selRow == 0 ? 4 : 12)
-        t.print("<", 11, 21, 1, image.font5); t.print(">", 145, 21, 1, image.font5)
-        OS.center(t, (track + 1) + ". " + TNAME[track], 21, locked ? 12 : 1, image.font5)
-        // car row
-        t.fillRect(8, 34, 144, 14, selRow == 1 ? 15 : 11)
-        t.drawRect(8, 34, 144, 14, selRow == 1 ? 4 : 12)
-        t.print("<", 11, 38, 1, image.font5); t.print(">", 145, 38, 1, image.font5)
-        OS.center(t, CNAME[carSel], 38, 1, image.font5)
-        t.drawTransparentImage(bigCar, 8, 54)
-        // stats
-        const sx = 82
-        t.fillRect(sx - 4, 52, 78, 40, 15)
-        t.print("SPEED", sx, 55, 1, image.font5); OS.bar(t, sx + 36, 55, 34, 5, (C_TOP[carSel] - 26) / 12, 2, 11, 12)
-        t.print("ACCEL", sx, 64, 1, image.font5); OS.bar(t, sx + 36, 64, 34, 5, (C_ACC[carSel] - 10) / 10, 4, 11, 12)
-        t.print("GRIP", sx, 73, 1, image.font5); OS.bar(t, sx + 36, 73, 34, 5, (C_GRIP[carSel] - 1.4) / 1.4, 7, 11, 12)
-        t.print("ARMOR", sx, 82, 1, image.font5); OS.bar(t, sx + 36, 82, 34, 5, C_TOUGH[carSel], 5, 11, 12)
-        t.fillRect(0, 96, W, 24, 15)
-        if (locked) OS.center(t, "LOCKED: GET 5 CHECKS ON T" + track, 100, 2, image.font5)
-        else OS.center(t, "TRACK BEST " + trackBest(track), 100, 4, image.font5)
-        if (Math.floor(control.millis() / 400) % 2 == 0) OS.center(t, locked ? "PICK AN OPEN TRACK" : "A: RACE!", 110, locked ? 12 : 1, image.font5)
-    }
-
-    function selMove(dx: number, dy: number) {
-        if (state != -1) return
-        if (dy != 0) { selRow = 1 - selRow; OS.blip(660, 20); return }
-        if (selRow == 0) track = (track + dx + 4) % 4
-        else carSel = (carSel + dx + 4) % 4
-        OS.blip(880, 20)
-        OS.palette(PALS[track])
-        buildTrackArt()
+    function newGame() {
+        const st = OS.loadState()
+        stage = st ? st[0] : 1
+        lives = st ? st[1] : 3
+        score = st ? st[2] : 0
+        nextLife = 20000
+        over = false
+        isNew = false
+        weapon = 0
+        dead = false
+        best = OS.hiScore(8)
+        generate()
+        stageScore = score
+        camX = 0
+        px = 24; py = 40; vx = 0; vy = 0; inv = 1.5
+        for (let i = 0; i < NB; i++) bl[i] = 0
+        for (let i = 0; i < NEB; i++) el[i] = 0
+        spawnT = 2; podT = 4
+        clearT = 0
     }
 
     export function start() {
-        scene.setBackgroundColor(15)
-        buildStatic()
-        const st = OS.loadState()
-        if (st && st.length >= 3) { unlocked = st[0]; track = st[1]; carSel = st[2] }
+        OS.palette(PAL)
+        scene.setBackgroundColor(14)
         OS.onSave(function () {
-            OS.saveLabel = unlocked + " TRACKS"
-            return [unlocked, track, carSel]
+            OS.saveLabel = "STAGE " + stage
+            return [stage, Math.max(0, lives), stageScore]
         })
-        toSelect()
-        controller.left.onEvent(ControllerButtonEvent.Pressed, function () { selMove(-1, 0) })
-        controller.right.onEvent(ControllerButtonEvent.Pressed, function () { selMove(1, 0) })
-        controller.up.onEvent(ControllerButtonEvent.Pressed, function () { selMove(0, -1) })
-        controller.down.onEvent(ControllerButtonEvent.Pressed, function () { selMove(0, 1) })
-        controller.A.onEvent(ControllerButtonEvent.Pressed, function () {
-            if (state == -1) { if (track < unlocked) { music.powerUp.play(); race() } else OS.blip(200, 80) }
-            else if (state == 2 && speed < 1) race()
-        })
-        controller.B.onEvent(ControllerButtonEvent.Pressed, function () {
-            if (state == 2 && speed < 1) toSelect()
-        })
-        last = control.millis()
+        buildArt()
+        newGame()
+        clock = new OS.Clock()
+        controller.B.onEvent(ControllerButtonEvent.Pressed, function () { if (over) OS.toMenu(); else onJump() })
+        controller.A.onEvent(ControllerButtonEvent.Pressed, function () { if (over) newGame() })
         game.onUpdate(update)
         scene.createRenderable(0, function (t: Image, c: scene.Camera) { render(t) })
     }
 
-    // menu icon (default palette)
     export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fillRect(0, 0, 24, 9, 9)
-        m.fillRect(0, 9, 24, 15, 7)
-        for (let y = 9; y < 24; y++) {
-            const hw = 2 + (y - 9)
-            m.fillRect(12 - hw, y, hw * 2, 1, 15)
-            if (y % 4 < 2) m.setPixel(12, y, 1)
-        }
-        m.fillRect(6, 16, 12, 5, 2); m.fillRect(8, 13, 8, 3, 2); m.fillRect(9, 14, 6, 1, 8)
-        m.fillRect(6, 21, 3, 2, 15); m.fillRect(15, 21, 3, 2, 15)
-        m.setPixel(7, 18, 5); m.setPixel(16, 18, 5)
-        m.fillRect(9, 22, 2, 2, 4); m.fillRect(13, 22, 2, 2, 4)
-        return m
+        return img`
+c c c c c c c c c c c c c c c c c c c c c c c c
+c c c c c c c c c c c c c c c c c c c c c c c c
+c c c c c c c c c c c c c c c c c c c c c c c c
+c c c c c c c c c c c c c c c c c c c c c c c c
+c c c c c c c c c c c c c c c c c c c c c c c c
+c c c c 2 2 2 2 c c c c c c c c c c c c c c c c
+c c c c 2 2 2 2 c c c c c c c c c c c c c c c c
+c c c c d d d d c c c c c c c c c c c c c c c c
+3 3 3 3 d d d d 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3
+3 3 3 3 9 9 9 9 3 3 3 3 3 3 5 5 3 3 3 3 3 3 3 3
+3 3 3 3 9 9 9 9 f f f f f f 5 5 3 5 5 3 3 3 3 3
+3 3 3 3 9 9 9 9 f f f f f f f 3 3 5 4 4 4 4 4 3
+3 3 3 3 9 9 9 9 3 3 3 3 3 3 3 3 3 3 4 4 4 4 4 3
+3 3 3 3 9 9 9 9 3 3 3 3 3 3 3 3 3 3 4 4 2 4 4 3
+3 3 3 3 9 9 9 9 3 3 3 3 3 3 3 3 3 3 4 4 4 4 4 3
+3 3 3 3 8 8 3 8 8 3 3 3 3 3 3 3 3 3 4 4 4 4 4 3
+3 3 3 3 8 8 3 8 8 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3
+7 7 7 7 8 8 7 8 8 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+        `
     }
 
-    OS.register(1, "NITRO RUN", "4 tracks, 4 cars racer", "RACING", start, icon,
-        "LEFT/RT=STEER;A=GAS;B / DOWN=BRAKE;UP=NITRO BOOST;PASS BY=NITRO REFILL;CHECKS=+TIME, +NITRO;CHEVRON=CAR AHEAD!;RADAR=CARS IN LANES;5 CHECKS=UNLOCK TRACK;SELECT=UP/DN + L/R")
+    OS.register(8, "IRON STORM", "Run-and-gun commando", "SHOOTER", start, icon,
+        "LEFT/RT=RUN;B=JUMP;DOWN+B=DROP THROUGH;A=SHOOT (HOLD);UP=AIM UP;UP+SIDE=AIM DIAGONAL;DOWN=GO PRONE;AIR+DOWN=SHOOT DOWN;PODS=WEAPON DROPS;M=MACHINE GUN;S=SPREAD SHOT;L=PIERCING LASER;GOAL=BLAST THE CORE")
 }
 
 // ============================================================
@@ -3734,16 +4158,32 @@ namespace Dash {
     }
 
     export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(9)
-        m.fillRect(0, 15, 24, 9, 14)
-        for (let k = 0; k < 24; k += 8) m.fillRect(k, 17, 4, 7, 4)
-        m.fillRect(0, 14, 24, 2, 7)
-        m.fillCircle(12, 9, 5, 7); m.drawLine(8, 7, 16, 11, 6)
-        m.fillRect(13, 7, 3, 2, 1)
-        for (let k = 0; k < 3; k++) m.drawLine(1, 6 + k * 3, 5, 6 + k * 3, 1)
-        m.fillCircle(20, 5, 2, 5); m.setPixel(19, 4, 1)
-        return m
+        return img`
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 1 5 5 9 9
+9 9 9 9 9 9 9 9 9 7 7 7 7 7 7 7 9 9 9 5 5 5 9 9
+9 1 1 1 1 1 9 9 7 7 7 7 7 7 7 7 7 9 9 5 5 5 9 9
+9 9 9 9 9 9 9 9 6 6 7 7 7 1 1 1 7 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 7 7 6 6 7 1 1 1 7 9 9 9 9 9 9 9
+9 1 1 1 1 1 9 9 7 7 7 7 6 6 7 7 7 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 7 7 7 7 7 7 6 6 7 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 7 7 7 7 7 7 7 7 6 9 9 9 9 9 9 9
+9 1 1 1 1 1 9 9 7 7 7 7 7 7 7 7 7 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 7 7 7 7 7 7 7 9 9 9 9 9 9 9 9
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+e e e e e e e e e e e e e e e e e e e e e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+        `
     }
 
     OS.register(11, "DASH RUSH", "High-speed runner, 4 zones", "SPEED", start, icon,
@@ -4555,17 +4995,32 @@ namespace Fist {
     }
 
     export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(10)
-        m.fillRect(0, 17, 24, 7, 14)
-        // two fighters mid-clash
-        m.fillRect(3, 9, 5, 6, 1); m.fillRect(4, 5, 4, 4, 13); m.fillRect(4, 4, 4, 2, 15)
-        m.fillRect(3, 15, 2, 4, 1); m.fillRect(7, 15, 2, 4, 1)
-        m.fillRect(8, 10, 5, 2, 1); m.fillRect(12, 9, 3, 3, 13)
-        m.fillRect(16, 9, 5, 6, 2); m.fillRect(16, 5, 4, 4, 14); m.fillRect(16, 4, 4, 2, 15)
-        m.fillRect(15, 15, 2, 4, 2); m.fillRect(19, 15, 2, 4, 2)
-        m.drawLine(13, 6, 15, 8, 5); m.drawLine(15, 6, 13, 8, 5)
-        return m
+        return img`
+a a a a a a a a a a a a a a a a a a a a a a a a
+a a a a a a a a a a a a a a a a a a a a a a a a
+a a a a a a a a a a a a a a a a a a a a a a a a
+a a a a a a a a a a a a a a a a a a a a a a a a
+a a a a f f f f a a a a a a a a f f f f a a a a
+a a a a f f f f a a a a a a a a f f f f a a a a
+a a a a d d d d a a a a a 5 a 5 e e e e a a a a
+a a a a d d d d a a a a a a 5 a e e e e a a a a
+a a a a d d d d a a a a a 5 a 5 e e e e a a a a
+a a a 1 1 1 1 1 a a a a d d d a 2 2 2 2 2 a a a
+a a a 1 1 1 1 1 1 1 1 1 d d d a 2 2 2 2 2 a a a
+a a a 1 1 1 1 1 1 1 1 1 d d d a 2 2 2 2 2 a a a
+a a a 1 1 1 1 1 a a a a a a a a 2 2 2 2 2 a a a
+a a a 1 1 1 1 1 a a a a a a a a 2 2 2 2 2 a a a
+a a a 1 1 1 1 1 a a a a a a a a 2 2 2 2 2 a a a
+a a a 1 1 a a 1 1 a a a a a a 2 2 a a 2 2 a a a
+a a a 1 1 a a 1 1 a a a a a a 2 2 a a 2 2 a a a
+e e e 1 1 e e 1 1 e e e e e e 2 2 e e 2 2 e e e
+e e e 1 1 e e 1 1 e e e e e e 2 2 e e 2 2 e e e
+e e e e e e e e e e e e e e e e e e e e e e e e
+e e e e e e e e e e e e e e e e e e e e e e e e
+e e e e e e e e e e e e e e e e e e e e e e e e
+e e e e e e e e e e e e e e e e e e e e e e e e
+e e e e e e e e e e e e e e e e e e e e e e e e
+        `
     }
 
     OS.register(7, "FIST CLASH", "6 fighters, 4 stages", "FIGHT", start, icon,

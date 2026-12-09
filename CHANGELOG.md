@@ -1,6 +1,35 @@
 # Changelog
 
-## v4.0 · Cytron-Retro (current)
+## v5.0 · stories, modes and a real battery gauge (current)
+
+**Console**
+- **Story dialogue** shared by the OS: a box with the speaker's portrait, typed-out text,
+  A to continue, B to skip, long lines continuing onto a second page automatically.
+- **Battery gauge** for the ARCADE:BIT's 4 × AA pack: divider on P1, averaged readings, real
+  alkaline and NiMH discharge curves, no upward creep, blinking at 10 %, a one-time LOW BATTERY
+  warning in games, and the gauge in the game menu too. B on the home screen picks the battery type.
+- **Iron Storm and Nitro Run swapped cartridges** (volume 1: Hellbit, Dead Night, Nitro Run,
+  Block Drop; volume 2: City Heist, Iron Storm, Dash Rush, Fist Clash) so the story games fit.
+- Sprites stored as text and the 12 home icons converted to `img` literals (smaller, identical).
+- Free-space figures corrected: they now leave out the 8 KB the compiler reserves.
+
+**Games**
+- **Dead Night:** a 10-night radio story (Dr. Hale, pilot June), three survivors to rescue against
+  the clock (they turn if you're late), endings that depend on who you saved, infection that keeps
+  rising past 50 %, fog on night 7, Hale himself on night 10.
+- **Night Hunter:** a seven-stage story (Kael, Count Voras, Elin, Sister Mara, Oswin) with portraits
+  and characters drawn in the levels; Endless Night after the epilogue.
+- **Crystal Saga:** detailed monster, hero and portrait art, new map tiles, drawn battle backdrops,
+  a full story with scenes and town TALK, Captain Rey, General Morg, a seven-floor tower and a
+  two-phase final battle against THE HOLLOW.
+- **Block Drop:** TURBO, SPRINT 40 and ULTRA 2:00 modes beside MARATHON, a record per mode,
+  and five colour themes.
+- **Nitro Run:** detailed cars with shadows, gradient skies with clouds, two kinds of scenery and
+  billboards per track, road texture, speed lines; **all tracks open from the start**.
+- **Pip's Quest:** springs fixed, the screen only scrolls forward with a wall at its left edge,
+  losing a life restarts the level, GAME OVER retries the same level.
+
+## v4.0 · Cytron-Retro
 
 **Console**
 - Renamed **Cytron-Retro** (BIT-OS 4). New boot screen with the Cytron logo and "CYTRON-RETRO".
@@ -20,7 +49,7 @@
 - **Iron Storm:** sprite soldiers, parallax jungle, water pits, stage themes, laser weapon.
 - **Block Drop:** T-spins, back-to-back, themed frames, board save.
 - **City Heist:** cars steer with the 4 arrows (DIRECT steering, TANK as an option), drift physics,
-  Vice City-style HUD and radar, visible weapons, day/night, safehouse cassette save, smoother frame rate.
+  80s neon HUD and radar, visible weapons, day/night, safehouse cassette save, smoother frame rate.
 - **Nitro Run:** 4 tracks, 4 cars, select screen, nitro, lane radar and warning chevrons for cars ahead.
 - **Dash Rush:** 4 zones, item boxes, spin dash, bosses every 3rd stage.
 - **Fist Clash:** 6 fighters, character and stage select, outlined art, special moves and a super meter.
@@ -65,4 +94,4 @@
   with turn acceleration, crosshair, pixel-accurate enemy hitboxes.
 
 ## Hellbit (original)
-- Doom-style FPS for MakeCode Arcade on the micro:bit V2.
+- FPS for MakeCode Arcade on the micro:bit V2.

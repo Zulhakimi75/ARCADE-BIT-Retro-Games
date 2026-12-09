@@ -4,7 +4,7 @@
     python3 tools/build_volumes.py            # all three volumes
     python3 tools/build_volumes.py 2          # just volume 2
 
-Each volume = src/00_os.ts + four game modules + the OS.volume()/OS.boot() lines.
+Each volume = src/00_os.ts + four game modules + src/99_boot.ts.
 Output: bit_os_volume1.ts ... bit_os_volume3.ts in the repository root.
 """
 import os, sys
@@ -16,12 +16,12 @@ VOLUMES = [
     ("bit_os_volume1.ts", "VOLUME 1: ACTION", [
         ("01_hellbit.ts", "HELLBIT      Doom-style FPS"),
         ("03_zombie.ts",  "DEAD NIGHT   zombie survival horror"),
-        ("09_iron.ts",    "IRON STORM   run-and-gun"),
+        ("02_racer.ts",   "NITRO RUN    pseudo-3D racer"),
         ("05_blocks.ts",  "BLOCK DROP   falling blocks"),
     ]),
     ("bit_os_volume2.ts", "VOLUME 2: ARCADE", [
         ("07_heist.ts",   "CITY HEIST   open-world crime"),
-        ("02_racer.ts",   "NITRO RUN    pseudo-3D racer"),
+        ("09_iron.ts",    "IRON STORM   run-and-gun"),
         ("12_dash.ts",    "DASH RUSH    high-speed runner"),
         ("08_fist.ts",    "FIST CLASH   1-on-1 fighter"),
     ]),
@@ -41,6 +41,7 @@ def build(title, games):
     s = read("00_os.ts") + "".join(read(f) for f, _ in games)
     block = "//  " + title + "\n" + "".join("//   " + g + "\n" for _, g in games)
     s = s.replace("//  VOLUME\n", block, 1)
+    short = title.split(":")[0]
     return s + "\n// ============================================================\nOS.volume(\"" + title + "\")\nOS.boot()\n"
 
 if __name__ == "__main__":

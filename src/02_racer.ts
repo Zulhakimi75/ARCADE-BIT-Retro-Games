@@ -4,9 +4,11 @@
 //   SELECT  Up/Down pick TRACK or CAR row, Left/Right change, A race
 //   RACE    Left/Right steer, A gas, B brake, Up NITRO (meter)
 //   Reach checkpoints before the timer runs out. Close passes and
-//   checkpoints refill nitro. Reach 5 checkpoints to unlock the next
-//   track. Cars ahead show tail lights, a warning chevron when close,
-//   and a dot on the lane radar (right edge).
+//   checkpoints refill nitro. Every track is open from the start.
+//   Cars ahead show tail lights, a warning chevron when close, and a
+//   dot on the lane radar (right edge).
+//   TRACKS: Sunset Coast, Desert Dunes, Neon City, Alpine Pass, each with
+//   its own sky, skyline and two kinds of roadside scenery plus billboards.
 //
 //  Tech: scanline road renderer (one fillRect batch per row, curvature
 //  integrated per row), lookup tables for depth and scale, sprites are
@@ -22,6 +24,9 @@ namespace Racer {
         hex`000000ffffffe02020801010ffe040ff9020d0e0f090a8c8f0f4ffc8d0e06a6a724a4a528090a8506078205030101018`
     ]
     const TNAME = ["SUNSET COAST", "DESERT DUNES", "NEON CITY", "ALPINE PASS"]
+    const NT = 4
+    // roadside scenery kinds per track (two each): 0 palm 1 cactus 2 lamp 3 pine 4 hut 5 rock 6 tower
+    const SCN = hex`0004010502060305`
     const CNAME = ["VIPER", "BOLT", "BRUISER", "GHOST"]
     // car stats: top speed, acceleration, grip, toughness (0..1 crash slow-down kept)
     const C_TOP = [32, 36, 30, 34]
@@ -62,7 +67,8 @@ namespace Racer {
     }
 
     let carImgs: Image[][] = []     // [colour][size]
-    let sceneImgs: Image[] = []     // roadside sprite for this track, per size
+    let sceneImgs: Image[] = []     // roadside sprites for this track: kind A sizes 0-9, kind B sizes 10-19
+    let boardImgs: Image[] = []
     let signImgs: Image[] = []
     let playerImgs: Image[] = []    // left, centre, right
     let bigCar: Image = null
@@ -78,7 +84,6 @@ namespace Racer {
     // state
     let track = 0
     let carSel = 0
-    let unlocked = 1
     let selRow = 0
     let pos = 0
     let speed = 0
@@ -119,23 +124,42 @@ namespace Racer {
         return out
     }
 
+    // rear view of a car, 32 x 18: rounded cabin, glass with glint, three-tone body,
+    // light clusters, chrome bumper with exhausts, tyres with rims. tilt shows a side when steering.
     function makeCar(body: number, dark: number, tilt: number, style: number): Image {
         const m = image.create(32, 18)
-        m.fillRect(8 + tilt, style == 0 ? 1 : 0, 16, 7, dark)      // roof
-        m.fillRect(10 + tilt, style == 0 ? 2 : 1, 12, 4, 13)       // rear window
-        m.fillRect(11 + tilt, 2, 3, 1, 6)                          // glint
-        m.fillRect(2, 6, 28, 8, body)                              // body
-        m.fillRect(2, 6, 28, 1, 1)
-        m.fillRect(2, 12, 28, 2, dark)
-        if (style == 1) { m.fillRect(1, 4, 30, 2, 15); m.fillRect(4, 5, 2, 2, 15); m.fillRect(26, 5, 2, 2, 15) }   // spoiler
-        if (style == 2) { m.fillRect(13, 6, 2, 8, 1); m.fillRect(17, 6, 2, 8, 1) }   // racing stripes
-        if (style == 3) m.fillRect(2, 9, 28, 1, 2)                 // pin stripe
-        m.fillRect(3, 8, 6, 2, 2); m.fillRect(4, 8, 4, 1, 5)        // tail lights
-        m.fillRect(23, 8, 6, 2, 2); m.fillRect(24, 8, 4, 1, 5)
-        m.fillRect(13, 9, 6, 3, 1); m.fillRect(14, 10, 4, 1, 15)    // plate
-        m.fillRect(1, 13, 30, 2, 15)                                // bumper
-        m.fillRect(1, 14, 7, 4, 15); m.fillRect(24, 14, 7, 4, 15)   // tyres
-        m.fillRect(2, 15, 5, 1, 11); m.fillRect(25, 15, 5, 1, 11)
+        // cabin: rows get wider towards the waist
+        for (let r = 0; r < 7; r++) {
+            const w = 12 + r * 2
+            const x = 16 - (w >> 1) + tilt
+            m.fillRect(x, r, w, 1, dark)
+            if (r > 0 && r < 6) m.fillRect(x + 2, r, w - 4, 1, 11)            // rear glass
+        }
+        m.fillRect(9 + tilt, 0, 14, 1, body)
+        m.drawLine(12 + tilt, 4, 15 + tilt, 1, 1)                             // glass glint
+        m.drawLine(13 + tilt, 4, 16 + tilt, 1, 6)
+        // body
+        m.fillRect(1, 7, 30, 7, body)
+        m.fillRect(1, 7, 30, 1, 1)                                             // shoulder highlight
+        m.fillRect(1, 8, 30, 1, body)
+        m.fillRect(1, 12, 30, 2, dark)
+        if (tilt < 0) m.fillRect(0, 8, 2, 6, dark)                             // a side shows when turning
+        if (tilt > 0) m.fillRect(30, 8, 2, 6, dark)
+        if (style == 1) { m.fillRect(0, 4, 32, 2, 15); m.fillRect(0, 4, 32, 1, dark); m.fillRect(4, 6, 2, 2, 15); m.fillRect(26, 6, 2, 2, 15) }   // wing
+        if (style == 2) { m.fillRect(12, 7, 2, 7, 1); m.fillRect(18, 7, 2, 7, 1); m.fillRect(12, 0, 2, 1, 1); m.fillRect(18, 0, 2, 1, 1) }    // stripes
+        if (style == 3) { m.fillRect(1, 10, 30, 1, 14); m.fillRect(1, 10, 30, 1, 2) }                                                         // pin stripe
+        // light clusters
+        m.fillRect(2, 9, 7, 3, 3); m.fillRect(3, 9, 5, 2, 2); m.fillRect(4, 9, 2, 1, 5); m.setPixel(7, 10, 4)
+        m.fillRect(23, 9, 7, 3, 3); m.fillRect(24, 9, 5, 2, 2); m.fillRect(26, 9, 2, 1, 5); m.setPixel(24, 10, 4)
+        // plate
+        m.fillRect(12, 10, 8, 3, 1); m.fillRect(13, 11, 6, 1, 11)
+        // bumper, exhausts
+        m.fillRect(1, 14, 30, 1, 1); m.fillRect(1, 15, 30, 1, 10)
+        m.fillRect(9, 15, 3, 1, 15); m.fillRect(20, 15, 3, 1, 15)
+        // tyres with rims
+        m.fillRect(1, 14, 7, 4, 15); m.fillRect(24, 14, 7, 4, 15)
+        m.fillRect(2, 16, 5, 1, 10); m.fillRect(25, 16, 5, 1, 10)
+        m.setPixel(4, 15, 11); m.setPixel(27, 15, 11)
         return m
     }
 
@@ -143,29 +167,55 @@ namespace Racer {
         const m = image.create(16, 28)
         if (t == 0) {               // palm
             m.drawLine(8, 27, 9, 8, 5); m.drawLine(9, 27, 10, 8, 3)
-            for (let k = 0; k < 5; k++) {
-                const a = -2.8 + k * 0.7
+            for (let y = 10; y < 27; y += 3) m.setPixel(9, y, 3)
+            for (let k = 0; k < 6; k++) {
+                const a = -3 + k * 0.62
                 m.drawLine(9, 8, 9 + Math.round(Math.cos(a) * 8), 8 + Math.round(Math.sin(a) * 4) + 3, 9)
                 m.drawLine(9, 7, 9 + Math.round(Math.cos(a) * 7), 7 + Math.round(Math.sin(a) * 4) + 3, 8)
             }
-        } else if (t == 1) {        // cactus
-            m.fillRect(6, 6, 4, 22, 14); m.fillRect(7, 6, 1, 22, 1)
-            m.fillRect(1, 12, 4, 3, 14); m.fillRect(1, 7, 3, 6, 14)
-            m.fillRect(11, 15, 4, 3, 14); m.fillRect(12, 9, 3, 7, 14)
-        } else if (t == 2) {        // street lamp
-            m.fillRect(7, 4, 2, 24, 12)
+            m.fillRect(8, 8, 3, 2, 5)
+        } else if (t == 1) {        // saguaro cactus with ribs
+            m.fillRect(6, 4, 4, 24, 14); m.fillRect(7, 4, 1, 24, 1); m.fillRect(9, 4, 1, 24, 15)
+            m.fillRect(1, 13, 5, 3, 14); m.fillRect(1, 7, 3, 7, 14); m.fillRect(1, 7, 1, 7, 1)
+            m.fillRect(10, 16, 5, 3, 14); m.fillRect(12, 10, 3, 7, 14); m.fillRect(12, 10, 1, 7, 1)
+            m.fillRect(7, 3, 2, 1, 14)
+        } else if (t == 2) {        // street lamp with a pool of light
+            m.fillRect(7, 4, 2, 24, 12); m.fillRect(7, 4, 1, 24, 1)
             m.fillRect(2, 3, 8, 2, 12)
-            m.fillRect(1, 5, 4, 2, 4); m.fillRect(0, 7, 6, 1, 14)
-        } else {                    // snowy pine
+            m.fillRect(1, 5, 4, 2, 4); m.fillRect(0, 7, 6, 1, 14); m.setPixel(2, 6, 1)
+            m.fillRect(5, 26, 6, 2, 12)
+        } else if (t == 3) {        // snowy pine
             for (let k = 0; k < 4; k++) {
                 const y = 2 + k * 6
                 const w = 3 + k * 2
                 m.fillRect(8 - w, y + 4, w * 2, 3, 14)
                 m.fillRect(8 - w + 2, y + 2, w * 2 - 4, 2, 14)
                 m.fillRect(8 - w + 2, y + 2, w * 2 - 4, 1, 1)
+                m.setPixel(8 - w, y + 4, 1)
             }
             m.fillRect(7, 24, 2, 4, 3)
+        } else if (t == 4) {        // beach hut
+            m.fillRect(2, 14, 12, 14, 5); m.fillRect(2, 14, 12, 1, 4)
+            for (let r = 0; r < 6; r++) m.fillRect(1 + r, 8 + r, 14 - r * 2, 1, r % 2 ? 2 : 1)
+            m.fillRect(6, 19, 4, 9, 3); m.fillRect(3, 17, 2, 3, 6)
+        } else if (t == 5) {        // boulder
+            m.fillCircle(8, 21, 7, 12); m.fillCircle(6, 19, 4, 13); m.fillRect(3, 19, 2, 2, 1); m.fillRect(1, 26, 14, 2, 15)
+        } else {                    // neon tower block
+            m.fillRect(1, 0, 14, 28, 12); m.fillRect(1, 0, 14, 1, 14)
+            for (let y = 3; y < 26; y += 4) for (let x = 3; x < 14; x += 4) m.fillRect(x, y, 2, 2, (x + y) % 3 == 0 ? 4 : 14)
+            m.fillRect(3, 1, 10, 1, 2)
         }
+        return m
+    }
+
+    // roadside billboard with the race logo
+    function makeBoard(): Image {
+        const m = image.create(24, 20)
+        m.fillRect(3, 12, 2, 8, 12); m.fillRect(19, 12, 2, 8, 12)
+        m.fillRect(0, 0, 24, 13, 15)
+        m.fillRect(1, 1, 22, 11, track == 2 ? 14 : 2)
+        m.fillRect(1, 1, 22, 1, 1)
+        m.print("NITRO", 2, 4, 4, image.font5)
         return m
     }
 
@@ -214,9 +264,14 @@ namespace Racer {
     }
 
     function buildTrackArt() {
-        const sc = makeScenery(track)
         sceneImgs = []
-        for (let s = 0; s < 10; s++) sceneImgs.push(scaleImg(sc, OS.rd(SIZES, s)))
+        for (let k = 0; k < 2; k++) {
+            const sc = makeScenery(SCN[track * 2 + k])
+            for (let s = 0; s < 10; s++) sceneImgs.push(scaleImg(sc, OS.rd(SIZES, s)))
+        }
+        const bd = makeBoard()
+        boardImgs = []
+        for (let s = 0; s < 10; s++) boardImgs.push(scaleImg(bd, OS.rd(SIZES, s)))
         const b = C_BODY[carSel]
         const d = C_DARK[carSel]
         playerImgs = [makeCar(b, d, -1, carSel), makeCar(b, d, 0, carSel), makeCar(b, d, 1, carSel)]
@@ -380,13 +435,6 @@ namespace Racer {
                 msg = "CHECKPOINT +" + bonus
                 msgT = 1.5
                 music.baDing.play()
-                if (checks == 5 && track + 1 < 4 && unlocked < track + 2) {
-                    unlocked = track + 2
-                    msg = TNAME[track + 1] + " UNLOCKED!"
-                    msgT = 2.5
-                    OS.saveLabel = unlocked + " TRACKS"
-                    OS.save(true)
-                }
             }
             if (timeLeft <= 0) {
                 timeLeft = 0
@@ -450,11 +498,31 @@ namespace Racer {
     }
 
     function drawSky(t: Image) {
-        t.fillRect(0, 0, W, 22, 7)
-        t.fillRect(0, 22, W, HOR - 22, 6)
+        // two-tone sky dithered together in a band, so it reads as a gradient
+        t.fillRect(0, 0, W, 18, 7)
+        t.fillRect(0, 18, W, HOR - 18, 6)
+        for (let y = 14; y < 26; y++) {
+            const gap = y < 18 ? 2 + ((18 - y) >> 1) : 2 + ((y - 18) >> 1)
+            for (let x = (y & 1); x < W; x += gap) t.setPixel(x, y, y < 18 ? 6 : 7)
+        }
+        if (track == 2) for (let k = 0; k < 18; k++) t.setPixel((k * 53 + Math.floor(bgOff * 0.1)) % W, (k * 7) % 20, 1)
         const sunX = 120 - (Math.floor(bgOff * 0.3) % 200 + 200) % 200
         if (track == 2) { if (sunX > -10) { t.fillCircle(sunX, 14, 6, 1); t.fillCircle(sunX + 3, 12, 5, 7) } }
-        else if (sunX > -10) t.fillCircle(sunX, 18, 7, track == 3 ? 1 : 4)
+        else if (sunX > -10) {
+            t.fillCircle(sunX, 18, 10, 5)                                    // glow
+            t.fillCircle(sunX, 18, 7, track == 3 ? 1 : 4)
+            t.fillRect(sunX - 6, 18, 13, 1, 5); t.fillRect(sunX - 5, 21, 11, 1, 5)
+        }
+        // parallax clouds
+        const co = Math.floor(bgOff * 0.6)
+        for (let k = 0; k < 4; k++) {
+            const cx = ((k * 61 - co) % 220 + 220) % 220 - 30
+            const cy = 4 + (k * 5) % 14
+            const cc = track == 2 ? 13 : 1
+            t.fillRect(cx, cy, 26 + k * 3, 3, cc)
+            t.fillRect(cx + 5, cy - 2, 12, 2, cc)
+            t.fillRect(cx + 3, cy + 3, 20, 1, 6)
+        }
         const off = Math.floor(bgOff)
         for (let x = 0; x < W; x += 4) {
             const h = MT[(x + off) & 255]
@@ -465,6 +533,7 @@ namespace Racer {
             t.fillRect(x, HOR - h2, 4, h2 + 1, 13)
             if (track == 2 && ((x + off * 2) % 12) == 0) t.setPixel(x + 2, HOR - h2 + 2, 14)
         }
+        t.fillRect(0, HOR, W, 1, 13)                                           // horizon haze
     }
 
     function render(t: Image) {
@@ -491,9 +560,18 @@ namespace Racer {
             const l = Math.floor(cx - p)
             const rw = Math.floor(p * 2)
             t.fillRect(0, y, W, 1, stripe ? 8 : 9)
+            const sh = Math.floor(p * 0.1) + 1                                 // gravel shoulder
+            t.fillRect(Math.floor(l - rum - sh), y, sh, 1, 11)
+            t.fillRect(l + rw + Math.floor(rum), y, sh, 1, 11)
             t.fillRect(Math.floor(l - rum), y, Math.floor(rum), 1, stripe ? 2 : 1)
             t.fillRect(l + rw, y, Math.floor(rum), 1, stripe ? 2 : 1)
             t.fillRect(l, y, rw, 1, stripe ? 10 : 11)
+            // asphalt grain: a few specks per row that scroll with the road
+            if (p > 12) {
+                const g = (Math.floor(zz * 3) * 37) & 63
+                t.setPixel(l + ((g * 5) % rw), y, stripe ? 11 : 10)
+                t.setPixel(l + ((g * 11 + 17) % rw), y, stripe ? 11 : 10)
+            }
             if (!stripe) {
                 const lw = Math.max(1, Math.floor(p * 0.03))
                 t.fillRect(Math.floor(cx - p / 3), y, lw, 1, track == 2 ? 14 : 1)
@@ -509,8 +587,9 @@ namespace Racer {
             const si = segAt(s)
             const side = (Math.idiv(si, step) & 1) == 0 ? -1 : 1
             const isSign = Math.abs(CURV[si]) > 0.03 && (Math.idiv(si, step) % 3 == 0)
-            addItem(dz, side * (isSign ? 1.45 : 1.8 + (si % 5) * 0.12), isSign ? 2 : 1, 0)
-            if (si % 4 == 0) addItem(dz, -side * 2.4, 1, 0)
+            const board = !isSign && si % 60 == 0
+            addItem(dz, side * (isSign ? 1.45 : (board ? 1.7 : 1.8 + (si % 5) * 0.12)), isSign ? 2 : (board ? 3 : 1), (si >> 3) & 1)
+            if (si % 4 == 0) addItem(dz, -side * 2.4, 1, ((si >> 2) + 1) & 1)
         }
         for (let i = 0; i < cars.length; i++) {
             let dz = cars[i].z - pos
@@ -535,11 +614,13 @@ namespace Racer {
             const sx = CX[y] + lX[i] * p
             let im: Image
             if (lKind[i] == 0) im = carImgs[cars[lRef[i]].col][sizeIndex(0.42 * p)]
-            else if (lKind[i] == 1) im = sceneImgs[sizeIndex(0.55 * p)]
+            else if (lKind[i] == 1) im = sceneImgs[lRef[i] * 10 + sizeIndex(0.55 * p)]
+            else if (lKind[i] == 3) im = boardImgs[sizeIndex(0.7 * p)]
             else im = signImgs[sizeIndex(0.4 * p)]
             if (sx + im.width < 0 || sx - im.width > W) continue
             const x0 = Math.floor(sx - (im.width >> 1))
             const y0 = y - im.height + 1
+            if (lKind[i] == 0 && im.width > 6) t.fillRect(x0 + 1, y, im.width - 2, 1, 15)   // shadow under the car
             t.drawTransparentImage(im, x0, y0)
             if (lKind[i] == 0) {
                 // tail lights stay visible at any distance; a chevron warns when a car is close in your lane
@@ -559,7 +640,11 @@ namespace Racer {
         // player car
         const vis = steerVis < -0.35 ? 0 : (steerVis > 0.35 ? 2 : 1)
         const bounce = (shakeT > 0 || (Math.abs(playerX) > 1.05 && speed > 3)) ? randint(0, 1) : 0
+        t.fillRect(65 + sk, 117, 30, 2, 15)
         t.drawTransparentImage(playerImgs[vis], 64 + sk, 99 - bounce)
+        if (boosting && speed > C_TOP[carSel]) {   // speed lines at full boost
+            for (let k = 0; k < 6; k++) { const ly = HOR + 10 + ((k * 13 + Math.floor(control.millis() / 20)) % 50); t.drawLine(k < 3 ? 2 : 140, ly, k < 3 ? 18 : 157, ly + (k < 3 ? 6 : -6), 1) }
+        }
         if (boosting) {
             const f = randint(0, 2)
             t.fillRect(68 + sk, 115 - bounce, 4, 2 + f, 5); t.fillRect(88 + sk, 115 - bounce, 4, 2 + f, 5)
@@ -617,11 +702,10 @@ namespace Racer {
         t.fillRect(0, 0, W, 13, 15)
         OS.center(t, "CHOOSE TRACK AND CAR", 4, 4, image.font5)
         // track row
-        const locked = track >= unlocked
         t.fillRect(8, 17, 144, 14, selRow == 0 ? 15 : 11)
         t.drawRect(8, 17, 144, 14, selRow == 0 ? 4 : 12)
         t.print("<", 11, 21, 1, image.font5); t.print(">", 145, 21, 1, image.font5)
-        OS.center(t, (track + 1) + ". " + TNAME[track], 21, locked ? 12 : 1, image.font5)
+        OS.center(t, (track + 1) + ". " + TNAME[track], 21, 1, image.font5)
         // car row
         t.fillRect(8, 34, 144, 14, selRow == 1 ? 15 : 11)
         t.drawRect(8, 34, 144, 14, selRow == 1 ? 4 : 12)
@@ -636,15 +720,14 @@ namespace Racer {
         t.print("GRIP", sx, 73, 1, image.font5); OS.bar(t, sx + 36, 73, 34, 5, (C_GRIP[carSel] - 1.4) / 1.4, 7, 11, 12)
         t.print("ARMOR", sx, 82, 1, image.font5); OS.bar(t, sx + 36, 82, 34, 5, C_TOUGH[carSel], 5, 11, 12)
         t.fillRect(0, 96, W, 24, 15)
-        if (locked) OS.center(t, "LOCKED: GET 5 CHECKS ON T" + track, 100, 2, image.font5)
-        else OS.center(t, "TRACK BEST " + trackBest(track), 100, 4, image.font5)
-        if (Math.floor(control.millis() / 400) % 2 == 0) OS.center(t, locked ? "PICK AN OPEN TRACK" : "A: RACE!", 110, locked ? 12 : 1, image.font5)
+        OS.center(t, "TRACK BEST " + trackBest(track), 100, 4, image.font5)
+        if (Math.floor(control.millis() / 400) % 2 == 0) OS.center(t, "A: RACE!", 110, 1, image.font5)
     }
 
     function selMove(dx: number, dy: number) {
         if (state != -1) return
         if (dy != 0) { selRow = 1 - selRow; OS.blip(660, 20); return }
-        if (selRow == 0) track = (track + dx + 4) % 4
+        if (selRow == 0) track = (track + dx + NT) % NT
         else carSel = (carSel + dx + 4) % 4
         OS.blip(880, 20)
         OS.palette(PALS[track])
@@ -655,10 +738,10 @@ namespace Racer {
         scene.setBackgroundColor(15)
         buildStatic()
         const st = OS.loadState()
-        if (st && st.length >= 3) { unlocked = st[0]; track = st[1]; carSel = st[2] }
+        if (st && st.length >= 3) { track = Math.min(NT - 1, st[1]); carSel = st[2] }
         OS.onSave(function () {
-            OS.saveLabel = unlocked + " TRACKS"
-            return [unlocked, track, carSel]
+            OS.saveLabel = TNAME[track]
+            return [NT, track, carSel]
         })
         toSelect()
         controller.left.onEvent(ControllerButtonEvent.Pressed, function () { selMove(-1, 0) })
@@ -666,7 +749,7 @@ namespace Racer {
         controller.up.onEvent(ControllerButtonEvent.Pressed, function () { selMove(0, -1) })
         controller.down.onEvent(ControllerButtonEvent.Pressed, function () { selMove(0, 1) })
         controller.A.onEvent(ControllerButtonEvent.Pressed, function () {
-            if (state == -1) { if (track < unlocked) { music.powerUp.play(); race() } else OS.blip(200, 80) }
+            if (state == -1) { music.powerUp.play(); race() }
             else if (state == 2 && speed < 1) race()
         })
         controller.B.onEvent(ControllerButtonEvent.Pressed, function () {
@@ -679,21 +762,34 @@ namespace Racer {
 
     // menu icon (default palette)
     export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fillRect(0, 0, 24, 9, 9)
-        m.fillRect(0, 9, 24, 15, 7)
-        for (let y = 9; y < 24; y++) {
-            const hw = 2 + (y - 9)
-            m.fillRect(12 - hw, y, hw * 2, 1, 15)
-            if (y % 4 < 2) m.setPixel(12, y, 1)
-        }
-        m.fillRect(6, 16, 12, 5, 2); m.fillRect(8, 13, 8, 3, 2); m.fillRect(9, 14, 6, 1, 8)
-        m.fillRect(6, 21, 3, 2, 15); m.fillRect(15, 21, 3, 2, 15)
-        m.setPixel(7, 18, 5); m.setPixel(16, 18, 5)
-        m.fillRect(9, 22, 2, 2, 4); m.fillRect(13, 22, 2, 2, 4)
-        return m
+        return img`
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+7 7 7 7 7 7 7 7 7 7 f f 1 f 7 7 7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7 7 f f f f f f 7 7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7 f f f f f f f f 7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 f f f f f 1 f f f f 7 7 7 7 7 7 7
+7 7 7 7 7 7 f f 2 2 2 2 2 2 2 2 f f 7 7 7 7 7 7
+7 7 7 7 7 f f f 2 8 8 8 8 8 8 2 f f f 7 7 7 7 7
+7 7 7 7 f f f f 2 2 2 2 2 2 2 2 f f f f 7 7 7 7
+7 7 7 f f f 2 2 2 2 2 2 2 2 2 2 2 2 f f f 7 7 7
+7 7 f f f f 2 2 2 2 2 2 2 2 2 2 2 2 f f f f 7 7
+7 f f f f f 2 5 2 2 2 2 2 2 2 2 5 2 f f f f f 7
+f f f f f f 2 2 2 2 2 2 2 2 2 2 2 2 f f f f f f
+f f f f f f 2 2 2 2 2 2 2 2 2 2 2 2 f f f f f f
+f f f f f f f f f f f f 1 f f f f f f f f f f f
+f f f f f f f f f 4 4 f f 4 4 f f f f f f f f f
+f f f f f f f f f 4 4 f f 4 4 f f f f f f f f f
+        `
     }
 
     OS.register(1, "NITRO RUN", "4 tracks, 4 cars racer", "RACING", start, icon,
-        "LEFT/RT=STEER;A=GAS;B / DOWN=BRAKE;UP=NITRO BOOST;PASS BY=NITRO REFILL;CHECKS=+TIME, +NITRO;CHEVRON=CAR AHEAD!;RADAR=CARS IN LANES;5 CHECKS=UNLOCK TRACK;SELECT=UP/DN + L/R")
+        "LEFT/RT=STEER;A=GAS;B / DOWN=BRAKE;UP=NITRO BOOST;PASS BY=NITRO REFILL;CHECKS=+TIME, +NITRO;CHEVRON=CAR AHEAD!;RADAR=CARS IN LANES;SELECT=UP/DN + L/R")
 }

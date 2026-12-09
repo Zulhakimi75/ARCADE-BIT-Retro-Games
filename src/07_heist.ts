@@ -1349,18 +1349,32 @@ namespace Heist {
     }
 
     export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(3)
-        m.fillRect(0, 0, 24, 6, 10)
-        m.fillRect(0, 6, 24, 6, 4)
-        m.fillRect(0, 12, 24, 12, 3)
-        m.fillCircle(12, 13, 6, 5)
-        m.fillRect(0, 17, 24, 7, 15)
-        m.fillRect(3, 4, 1, 14, 14); m.fillRect(1, 3, 5, 2, 7); m.fillRect(0, 4, 2, 1, 7); m.fillRect(5, 4, 2, 1, 7)
-        m.fillRect(9, 18, 10, 4, 3); m.fillRect(11, 17, 6, 2, 3); m.fillRect(12, 18, 4, 1, 9)
-        m.setPixel(18, 19, 5); m.setPixel(9, 19, 2)
-        m.fillRect(17, 2, 2, 2, 1); m.fillRect(20, 3, 2, 2, 1)
-        return m
+        return img`
+a a a a a a a a a a a a a a a a a a a a a a a a
+a a a a a a a a a a a a a a a a a a a a a a a a
+a a a a a a a a a a a a a a a a a 1 1 a a a a a
+a 7 7 7 7 7 a a a a a a a a a a a 1 1 a 1 1 a a
+7 7 7 7 7 7 7 a a a a a a a a a a a a a 1 1 a a
+a a a e a a a a a a a a a a a a a a a a a a a a
+4 4 4 e 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4
+4 4 4 e 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4
+4 4 4 e 4 4 4 4 4 5 5 5 5 5 5 5 4 4 4 4 4 4 4 4
+4 4 4 e 4 4 4 4 5 5 5 5 5 5 5 5 5 4 4 4 4 4 4 4
+4 4 4 e 4 4 4 5 5 5 5 5 5 5 5 5 5 5 4 4 4 4 4 4
+4 4 4 e 4 4 4 5 5 5 5 5 5 5 5 5 5 5 4 4 4 4 4 4
+3 3 3 e 3 3 3 5 5 5 5 5 5 5 5 5 5 5 3 3 3 3 3 3
+3 3 3 e 3 3 3 5 5 5 5 5 5 5 5 5 5 5 3 3 3 3 3 3
+3 3 3 e 3 3 3 5 5 5 5 5 5 5 5 5 5 5 3 3 3 3 3 3
+3 3 3 e 3 3 3 5 5 5 5 5 5 5 5 5 5 5 3 3 3 3 3 3
+3 3 3 e 3 3 3 5 5 5 5 5 5 5 5 5 5 5 3 3 3 3 3 3
+f f f e f f f f f f f 3 3 3 3 3 3 f f f f f f f
+f f f f f f f f f 3 3 3 9 9 9 9 3 3 3 f f f f f
+f f f f f f f f f 2 3 3 3 3 3 3 3 3 5 f f f f f
+f f f f f f f f f 3 3 3 3 3 3 3 3 3 3 f f f f f
+f f f f f f f f f 3 3 3 3 3 3 3 3 3 3 f f f f f
+f f f f f f f f f f f f f f f f f f f f f f f f
+f f f f f f f f f f f f f f f f f f f f f f f f
+        `
     }
 
     OS.register(6, "CITY HEIST", "Vice-style open world", "CRIME", start, icon,
