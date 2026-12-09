@@ -9,32 +9,23 @@
 //  SNEAK aims ahead of you, FLANK pincers with Brute, SHY hunts
 //  only from a distance. Scatter/chase waves, tunnels slow bugs.
 //
-//  Tech: walls and pellets pre-rendered once; eating a pellet clears
+//  Three maze layouts with their own colours rotate as levels go up.
+//
+//  Tech: walls and pellets pre-rendered per maze; eating a pellet clears
 //  4 pixels instead of redrawing the maze. Tile-step movement with
 //  exact sub-tile progress so speed is frame-rate independent.
 // ============================================================
 namespace Maze {
-    const MAP = [
-        "#####################",
-        "#.........#.........#",
-        "#o##.###..#..###.##o#",
-        "#...................#",
-        "#.##.#.#######.#.##.#",
-        "#....#....#....#....#",
-        "#####.###.#.###.#####",
-        "#####.#.......#.#####",
-        "#####.#.##-##.#.#####",
-        "     ...#GGG#...     ",
-        "#####.#.#####.#.#####",
-        "#####.#.......#.#####",
-        "#####.#.#####.#.#####",
-        "#.........#.........#",
-        "#o.#.....###.....#.o#",
-        "#....#.#.....#.#....#",
-        "#.###...#.#.#...###.#",
-        "#...................#",
-        "#####################"
+    // three layouts (one string each, row by row); the ghost house, tunnel and start never move
+    const MAPS = [
+        "######################.........#.........##o##.###..#..###.##o##...................##.##.#.#######.#.##.##....#....#....#....######.###.#.###.##########.#.......#.##########.#.##-##.#.#####     ...#GGG#...     #####.#.#####.#.##########.#.......#.##########.#.#####.#.######.........#.........##o.#.....###.....#.o##....#.#.....#.#....##.###...#.#.#...###.##...................######################",
+        "######################...................##o##.##.##.##.##.##o##....#.........#....#####.#.###.###.#.#####......#.....#......######.###.#.###.##########.#.......#.##########.#.##-##.#.#####     ...#GGG#...     #####.#.#####.#.##########.#.......#.##########.#.#####.#.######...................##.##.###.#.#.###.##.##o.#...#.....#...#.o###.#.#.#.###.#.#.#.###...................######################",
+        "######################....#.........#....##o#..#.###.###.#..#o##.#...............#.##...##.#.###.#.##...####....#.....#....########.###.#.###.##########.#.......#.##########.#.##-##.#.#####     ...#GGG#...     #####.#.#####.#.##########.#.......#.##########.#.#####.#.######...................##o##.#.###.###.#.##o##...#...........#...##.#...#.#.#.#.#...#.##...................######################"
     ]
+    const WALL_EDGE = hex`090003000700`
+    const WALL_IN = hex`08000a000600`
+    const WALL_FILL = hex`0f000f000f00`
+    let maze = 0
     const MW = 21
     const MH = 19
     const CS = 6
@@ -164,14 +155,18 @@ namespace Maze {
 
         kind = Buffer.create(MW * MH)
         dots = Buffer.create(MW * MH)
-        for (let y = 0; y < MH; y++)
-            for (let x = 0; x < MW; x++) {
-                const ch = MAP[y].charAt(x)
-                kind[y * MW + x] = ch == "#" ? K_WALL : (ch == "-" ? K_GATE : (ch == "G" ? K_HOUSE : K_OPEN))
-            }
-        wallsImg = renderWalls(9, 8)
-        wallsWhite = renderWalls(1, 1)
         dotsImg = image.create(MW * CS, MH * CS)
+    }
+
+    function loadMaze() {
+        maze = (level - 1) % 3
+        const m = MAPS[maze]
+        for (let i = 0; i < MW * MH; i++) {
+            const ch = m.charAt(i)
+            kind[i] = ch == "#" ? K_WALL : (ch == "-" ? K_GATE : (ch == "G" ? K_HOUSE : K_OPEN))
+        }
+        wallsImg = renderWalls(OS.rd(WALL_EDGE, maze), OS.rd(WALL_IN, maze))
+        wallsWhite = renderWalls(1, 1)
     }
 
     function isWall(x: number, y: number): boolean {
@@ -190,6 +185,7 @@ namespace Maze {
                 const py = y * CS
                 if (k == K_GATE) { im.fillRect(px, py + 2, CS, 2, 3); continue }
                 if (k != K_WALL) continue
+                if (edgeC != innerC) im.fillRect(px, py, CS, CS, OS.rd(WALL_FILL, maze))
                 if (!isWall(x, y - 1)) { im.fillRect(px, py, CS, 1, edgeC); im.fillRect(px, py + 1, CS, 1, innerC) }
                 if (!isWall(x, y + 1)) { im.fillRect(px, py + CS - 1, CS, 1, edgeC); im.fillRect(px, py + CS - 2, CS, 1, innerC) }
                 if (!isWall(x - 1, y)) { im.fillRect(px, py, 1, CS, edgeC); im.fillRect(px + 1, py, 1, CS, innerC) }
@@ -203,8 +199,8 @@ namespace Maze {
         dotsLeft = 0
         for (let y = 0; y < MH; y++)
             for (let x = 0; x < MW; x++) {
-                const ch = MAP[y].charAt(x)
                 const i = y * MW + x
+                const ch = MAPS[maze].charAt(i)
                 dots[i] = ch == "." ? 1 : (ch == "o" ? 2 : 0)
                 if (dots[i] == 1) dotsImg.fillRect(x * CS + 2, y * CS + 2, 2, 2, 13)
                 if (dots[i]) dotsLeft++
@@ -371,6 +367,9 @@ namespace Maze {
         score = 0
         lives = 3
         level = 1
+        const st = OS.loadState()
+        if (st && st.length >= 3) { level = st[0]; score = st[1]; lives = st[2] }
+        loadMaze()
         extraGiven = false
         isNew = false
         best = OS.hiScore(3)
@@ -415,7 +414,16 @@ namespace Maze {
         }
         if (state == 3) {
             stateT -= dt
-            if (stateT <= 0) { level++; refillDots(); placeActors(); state = 0; stateT = 1.5 }
+            if (stateT <= 0) {
+                level++
+                loadMaze()
+                refillDots()
+                placeActors()
+                state = 0
+                stateT = 1.5
+                OS.saveLabel = "LEVEL " + level
+                OS.save(true)
+            }
             return
         }
         if (state == 4) return
@@ -534,18 +542,20 @@ namespace Maze {
         if (freezeT > 0 && popS != "") t.print(popS, popX - popS.length * 3, popY - 2, 9, image.font5)
         if (freezeT <= 0) popS = ""
 
-        if (state == 0) OS.center(t, level > 1 ? "LEVEL " + level : "READY!", OY + 11 * CS, 5, image.font5)
+        if (state == 0) OS.shadow(t, level > 1 ? "LEVEL " + level : "READY!", OX + 63 - (level > 1 ? 21 + ("" + level).length * 3 : 18), OY + 11 * CS, 5, 15, image.font5)
 
         // side panel
         const x = 130
-        t.fillRect(x - 2, 0, 32, 120, 15)
-        t.drawLine(x - 2, 0, x - 2, 119, 12)
+        OS.panel(t, x - 3, 0, 33, 120, 12, OS.rd(WALL_EDGE, maze), 15)
+        t.fillRect(x - 1, 2, 29, 20, 15)
         t.print("SCORE", x, 4, 1, image.font5)
-        t.print("" + score, x, 12, 5, image.font5)
-        t.print("HIGH", x, 24, 1, image.font5)
-        t.print("" + Math.max(best, score), x, 32, 5, image.font5)
-        t.print("LEVEL", x, 44, 1, image.font5)
-        t.print("" + level, x, 52, 9, image.font5)
+        t.print("" + score, x, 13, 5, image.font5)
+        t.fillRect(x - 1, 23, 29, 20, 15)
+        t.print("HIGH", x, 25, 1, image.font5)
+        t.print("" + Math.max(best, score), x, 34, 5, image.font5)
+        t.fillRect(x - 1, 44, 29, 18, 15)
+        t.print("LEVEL", x, 46, 1, image.font5)
+        t.print("" + level, x, 54, 9, image.font5)
         for (let i = 0; i < Math.min(lives, 4); i++) t.drawTransparentImage(lifeImg, x + i * 7, 64)
         // bug roster
         const names = ["BRUTE", "SNEAK", "FLANK", "SHY"]
@@ -558,6 +568,10 @@ namespace Maze {
 
     export function start() {
         scene.setBackgroundColor(15)
+        OS.onSave(function () {
+            OS.saveLabel = "LEVEL " + level
+            return [level, score, Math.max(0, lives)]
+        })
         buildAssets()
         pl = new Actor(-1)
         bugs = []
@@ -584,5 +598,6 @@ namespace Maze {
         return m
     }
 
-    OS.register(3, "MAZE MUNCH", "Maze chase", "ARCADE", start, icon)
+    OS.register(3, "MAZE MUNCH", "Maze chase, 3 mazes", "ARCADE", start, icon,
+        "D-PAD=STEER (EARLY);PELLETS=EAT THEM ALL;BIG CORE=BUGS TURN BLUE;BLUE BUG=200-1600;GEM=BONUS POINTS;TUNNEL=WRAPS AROUND;BRUTE=HUNTS YOU;SNEAK=CUTS YOU OFF;FLANK=PINCERS;SHY=KEEPS AWAY;10K PTS=EXTRA LIFE")
 }

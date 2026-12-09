@@ -1,30 +1,26 @@
 // ============================================================
-//  BIT-OS  -  game console for MakeCode Arcade
+//  CYTRON-RETRO  (BIT-OS 4)  -  game console for MakeCode Arcade
 //  micro:bit V2 + arcade shield (160 x 120)
 //
 //  Paste into arcade.makecode.com -> JavaScript tab -> Download
 //
-//  VOLUME 2 - six games, sized to fit a micro:bit V2 (checked with a real
-//  micro:bit build: about 27-30 KB of flash left free)
-//   BLOCK DROP   falling blocks
-//   FIST CLASH   1-on-1 fighter
-//   IRON STORM   run-and-gun
-//   NIGHT HUNTER gothic action
-//   CRYSTAL SAGA turn-based RPG
+//  VOLUME 2: ARCADE
+//   CITY HEIST   open-world crime
+//   NITRO RUN    pseudo-3D racer
 //   DASH RUSH    high-speed runner
+//   FIST CLASH   1-on-1 fighter
 //
 //  HOW IT WORKS
 //   Every game is a self-contained module that registers itself with
 //   OS.register(). Picking a game stores its id in flash and resets the
 //   board, so the chosen game boots with ALL of the RAM to itself and
-//   nothing is built for games that are not running. Remove any game's
-//   namespace block and the console still works (that is how the
-//   smaller micro:bit volumes are made).
+//   nothing is built for games that are not running.
 //
-//  MENU          D-pad choose (past the edge = next page), A play
-//  IN ANY GAME   hold A + B (0.6 s) to pause: A resume, B home
-//                or press MENU: the red X card exits to the BIT-OS menu
-//  High scores are saved per game.
+//  HOME          Left/Right choose, A open
+//  GAME TITLE    Up/Down + A: NEW GAME, CONTINUE (saved game), MOVE LIST, EXIT
+//  IN ANY GAME   MENU button (or hold A+B in most games) opens the game menu:
+//                RESUME, MOVE LIST, SAVE GAME, game options, SOUND, EXIT
+//  High scores and saved games are kept in flash per game.
 // ============================================================
 
 namespace OS {
@@ -36,15 +32,25 @@ namespace OS {
         tag: string
         start: () => void
         icon: () => Image
-        constructor(id: number, name: string, desc: string, tag: string, start: () => void, icon: () => Image) {
-            this.id = id; this.name = name; this.desc = desc; this.tag = tag; this.start = start; this.icon = icon
+        moves: string
+        constructor(id: number, name: string, desc: string, tag: string, start: () => void, icon: () => Image, moves: string) {
+            this.id = id; this.name = name; this.desc = desc; this.tag = tag; this.start = start; this.icon = icon; this.moves = moves
         }
     }
     export const games: Game[] = []
+    let volName = "BIT-OS"
+    let volShort = "BIT-OS"
 
     // called once by each game module (at the end of its namespace)
-    export function register(id: number, name: string, desc: string, tag: string, start: () => void, icon: () => Image) {
-        games.push(new Game(id, name, desc, tag, start, icon))
+    // moves: "KEY=ACTION;KEY=ACTION;..." shown in the MOVE LIST
+    export function register(id: number, name: string, desc: string, tag: string, start: () => void, icon: () => Image, moves: string) {
+        games.push(new Game(id, name, desc, tag, start, icon, moves))
+    }
+
+    export function volume(name: string) {
+        volName = name
+        const c = name.indexOf(": ")
+        volShort = name.indexOf("VOLUME ") == 0 && c > 0 ? "V" + name.substr(7, c - 7) + " " + name.substr(c + 2) : name
     }
 
     function indexOfId(id: number): number {
@@ -82,8 +88,22 @@ namespace OS {
     export function sgn(v: number): number {
         return v > 0 ? 1 : (v < 0 ? -1 : 0)
     }
+    export function clamp(v: number, a: number, b: number): number {
+        return v < a ? a : (v > b ? b : v)
+    }
     const KEY_LAUNCH = "os_launch"
     const KEY_SEL = "os_sel"
+    const KEY_MUTE = "os_mute"
+
+    // stock Arcade palette: the OS screens always use it, so every game's menus look the same
+    const DEF = hex`000000ffffffff2121ff93c4ff8135fff609249ca378dc52003fad10a6dd8e2ec4a4839f5c406ce5cdc491463d000000`
+    let gamePal: Buffer = null
+
+    // games set their palette through here so the menu can restore it
+    export function palette(p: Buffer) {
+        gamePal = p
+        image.setPalette(p)
+    }
 
     // ---------- shared services ----------
     export function hiScore(id: number): number {
@@ -101,7 +121,7 @@ namespace OS {
     }
 
     export function launch(id: number) {
-        settings.writeNumber(KEY_SEL, id)        // remembered as a game id, so pages can change
+        settings.writeNumber(KEY_SEL, id)        // remembered as a game id
         settings.writeNumber(KEY_LAUNCH, id)
         control.reset()
     }
@@ -113,6 +133,7 @@ namespace OS {
     // short non-blocking beep, rate limited so it can never flood the scheduler
     let lastBlip = 0
     export function blip(freq: number, ms: number) {
+        if (muted) return
         const now = control.millis()
         if (now - lastBlip < 45) return
         lastBlip = now
@@ -121,6 +142,29 @@ namespace OS {
 
     export function center(t: Image, s: string, y: number, c: number, f: image.Font) {
         t.print(s, 80 - ((s.length * f.charWidth) >> 1), y, c, f)
+    }
+
+    // text with a 1-pixel drop shadow
+    export function shadow(t: Image, s: string, x: number, y: number, c: number, sh: number, f: image.Font) {
+        t.print(s, x + 1, y + 1, sh, f)
+        t.print(s, x, y, c, f)
+    }
+
+    // bevelled panel: fill, light top/left edge, dark bottom/right edge
+    export function panel(t: Image, x: number, y: number, w: number, h: number, fill: number, lite: number, dark: number) {
+        t.fillRect(x, y, w, h, fill)
+        t.fillRect(x, y, w, 1, lite)
+        t.fillRect(x, y, 1, h, lite)
+        t.fillRect(x, y + h - 1, w, 1, dark)
+        t.fillRect(x + w - 1, y, 1, h, dark)
+    }
+
+    // horizontal meter
+    export function bar(t: Image, x: number, y: number, w: number, h: number, frac: number, c: number, back: number, edge: number) {
+        t.fillRect(x, y, w, h, edge)
+        t.fillRect(x + 1, y + 1, w - 2, h - 2, back)
+        const f = Math.floor((w - 2) * clamp(frac, 0, 1))
+        if (f > 0) t.fillRect(x + 1, y + 1, f, h - 2, c)
     }
 
     // image from rows of hex digits ('.' = transparent)
@@ -137,102 +181,254 @@ namespace OS {
         return im
     }
 
-    // standard end-of-game card; returns nothing, games call it from their renderer
+    // standard end-of-game card; games call it from their renderer
     export function endCard(t: Image, title: string, score: number, best: number, isNew: boolean,
         bg: number, fg: number, accent: number) {
-        t.fillRect(20, 30, 120, 60, bg)
-        t.drawRect(20, 30, 120, 60, fg)
-        t.drawRect(22, 32, 116, 56, accent)
-        center(t, title, 37, accent, image.font8)
+        t.fillRect(18, 28, 124, 64, bg)
+        t.drawRect(18, 28, 124, 64, fg)
+        t.drawRect(20, 30, 120, 60, accent)
+        t.fillRect(20, 30, 120, 16, accent)
+        center(t, title, 34, bg, image.font8)
         center(t, "SCORE " + score, 51, fg, image.font5)
-        center(t, isNew ? "NEW RECORD!" : "BEST " + best, 60, isNew ? accent : fg, image.font5)
-        if (Math.floor(control.millis() / 400) % 2 == 0) center(t, "A RETRY   B MENU", 76, fg, image.font5)
+        center(t, isNew ? "NEW RECORD!" : "BEST " + best, 61, isNew ? accent : fg, image.font5)
+        if (Math.floor(control.millis() / 400) % 2 == 0) center(t, "A RETRY   B MENU", 77, fg, image.font5)
     }
 
-    // ---------- in-game pause screen ----------
-    // Hold A + B for 0.6 s (or pick "HOME" in the MENU-button system menu).
-    // The game is frozen with game.pushScene(), so nothing keeps running
-    // behind the overlay, and A resumes exactly where you left off.
+    // ---------- saved games ----------
+    // A game calls onSave() in start() with a function that returns its state
+    // as a number array (or null when it can't be saved right now) and sets
+    // saveLabel (e.g. "LEVEL 3"). CONTINUE on the title screen hands that
+    // array back through loadState().
+    let saveHook: () => number[] = null
+    let loaded: number[] = null
+    export let saveLabel = ""
+
+    export function onSave(f: () => number[]) { saveHook = f }
+    export function hasSave(id: number): boolean { return settings.exists("sv" + id) }
+    // the saved state when the player chose CONTINUE, otherwise null (only returned once)
+    export function loadState(): number[] {
+        const l = loaded
+        loaded = null
+        return l
+    }
+    // save now; quiet = no banner (used for autosaves at checkpoints)
+    export function save(quiet: boolean): boolean {
+        if (!saveHook) return false
+        const a = saveHook()
+        if (!a) { if (!quiet) toast("CAN'T SAVE HERE"); return false }
+        const id = games[curGame].id
+        settings.writeNumberArray("sv" + id, a)
+        settings.writeString("sl" + id, saveLabel)
+        toast(quiet ? "AUTOSAVED" : "GAME SAVED")
+        return true
+    }
+    export function clearSave() {
+        const id = games[curGame].id
+        settings.remove("sv" + id)
+        settings.remove("sl" + id)
+    }
+
+    // ---------- banner messages ----------
+    let toastMsg = ""
+    let toastT = 0
+    export function toast(s: string) {
+        toastMsg = s
+        toastT = control.millis() + 1600
+    }
+
+    // ---------- game options shown in the game menu ----------
+    let optLabel: (() => string)[] = []
+    let optAct: (() => void)[] = []
+    export function option(label: () => string, act: () => void) {
+        optLabel.push(label)
+        optAct.push(act)
+    }
+
+    // the A+B hold also opens the menu, unless a game needs that combo
+    let combo = true
+    export function noCombo() { combo = false }
+
+    let muted = false
+    export function isMuted(): boolean { return muted }
+    function applySound() {
+        music.setVolume(muted ? 0 : 128)
+    }
+
+    // ---------- move list (shared by the title screen and the game menu) ----------
+    let mvKeys: string[] = []
+    let mvActs: string[] = []
+    let mvScroll = 0
+    function loadMoves(g: Game) {
+        mvKeys = []
+        mvActs = []
+        const parts = g.moves.split(";")
+        for (let p of parts) {
+            const e = p.indexOf("=")
+            if (e < 0) continue
+            mvKeys.push(p.substr(0, e))
+            mvActs.push(p.substr(e + 1))
+        }
+        mvScroll = 0
+    }
+
+    function drawMoves(t: Image, name: string) {
+        panel(t, 8, 8, 144, 104, 15, 8, 12)
+        t.fillRect(9, 9, 142, 14, 8)
+        shadow(t, "MOVE LIST", 12, 12, 1, 12, image.font8)
+        t.print(name, 148 - name.length * 6, 13, 9, image.font5)
+        const rows = 8
+        for (let i = 0; i < rows; i++) {
+            const k = i + mvScroll
+            if (k >= mvKeys.length) break
+            const y = 28 + i * 9
+            if (i & 1) t.fillRect(10, y - 2, 140, 9, 12)
+            t.print(mvKeys[k], 13, y, 5, image.font5)
+            t.print(mvActs[k], 60, y, 1, image.font5)
+        }
+        if (mvKeys.length > rows) {
+            const h = Math.max(6, Math.idiv(72 * rows, mvKeys.length))
+            const y = 26 + Math.idiv((72 - h) * mvScroll, mvKeys.length - rows)
+            t.fillRect(148, 26, 2, 72, 12)
+            t.fillRect(148, y, 2, h, 9)
+        }
+        t.print("UP/DOWN SCROLL   B BACK", 12, 102, 11, image.font5)
+    }
+
+    function scrollMoves(d: number) {
+        mvScroll = clamp(mvScroll + d, 0, Math.max(0, mvKeys.length - 8))
+    }
+
+    function drawList(t: Image, items: string[], sel: number, x: number, y: number, w: number, step: number) {
+        const blink = Math.floor(control.millis() / 250) % 2 == 0
+        for (let i = 0; i < items.length; i++) {
+            const yy = y + i * step
+            if (i == sel) {
+                t.fillRect(x, yy - 2, w, step - 1, 8)
+                t.fillRect(x, yy - 2, 2, step - 1, 5)
+                t.print((blink ? ">" : " ") + items[i], x + 4, yy, 1, image.font5)
+            } else t.print(" " + items[i], x + 4, yy, 11, image.font5)
+        }
+    }
+
+    // ---------- in-game menu ----------
+    // MENU button (or holding A+B). The game is frozen with game.pushScene(),
+    // the stock palette is switched in so this screen is identical in every
+    // game, and the frozen frame is shown dimmed grey behind it.
     let exitHeld = 0
     let exitLast = 0
     let hintLeft = 4
-    let paused = false
-    let pauseBg: Image = null
-    let pauseT = 0
+    let menuOn = false
+    let menuBg: Image = null
     let curGame = 0
+    let mItems: string[] = []
+    let mSel = 0
+    let mView = 0           // 0 list, 1 move list, 2 confirm exit
 
-    function resumeGame() {
-        if (!paused) return
-        paused = false
-        exitHeld = 0
+    function dimMap(): Buffer {
+        const p = gamePal ? gamePal : DEF
+        const m = control.createBuffer(16)
+        for (let i = 1; i < 16; i++) {
+            const l = (p[i * 3] * 3 + p[i * 3 + 1] * 6 + p[i * 3 + 2]) / 10
+            m[i] = l < 45 ? 15 : (l < 120 ? 12 : 11)
+        }
+        return m
+    }
+
+    function buildItems() {
+        mItems = ["RESUME", "MOVE LIST"]
+        if (saveHook) mItems.push("SAVE GAME")
+        for (let f of optLabel) mItems.push(f())
+        mItems.push(muted ? "SOUND: OFF" : "SOUND: ON")
+        mItems.push("EXIT TO BIT-OS")
+    }
+
+    function closeMenu() {
+        if (!menuOn) return
+        menuOn = false
+        menuBg = null
         game.popScene()
+        if (gamePal) image.setPalette(gamePal)
+        exitHeld = 0
         exitLast = control.millis()
     }
 
-    function openPause() {
-        if (paused) return
-        paused = true
+    function menuPick() {
+        if (mView == 1) return
+        if (mView == 2) { toMenu(); return }
+        const it = mItems[mSel]
+        blip(988, 30)
+        if (it == "RESUME") closeMenu()
+        else if (it == "MOVE LIST") { mView = 1; mvScroll = 0 }
+        else if (it == "SAVE GAME") { save(false); }
+        else if (it == "EXIT TO BIT-OS") mView = 2
+        else if (it.indexOf("SOUND") == 0) {
+            muted = !muted
+            settings.writeNumber(KEY_MUTE, muted ? 1 : 0)
+            applySound()
+        } else {
+            const base = saveHook ? 3 : 2
+            const k = mSel - base
+            if (k >= 0 && k < optAct.length) optAct[k]()
+        }
+        buildItems()
+    }
+
+    function menuBack() {
+        if (mView != 0) { mView = 0; return }
+        closeMenu()
+    }
+
+    function menuUpDown(d: number) {
+        if (mView == 1) { scrollMoves(d); return }
+        if (mView == 2) return
+        mSel = (mSel + d + mItems.length) % mItems.length
+        blip(660, 20)
+    }
+
+    export function openMenu() {
+        if (menuOn) return
+        menuOn = true
         exitHeld = 0
-        // snapshot the frozen frame and dim it once (checkerboard), not every frame
-        pauseBg = screen.clone()
-        for (let y = 0; y < 120; y++)
-            for (let x = y & 1; x < 160; x += 2) pauseBg.setPixel(x, y, 15)
+        mSel = 0
+        mView = 0
+        loadMoves(games[curGame])
+        buildItems()
+        menuBg = screen.clone()
+        menuBg.mapRect(0, 0, 160, 120, dimMap())
+        image.setPalette(DEF)
         game.pushScene()
-        pauseT = 0
-        let pl = control.millis()
-        controller.A.onEvent(ControllerButtonEvent.Pressed, resumeGame)
-        controller.B.onEvent(ControllerButtonEvent.Pressed, toMenu)
-        controller.menu.onEvent(ControllerButtonEvent.Pressed, resumeGame)
-        game.onUpdate(function () {
-            const now = control.millis()
-            pauseT += (now - pl) / 1000
-            pl = now
-        })
+        controller.up.onEvent(ControllerButtonEvent.Pressed, function () { menuUpDown(-1) })
+        controller.down.onEvent(ControllerButtonEvent.Pressed, function () { menuUpDown(1) })
+        controller.A.onEvent(ControllerButtonEvent.Pressed, menuPick)
+        controller.B.onEvent(ControllerButtonEvent.Pressed, menuBack)
+        controller.menu.onEvent(ControllerButtonEvent.Pressed, closeMenu)
         scene.createRenderable(0, function (t: Image, c: scene.Camera) {
-            t.drawImage(pauseBg, 0, 0)
-            t.fillRect(28, 30, 104, 60, 15)
-            t.drawRect(28, 30, 104, 60, 1)
-            t.drawRect(30, 32, 100, 56, 2)
-            center(t, "PAUSED", 37, 1, image.font8)
-            center(t, games[curGame].name, 49, 2, image.font5)
-            const blink = Math.floor(pauseT * 3) % 2 == 0
-            t.print((blink ? ">" : " ") + " A  RESUME", 44, 62, 1, image.font5)
-            t.print((blink ? ">" : " ") + " B  HOME", 44, 74, 1, image.font5)
+            t.drawImage(menuBg, 0, 0)
+            if (mView == 1) { drawMoves(t, games[curGame].name); return }
+            if (mView == 2) {
+                // quit confirmation: every line is at most 16 characters so it stays inside the box
+                panel(t, 16, 30, 128, 60, 15, 8, 12)
+                t.fillRect(17, 31, 126, 15, 8)
+                center(t, "QUIT TO BIT-OS?", 35, 1, image.font8)
+                if (saveHook) {
+                    center(t, "UNSAVED PROGRESS", 52, 2, image.font5)
+                    center(t, "WILL BE LOST", 60, 2, image.font5)
+                } else center(t, "BACK TO THE MENU", 56, 11, image.font5)
+                center(t, "A: YES    B: NO", 76, 5, image.font5)
+                return
+            }
+            const h = 34 + mItems.length * 10
+            const y0 = 60 - (h >> 1)
+            panel(t, 24, y0, 112, h, 15, 8, 12)
+            t.fillRect(25, y0 + 1, 110, 15, 8)
+            const n = games[curGame].name
+            shadow(t, n, 80 - n.length * 4, y0 + 5, 1, 12, image.font8)
+            drawList(t, mItems, mSel, 28, y0 + 21, 104, 10)
+            if (toastT > control.millis()) {
+                t.fillRect(24, y0 + h + 2, 112, 10, 7)
+                center(t, toastMsg, y0 + h + 4, 15, image.font5)
+            }
         })
-    }
-
-    // ---------- MENU button: Arcade's own card menu, but the X exits the game ----------
-    // The built-in menu's CLOSE card can't be changed, so in games we open the
-    // same PauseMenu ourselves with our own card list. B / MENU still resume.
-    let gameMenu: scene.systemMenu.PauseMenu = null
-
-    function buildGameMenu(): scene.systemMenu.MenuOption[] {
-        const opts = scene.systemMenu.buildOptionList()
-        opts.pop()      // the stock CLOSE card
-        opts.push(new scene.systemMenu.MenuOption(scene.systemMenu.CLOSE_MENU_ICON,
-            function () { return "EXIT TO BIT-OS" }, toMenu))
-        return opts
-    }
-
-    function closeGameMenu() {
-        if (!gameMenu) return
-        gameMenu.dispose()
-        gameMenu = null
-        controller._setUserEventsEnabled(true)
-        game.popScene()
-        exitHeld = 0
-        exitLast = control.millis()
-    }
-
-    function showGameMenu() {
-        if (gameMenu || paused) return
-        game.pushScene()
-        gameMenu = new scene.systemMenu.PauseMenu(buildGameMenu)
-        gameMenu.show()
-        // show() points B and MENU at the built-in closeMenu(), which only knows
-        // the built-in menu; point them at ours so they resume the game
-        controller.B.onEvent(SYSTEM_KEY_DOWN, closeGameMenu)
-        controller.menu.onEvent(SYSTEM_KEY_DOWN, closeGameMenu)
     }
 
     function installExit() {
@@ -242,89 +438,251 @@ namespace OS {
             const dt = Math.max(0, Math.min(0.1, (now - exitLast) / 1000))
             exitLast = now
             if (hintLeft > 0) hintLeft -= dt
-            if (controller.A.isPressed() && controller.B.isPressed()) {
+            if (combo && controller.A.isPressed() && controller.B.isPressed()) {
                 exitHeld += dt
-                if (exitHeld >= 0.6) openPause()
+                if (exitHeld >= 0.6) openMenu()
             } else exitHeld = 0
         })
-        // MENU button opens the card menu whose X exits to BIT-OS
-        controller.menu.onEvent(ControllerButtonEvent.Pressed, showGameMenu)
-        // first seconds of every game: tell the player how to get out
+        controller.menu.onEvent(ControllerButtonEvent.Pressed, openMenu)
+        // first seconds of every game: where the menu is; then banners
         scene.createRenderable(1000, function (t: Image, c: scene.Camera) {
-            if (hintLeft <= 0 || paused) return
+            if (menuOn) return
+            if (toastT > control.millis()) {
+                t.fillRect(0, 0, 160, 10, 15)
+                t.fillRect(0, 10, 160, 1, 1)
+                center(t, toastMsg, 2, 1, image.font5)
+            }
+            if (hintLeft <= 0) return
             if (hintLeft < 0.5 && Math.floor(hintLeft * 10) % 2 == 0) return
             t.fillRect(0, 111, 160, 9, 15)
-            center(t, "HOLD A+B: PAUSE / HOME", 113, 1, image.font5)
+            center(t, "MENU: PAUSE, MOVES, SAVE", 113, 1, image.font5)
+        })
+    }
+
+    // ---------- title screen (same layout for every game) ----------
+    let tItems: string[] = []
+    let tSel = 0
+    let tView = 0
+    let tIcon: Image = null
+    let tHas = false
+    let tLabel = ""
+
+    function startGame(cont: boolean) {
+        const g = games[curGame]
+        loaded = null
+        if (cont) {
+            const a = settings.readNumberArray("sv" + g.id)
+            if (a && a.length > 0) loaded = a
+        }
+        tIcon = null
+        game.popScene()
+        installExit()
+        g.start()
+    }
+
+    function titlePick() {
+        if (tView == 1) return
+        const it = tItems[tSel]
+        if (it == "CONTINUE" && !tHas) { blip(220, 60); return }
+        music.powerUp.play()
+        if (it == "NEW GAME") startGame(false)
+        else if (it == "CONTINUE") startGame(true)
+        else if (it == "MOVE LIST") { tView = 1; mvScroll = 0 }
+        else toMenu()
+    }
+
+    function title() {
+        const g = games[curGame]
+        loadMoves(g)
+        tHas = hasSave(g.id)
+        tLabel = tHas && settings.exists("sl" + g.id) ? settings.readString("sl" + g.id) : ""
+        tItems = ["NEW GAME", "CONTINUE", "MOVE LIST", "BIT-OS HOME"]
+        tSel = tHas ? 1 : 0
+        tIcon = g.icon().doubled()
+        const hs = hiScore(g.id)
+        image.setPalette(DEF)
+        game.pushScene()
+        scene.setBackgroundColor(15)
+        controller.up.onEvent(ControllerButtonEvent.Pressed, function () {
+            if (tView == 1) scrollMoves(-1); else { tSel = (tSel + 3) % 4; blip(660, 20) }
+        })
+        controller.down.onEvent(ControllerButtonEvent.Pressed, function () {
+            if (tView == 1) scrollMoves(1); else { tSel = (tSel + 1) % 4; blip(660, 20) }
+        })
+        controller.A.onEvent(ControllerButtonEvent.Pressed, titlePick)
+        controller.B.onEvent(ControllerButtonEvent.Pressed, function () {
+            if (tView == 1) tView = 0; else toMenu()
+        })
+        scene.createRenderable(0, function (t: Image, c: scene.Camera) {
+            if (!tIcon) return
+            const ms = control.millis()
+            // diagonal light stripes drifting across the backdrop
+            const o = Math.idiv(ms, 60) % 16
+            for (let x = -120 + o; x < 160; x += 16) t.drawLine(x, 119, x + 119, 0, 12)
+            if (tView == 1) { drawMoves(t, g.name); return }
+            t.fillRect(0, 0, 160, 25, 8)
+            t.fillRect(0, 25, 160, 1, 9)
+            shadow(t, g.name, 80 - g.name.length * 4, 4, 1, 12, image.font8)
+            center(t, g.desc, 15, 9, image.font5)
+            // cover art
+            const bob = Math.floor(Math.sin(ms / 400) * 2)
+            panel(t, 6, 32 + bob, 54, 54, 12, 11, 15)
+            t.drawTransparentImage(tIcon, 9, 35 + bob)
+            panel(t, 66, 32, 88, 54, 15, 12, 12)
+            for (let i = 0; i < 4; i++) {
+                const dim = i == 1 && !tHas
+                const yy = 38 + i * 12
+                if (i == tSel) {
+                    t.fillRect(68, yy - 3, 84, 11, 8)
+                    t.fillRect(68, yy - 3, 2, 11, 5)
+                }
+                t.print(tItems[i], 74, yy, dim ? 12 : (i == tSel ? 1 : 11), image.font5)
+            }
+            // footer
+            t.fillRect(0, 96, 160, 24, 15)
+            t.fillRect(0, 96, 160, 1, 8)
+            t.print("BEST " + hs, 6, 101, 5, image.font5)
+            t.print(g.tag, 154 - g.tag.length * 6, 101, 11, image.font5)
+            t.print(tHas ? "SAVE: " + tLabel : "NO SAVED GAME", 6, 111, tHas ? 7 : 12, image.font5)
+            if (Math.floor(ms / 400) % 2 == 0) t.print("A OK", 130, 111, 1, image.font5)
         })
     }
 
     // ---------- boot ----------
     export function boot() {
+        muted = settings.exists(KEY_MUTE) && settings.readNumber(KEY_MUTE) == 1
+        applySound()
         const id = settings.exists(KEY_LAUNCH) ? settings.readNumber(KEY_LAUNCH) : -1
         const gi = indexOfId(id)
         if (gi >= 0) {
             settings.remove(KEY_LAUNCH)     // removed first: a crash always lands back in the menu
             curGame = gi
-            installExit()
-            games[gi].start()
+            title()
         } else {
-            menu()
+            home()
         }
     }
 
-    // menu state lives at namespace level: MakeCode's compiler crashes
+    // ---------- home screen ----------
+    // state lives at namespace level: MakeCode's compiler crashes
     // ("calling non-function") when a button handler calls a function that
     // was declared inside another function, so nothing here is nested.
     let sel = 0
     let icons: Image[] = []
+    let big: Image[] = []
     let his: number[] = []
+    let saved: boolean[] = []
     let sx: number[] = []
     let sy: number[] = []
     let sv: number[] = []
-    let t = 0                    // time since boot
+    let t = 0
     let bootDone = false
-    let launching = -1           // -1 or launch progress 0..1
+    let launching = -1
     let last = 0
-    let slide = 0                // page-turn animation offset (-1..1)
+    let slide = 0
 
-    // sel is an index into games[]; 6 tiles per page, moving past a side edge turns the page
-    function menuMove(dc: number, dr: number) {
+    const BOOT_T = 1.8
+
+    // ---------- battery (top-right of the home screen) ----------
+    // The micro:bit V2 has no battery sensor, so the level is read from an edge pin.
+    // Wire the battery to BATT_PIN through a voltage divider and set the two raw
+    // readings (0-1023, 3.3 V = 1023) for a full and an empty battery.
+    // Defaults: a 3.7 V LiPo through a 1:2 divider (4.2 V full -> 651, 3.3 V empty -> 512).
+    const BATT_PIN = DAL.CFG_PIN_P1
+    const BATT_FULL = 651
+    const BATT_EMPTY = 512
+    const BATT_MIN_VALID = 300      // below this nothing is connected: show "--%"
+    let battPct = -1
+    let battRaw = -1
+    let battNext = 0
+    let battStr = "--%"
+
+    function readBattery() {
+        const now = control.millis()
+        if (now < battNext) return
+        battNext = now + 1000                       // once a second is plenty
+        let raw = -1
+        const pin = pins.pinByCfg(BATT_PIN) as AnalogInPin
+        if (pin) raw = pin.analogRead()
+        if (raw < BATT_MIN_VALID) { battPct = -1; battStr = "--%"; return }
+        battRaw = battRaw < 0 ? raw : battRaw + (raw - battRaw) * 0.3   // smooth out noise
+        const p = clamp(Math.round((battRaw - BATT_EMPTY) * 100 / (BATT_FULL - BATT_EMPTY)), 0, 100)
+        if (p != battPct) { battPct = p; battStr = p + "%" }
+    }
+
+    function drawBattery(s: Image) {
+        // icon: 13 x 7 body with a tip, level bar inside, percentage to its left
+        const x = 142
+        const y = 3
+        s.drawRect(x, y, 13, 7, 1)
+        s.fillRect(x + 13, y + 2, 2, 3, 1)
+        if (battPct >= 0) {
+            const w = Math.ceil(11 * battPct / 100)
+            const c = battPct > 50 ? 7 : (battPct > 20 ? 5 : 2)
+            if (w > 0) s.fillRect(x + 1, y + 1, w, 5, c)
+        }
+        s.print(battStr, x - 2 - battStr.length * 6, 3, battPct >= 0 && battPct <= 20 ? 2 : 1, image.font5)
+    }
+
+    // boot screen: the Cytron logo (blue disc, white stepped C) with CYTRON-RETRO under it
+    function drawBoot(s: Image) {
+        s.fill(1)
+        const pop = Math.min(1, t / 0.35)
+        const cx = 80
+        const cy = 40
+        const r = Math.floor(24 * pop)
+        if (r > 0) s.fillCircle(cx, cy, r, 9)
+        if (pop >= 1) {
+            s.fillRect(cx - 7, cy - 17, 20, 7, 1)        // top bar
+            s.fillRect(cx - 14, cy - 10, 7, 20, 1)       // stem
+            s.fillRect(cx - 7, cy + 10, 20, 7, 1)        // bottom bar
+            s.fillRect(cx - 8, cy - 11, 2, 2, 1)         // the curved joins
+            s.fillRect(cx - 8, cy + 9, 2, 2, 1)
+            s.setPixel(cx + 12, cy - 17, 9); s.setPixel(cx + 12, cy - 11, 9)   // rounded corners
+            s.setPixel(cx + 12, cy + 10, 9); s.setPixel(cx + 12, cy + 16, 9)
+            s.setPixel(cx - 14, cy - 10, 9); s.setPixel(cx - 14, cy + 9, 9)
+            s.setPixel(cx - 7, cy - 17, 9); s.setPixel(cx - 7, cy + 16, 9)
+        }
+        if (t > 0.45) {
+            center(s, "CYTRON-RETRO", 72, 9, image.font8)
+            center(s, volName, 85, 12, image.font5)
+        }
+        const p = Math.min(1, t / (BOOT_T - 0.1))
+        s.drawRect(40, 100, 80, 6, 9)
+        s.fillRect(42, 102, Math.floor(76 * p), 2, 9)
+    }
+
+    function homeMove(d: number) {
         if (!bootDone || launching >= 0) return
-        const n = games.length
-        const pages = Math.idiv(n + 5, 6)
-        let page = Math.idiv(sel, 6)
-        let c = (sel % 6) % 3 + dc
-        let r = Math.idiv(sel % 6, 3)
-        if (c < 0) { c = 2; if (pages > 1) { page = (page + pages - 1) % pages; slide = -1 } }
-        else if (c > 2) { c = 0; if (pages > 1) { page = (page + 1) % pages; slide = 1 } }
-        if (dr != 0) r = 1 - r
-        let ni = page * 6 + r * 3 + c
-        if (ni >= n) ni = n - 1                  // empty slot: snap to the last game
-        sel = ni
+        sel = (sel + d + games.length) % games.length
+        slide = d
         blip(880, 25)
     }
 
-    function menu() {
+    function home() {
+        image.setPalette(DEF)
         scene.setBackgroundColor(15)
         sel = indexOfId(settings.exists(KEY_SEL) ? settings.readNumber(KEY_SEL) : -1)
         if (sel < 0) sel = 0
         for (let i = 0; i < games.length; i++) {
             icons.push(games[i].icon())
+            big.push(icons[i].doubled())
             his.push(hiScore(games[i].id))
+            saved.push(hasSave(games[i].id))
         }
-        for (let i = 0; i < 36; i++) {
+        for (let i = 0; i < 40; i++) {
             sx.push(randint(0, 159))
-            sy.push(randint(12, 97))
-            sv.push(randint(6, 30))
+            sy.push(randint(13, 96))
+            sv.push(randint(6, 34))
         }
         last = control.millis()
 
-        controller.left.onEvent(ControllerButtonEvent.Pressed, function () { menuMove(-1, 0) })
-        controller.right.onEvent(ControllerButtonEvent.Pressed, function () { menuMove(1, 0) })
-        controller.up.onEvent(ControllerButtonEvent.Pressed, function () { menuMove(0, -1) })
-        controller.down.onEvent(ControllerButtonEvent.Pressed, function () { menuMove(0, 1) })
+        controller.left.onEvent(ControllerButtonEvent.Pressed, function () { homeMove(-1) })
+        controller.right.onEvent(ControllerButtonEvent.Pressed, function () { homeMove(1) })
+        controller.up.onEvent(ControllerButtonEvent.Pressed, function () { homeMove(-1) })
+        controller.down.onEvent(ControllerButtonEvent.Pressed, function () { homeMove(1) })
         controller.A.onEvent(ControllerButtonEvent.Pressed, function () {
-            if (!bootDone) { t = 1.2; return }
+            if (!bootDone) { t = BOOT_T; return }
             if (launching < 0) {
                 launching = 0
                 music.powerUp.play()
@@ -336,11 +694,12 @@ namespace OS {
             const dt = Math.max(0, Math.min(0.1, (now - last) / 1000))
             last = now
             t += dt
-            if (t >= 1.2) bootDone = true
-            slide -= OS.sgn(slide) * Math.min(Math.abs(slide), dt * 6)
+            if (t >= BOOT_T) bootDone = true
+            readBattery()
+            slide -= sgn(slide) * Math.min(Math.abs(slide), dt * 7)
             for (let i = 0; i < sx.length; i++) {
                 sx[i] -= sv[i] * dt
-                if (sx[i] < 0) { sx[i] += 160; sy[i] = randint(12, 97) }
+                if (sx[i] < 0) { sx[i] += 160; sy[i] = randint(13, 96) }
             }
             if (launching >= 0) {
                 launching += dt / 0.45
@@ -349,65 +708,62 @@ namespace OS {
         })
 
         scene.createRenderable(0, function (s: Image, cam: scene.Camera) {
-            // boot splash
             if (!bootDone) {
-                s.fill(15)
-                const p = Math.min(1, t / 1.0)
-                center(s, "BIT-OS", 44, 1, image.font8)
-                center(s, games.length + " GAMES IN 1", 56, 11, image.font5)
-                s.drawRect(40, 70, 80, 6, 11)
-                s.fillRect(42, 72, Math.floor(76 * p), 2, 5)
+                drawBoot(s)
                 return
             }
-            for (let i = 0; i < sx.length; i++) s.setPixel(Math.floor(sx[i]), sy[i], sv[i] > 20 ? 1 : 12)
+            for (let i = 0; i < sx.length; i++) s.setPixel(Math.floor(sx[i]), sy[i], sv[i] > 22 ? 1 : 12)
 
             // top bar
-            s.fillRect(0, 0, 160, 11, 12)
-            s.drawLine(0, 11, 159, 11, 11)
-            s.print("BIT-OS", 4, 3, 1, image.font5)
-            const pages = Math.idiv(games.length + 5, 6)
-            s.print("SELECT GAME", 52, 3, 11, image.font5)
-            for (let p = 0; p < pages; p++) s.fillRect(130 + p * 6, 4, 4, 4, p == Math.idiv(sel, 6) ? 5 : 11)
+            s.fillRect(0, 0, 160, 12, 8)
+            s.fillRect(0, 12, 160, 1, 9)
+            shadow(s, "BIT-OS", 4, 3, 1, 12, image.font5)
+            s.print(volShort, 46, 3, 5, image.font5)
+            const n = games.length
+            drawBattery(s)
 
-            // tiles
-            const page = Math.idiv(sel, 6)
-            const shift = Math.floor(slide * 160)
-            for (let k = 0; k < 6; k++) {
-                const i = page * 6 + k
-                if (i >= games.length) break
-                const c = k % 3
-                const r = Math.idiv(k, 3)
-                let x = 8 + c * 50 + shift
-                let y = 16 + r * 41
-                const on = i == sel
-                if (on) y -= Math.floor(Math.abs(Math.sin(t * 6)) * 2)
-                s.fillRect(x, y, 44, 37, on ? 8 : 12)
-                const border = on ? (Math.floor(t * 8) % 2 == 0 ? 5 : 4) : 11
-                s.drawRect(x, y, 44, 37, border)
-                if (on) s.drawRect(x - 1, y - 1, 46, 39, border)
-                s.drawTransparentImage(icons[i], x + 10, y + 3)
-                const tag = games[i].tag
-                s.print(tag, x + 22 - tag.length * 3, y + 29, on ? 1 : 11, image.font5)
+            // carousel: selected game in the middle, neighbours at the sides
+            const sh = Math.floor(slide * 44)
+            if (n > 1) {
+                const L = (sel + n - 1) % n
+                const R = (sel + 1) % n
+                panel(s, 2 + sh, 30, 40, 50, 12, 11, 15)
+                s.drawTransparentImage(icons[L], 10 + sh, 36)
+                s.print("<", 4, 76, 11, image.font5)
+                panel(s, 118 + sh, 30, 40, 50, 12, 11, 15)
+                s.drawTransparentImage(icons[R], 126 + sh, 36)
+                s.print(">", 151, 76, 11, image.font5)
+            }
+            const bob = Math.floor(Math.abs(Math.sin(t * 4)) * 2)
+            const x = 50 + sh
+            const y = 17 - bob
+            panel(s, x, y, 60, 76, 8, 9, 12)
+            const border = Math.floor(t * 8) % 2 == 0 ? 5 : 4
+            s.drawRect(x - 1, y - 1, 62, 78, border)
+            s.drawTransparentImage(big[sel], x + 6, y + 6)
+            const tag = games[sel].tag
+            s.print(tag, x + 30 - tag.length * 3, y + 60, 1, image.font5)
+            if (saved[sel]) {
+                s.fillRect(x + 36, y + 2, 22, 8, 7)
+                s.print("SAVE", x + 37, y + 3, 15, image.font5)
             }
 
             // info panel
-            s.fillRect(0, 99, 160, 21, 12)
-            s.drawLine(0, 99, 159, 99, 11)
-            s.print(games[sel].name, 4, 101, 1, image.font8)
-            s.print(games[sel].desc, 4, 112, 11, image.font5)
+            s.fillRect(0, 97, 160, 23, 12)
+            s.fillRect(0, 97, 160, 1, 8)
+            shadow(s, games[sel].name, 4, 100, 1, 15, image.font8)
+            s.print(games[sel].desc, 4, 111, 13, image.font5)
             const hs = "HI " + his[sel]
-            s.print(hs, 156 - hs.length * 6, 102, 5, image.font5)
-            if (Math.floor(t * 2.5) % 2 == 0) s.print("A:PLAY", 120, 112, 7, image.font5)
+            s.print(hs, 156 - hs.length * 6, 101, 5, image.font5)
+            if (Math.floor(t * 2.5) % 2 == 0) { s.fillRect(x + 45, y + 67, 13, 8, 7); s.print("A", x + 49, y + 68, 15, image.font5) }
 
-            // launch transition: tile zooms to full screen
+            // launch transition: the card zooms to full screen
             if (launching >= 0) {
-                const c = (sel % 6) % 3
-                const r = Math.idiv(sel % 6, 3)
                 const k = Math.min(1, launching)
-                const x0 = (8 + c * 50) * (1 - k)
-                const y0 = (16 + r * 41) * (1 - k)
-                const w = 44 + (160 - 44) * k
-                const h = 37 + (120 - 37) * k
+                const x0 = 50 * (1 - k)
+                const y0 = 17 * (1 - k)
+                const w = 60 + 100 * k
+                const h = 76 + 44 * k
                 s.fillRect(Math.floor(x0), Math.floor(y0), Math.floor(w), Math.floor(h), 15)
                 s.drawRect(Math.floor(x0), Math.floor(y0), Math.floor(w), Math.floor(h), 5)
                 if (k > 0.6) center(s, "LOADING " + games[sel].name, 56, 1, image.font5)
@@ -417,414 +773,2981 @@ namespace OS {
 }
 
 // ============================================================
-//  GAME 5: BLOCK DROP - falling-block puzzle
-//   Left/Right move (auto-repeat), Down soft drop, Up hard drop
-//   A rotate, B hold piece
+//  GAME 7: CITY HEIST - top-down open-world crime (Vice City style)
+//   ON FOOT  D-pad walk, A attack with the weapon in your hand,
+//            tap B steal / enter the nearest car, hold B swap weapon
+//   IN A CAR (DIRECT steering, default) press the direction you want
+//            to go - the car turns and drives that way; press the
+//            opposite way to reverse. A drive-by shot, hold B handbrake
+//            (drift), tap B when slow to get out.
+//            (TANK steering in the MENU: Up gas, Down brake, L/R turn)
+//   Deliver stolen cars to the pink garage for cash. Crimes raise your
+//   WANTED stars (1-5). Lose the cops, then walk into the cassette at
+//   the safehouse to save. Clock, radar, weapon icon, money: VC HUD.
 //
-//  Modern rules: 7-bag randomiser, ghost piece, hold, 3-piece preview,
-//  wall kicks, 0.5 s lock delay with move-reset (max 15), DAS/ARR,
-//  guideline gravity curve and scoring (100/300/500/800 x level).
-//
-//  Tech: static frame is pre-rendered once and blitted; each cell is a
-//  pre-made bevelled 5x5 image, so a full board is ~200 tiny blits.
+//  Tech: 42x42 tile city in a Buffer (seeded, so saves rebuild it);
+//  cars pre-rotated to 16 angles at load; player and police cars use
+//  a grip/drift model; traffic follows lanes with a tiny grid rule;
+//  police share one BFS flow field rebuilt 3x a second; the radar is
+//  one pre-drawn 42x42 image.
 // ============================================================
-namespace Blocks {
-    const BW = 10
-    const BH = 20
-    const CS = 5
-    const WX = 55
-    const WY = 10
-    const SHAPES = [
-        ["....", "####", "....", "...."],     // I
-        ["##", "##"],                         // O
-        [".#.", "###", "..."],                // T
-        [".##", "##.", "..."],                // S
-        ["##.", ".##", "..."],                // Z
-        ["#..", "###", "..."],                // J
-        ["..#", "###", "..."]                 // L
-    ]
-    const COLORS = hex`090005000a000700020008000400`
-    const KICKS = hex`00000000ffff0000010000000000fffffeff000002000000ffffffff0100ffff`
-    const DAS = 0.16
-    const ARR = 0.045
-    const LOCK = 0.5
+namespace Heist {
+    const PAL = hex`000000ffffffe03030801818ffe04040e0ff70c8ff70e0603a9a401a6a2a505058303038a0a0a8ff70c8e8c898101010`
+    // 1 white | 2 red | 3 dark red | 4 yellow | 5 cyan | 6 sky blue | 7 money green | 8 grass
+    // 9 dark green | 10 asphalt | 11 dark grey | 12 light grey | 13 VC pink | 14 sand | 15 black
+    const MW = 42
+    const MH = 42
+    const TS = 8
+    const WPX = MW * TS
+    const NK = 5                    // roads at k*64 px, k = 0..NK
+    const T_ROAD = 0
+    const T_SIDE = 1
+    const T_GRASS = 2
+    const T_TREE = 3                // >= 3 is solid
+    const T_BLD = 4
+    const DIRX = [1, 0, -1, 0]      // E S W N
+    const DIRY = [0, 1, 0, -1]
+    const DIRANG = [0, Math.PI / 2, Math.PI, -Math.PI / 2]
+    const CIV_SPEED = 34
+    const CAR_MAX = 100
+    const COP_MAX = 92
+    const MAX_CIV_CARS = 9
+    const MAX_PEDS = 10
+    const CAR_NAMES = ["STALLION", "INFERNUS", "CHEETAH", "SENTINEL", "VOODOO", "POLICE"]
+    // weapons: fist, pistol, uzi, shotgun
+    const W_NAME = ["FIST", "PISTOL", "UZI", "SHOTGUN"]
+    const W_CD = [0.35, 0.3, 0.09, 0.8]
+    const W_RANGE = [11, 110, 100, 70]
+    const W_MAXAMMO = [0, 120, 300, 40]
 
-    // ROTX/ROTY[p*4 + r][k]
-    let ROTX: number[][] = []
-    let ROTY: number[][] = []
-    let cellImg: Image[] = []
-    let miniImg: Image[] = []
-    let bg: Image = null
-    let board: Buffer = null
+    class Car {
+        x: number; y: number; vx: number; vy: number; ang: number; spd: number; col: number; hp: number
+        driver: number              // 0 empty, 1 civilian, 2 player, 3 police
+        dir: number; nextDir: number; inInter: boolean; stuckT: number; revT: number; deployT: number; dead: boolean
+        constructor(x: number, y: number, dir: number, col: number, driver: number) {
+            this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.dir = dir; this.ang = DIRANG[dir]; this.spd = 0; this.col = col
+            this.hp = 100; this.driver = driver; this.nextDir = -1; this.inInter = false
+            this.stuckT = 0; this.revT = 0; this.deployT = 0; this.dead = false
+        }
+    }
+    class Ped {
+        x: number; y: number; vx: number; vy: number; t: number; cop: boolean; col: number
+        alive: boolean; deadT: number; flee: number; shootT: number; anim: number
+        constructor(x: number, y: number, cop: boolean, col: number) {
+            this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.t = 0; this.cop = cop; this.col = col
+            this.alive = true; this.deadT = 0; this.flee = 0; this.shootT = 1; this.anim = Math.random()
+        }
+    }
+    class Part {
+        x: number; y: number; vx: number; vy: number; life: number; c: number
+        constructor() { this.x = 0; this.y = 0; this.vx = 0; this.vy = 0; this.life = 0; this.c = 2 }
+    }
+    // pickups lying in the world: 0 cash, 1 pistol, 2 uzi, 3 shotgun, 4 armor, 5 health, 6 safehouse cassette
+    class Pick {
+        x: number; y: number; kind: number; v: number; respawn: number; t: number
+        constructor(x: number, y: number, kind: number, v: number) { this.x = x; this.y = y; this.kind = kind; this.v = v; this.respawn = 0; this.t = 0 }
+    }
 
-    let bag: number[] = []
+    let map: Buffer = null
+    let vis: Buffer = null
+    let flow: Buffer = null
     let queue: number[] = []
-    let cur = 0
-    let rot = 0
-    let cx = 0
-    let cy = 0
-    let hold = -1
-    let holdUsed = false
-    let gravT = 0
-    let lockT = 0
-    let lockMoves = 0
-    let dasDir = 0
-    let dasT = 0
-    let score = 0
-    let lines = 0
-    let level = 1
-    let best = 0
-    let isNew = false
-    let over = false
-    let clearRows: number[] = []
-    let clearT = 0
+    let tileImgs: Image[] = []
+    let carImgs: Image[] = []       // [col*16 + angle]
+    let shadowImgs: Image[] = []    // [angle]
+    let wreckImg: Image = null
+    let pedImgs: Image[] = []       // [col*2 + frame], col 5 = cop, col 6 = player
+    let deadImg: Image = null
+    let starOn: Image = null
+    let starOff: Image = null
+    let pickImgs: Image[] = []
+    let radar: Image = null
+    let heart: Image = null
+    let cars: Car[] = []
+    let peds: Ped[] = []
+    let parts: Part[] = []
+    let picks: Pick[] = []
+    let clock: OS.Clock = null
+    let seed = 1
+    let rng = 1
+
+    // player
+    let px = 0
+    let py = 0
+    let fx = 0
+    let fy = 1
+    let hp = 100
+    let armor = 0
+    let car: Car = null
+    let money = 0
+    let deliveries = 0
+    let heat = 0
+    let seenT = 0
+    let bustT = 0
+    let fireCd = 0
+    let tracerT = 0
+    let trX = 0
+    let trY = 0
+    let trN = 1
+    let trXs: number[] = [0, 0, 0, 0, 0]
+    let trYs: number[] = [0, 0, 0, 0, 0]
+    let hurtT = 0
+    let starFlash = 0
+    let walkT = 0
+    let shake = 0
+    let weapon = 1
+    let owned = 3                   // bits: fist + pistol
+    let ammo = [0, 40, 0, 0]
+    let bHeld = 0
+    let bDone = false
+    let direct = true               // DIRECT steering (press where you want to go)
+    let radarOn = true
+    let gameMin = 9 * 60            // in-game clock (minutes)
+    let palPhase = -1
+    let pals: Buffer[] = []
+    // world
+    let camX = 0
+    let camY = 0
+    let flowT = 0
+    let spawnT = 0
+    let goalX = 0
+    let goalY = 0
     let msg = ""
     let msgT = 0
-    let combo = -1
-    let last = 0
+    let carName = ""
+    let carNameT = 0
+    let state = 0                   // 0 play, 1 wasted, 2 busted
+    let stateT = 0
+    let best = 0
+    let spawnX = 0
+    let spawnY = 0
+    let saveX = 0
+    let saveY = 0
+    let lastSaveT = 0
 
-    function buildAssets() {
-        for (let p = 0; p < 7; p++) {
-            const sh = SHAPES[p]
-            const n = sh.length
-            let xs: number[] = []
-            let ys: number[] = []
-            for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (sh[y].charAt(x) == "#") { xs.push(x); ys.push(y) }
-            for (let r = 0; r < 4; r++) {
-                ROTX.push(xs.slice(0))
-                ROTY.push(ys.slice(0))
-                const nx: number[] = []
-                const ny: number[] = []
-                for (let k = 0; k < 4; k++) { nx.push(n - 1 - ys[k]); ny.push(xs[k]) }   // rotate clockwise
-                xs = nx
-                ys = ny
+    function rnd(): number {
+        rng = (rng * 1103515245 + 12345) & 0x7fffffff
+        return (rng >> 8) / 8388608
+    }
+
+    // ---------- art ----------
+    function tile(base: number, spk: number, sd: number): Image {
+        const m = image.create(TS, TS)
+        m.fill(base)
+        for (let i = 0; i < 6; i++) m.setPixel((sd * 7 + i * 13) % 8, (sd * 3 + i * 5) % 8, spk)
+        return m
+    }
+
+    function tint(base: Buffer, r: number, g: number, b: number, amt: number): Buffer {
+        const out = Buffer.create(48)
+        for (let i = 0; i < 48; i++) {
+            const c = Math.idiv(i, 3)
+            const v = base[i]
+            if (c == 1 || c == 4 || c == 15 || c == 7) { out[i] = v; continue }     // HUD colours stay readable
+            const k = i % 3
+            const tgt = k == 0 ? r : (k == 1 ? g : b)
+            out[i] = Math.floor(v + (tgt - v) * amt)
+        }
+        return out
+    }
+
+    function buildArt() {
+        // tile art indices: 0 road, 1-4 lane dashes, 5 sidewalk, 6 grass, 7 palm, 8.. buildings (3 roofs x top/mid/bottom), 17 pool roof
+        const road = tile(10, 11, 1)
+        tileImgs = [road]
+        for (let v = 0; v < 4; v++) {
+            const m = road.clone()
+            for (let k = 0; k < 8; k += 4) {
+                if (v == 0) m.fillRect(7, k, 1, 2, 4)
+                else if (v == 1) m.fillRect(0, k, 1, 2, 4)
+                else if (v == 2) m.fillRect(k, 7, 2, 1, 1)
+                else m.fillRect(k, 0, 2, 1, 1)
+            }
+            tileImgs.push(m)
+        }
+        const side = image.create(TS, TS)
+        side.fill(12)
+        side.drawLine(0, 0, 7, 0, 14); side.drawLine(0, 0, 0, 7, 14)
+        side.setPixel(4, 4, 14)
+        tileImgs.push(side)
+        tileImgs.push(tile(8, 9, 2))
+        // palm tree seen from above
+        const palm = tile(8, 9, 3)
+        for (let k = 0; k < 6; k++) {
+            const a = k * 1.047 + 0.3
+            palm.drawLine(4, 4, 4 + Math.round(Math.cos(a) * 4), 4 + Math.round(Math.sin(a) * 4), k % 2 ? 9 : 8)
+        }
+        palm.fillRect(3, 3, 2, 2, 14)
+        tileImgs.push(palm)
+        const roofs = [13, 6, 14]
+        for (let r = 0; r < 3; r++)
+            for (let part = 0; part < 3; part++) {
+                const m = image.create(TS, TS)
+                m.fill(roofs[r])
+                if (part == 0) m.fillRect(0, 0, 8, 2, 1)               // lit edge
+                if (part == 2) { m.fillRect(0, 5, 8, 3, 11); m.fillRect(1, 6, 2, 1, 6); m.fillRect(5, 6, 2, 1, 6) }   // facade with windows
+                if (part == 1 && r != 1) { m.fillRect(2, 2, 3, 3, 12); m.setPixel(3, 3, 11) }   // AC unit
+                tileImgs.push(m)
+            }
+        const pool = image.create(TS, TS)
+        pool.fill(14); pool.fillRect(1, 1, 6, 6, 5); pool.fillRect(2, 2, 3, 1, 1)
+        tileImgs.push(pool)
+
+        // cars: draw one facing east, rotate into 16 images per colour (+ one shadow set)
+        const bodies = [2, 13, 4, 12, 5, 1]          // last = police
+        carImgs = []
+        for (let c = 0; c <= bodies.length; c++) {
+            const b = image.create(12, 12)
+            const shadowSet = c == bodies.length
+            if (shadowSet) b.fillRect(1, 3, 10, 6, 15)
+            else {
+                b.fillRect(1, 3, 10, 6, bodies[c])
+                b.fillRect(1, 3, 10, 1, c == 5 ? 12 : 1)        // highlight
+                b.fillRect(4, 4, 4, 4, c == 5 ? 15 : 11)        // roof (police: black)
+                b.fillRect(7, 4, 1, 4, 6)                       // windscreen
+                b.fillRect(4, 4, 1, 4, 6)                       // rear window
+                b.setPixel(10, 3, 4); b.setPixel(10, 8, 4)      // headlights
+                b.setPixel(1, 3, 3); b.setPixel(1, 8, 3)        // tail lights
+                if (c == 5) { b.setPixel(5, 4, 2); b.setPixel(5, 7, 5) }   // light bar
+            }
+            for (let k = 0; k < 16; k++) {
+                const a = k * Math.PI / 8
+                const ca = Math.cos(a)
+                const sa = Math.sin(a)
+                const m = image.create(12, 12)
+                for (let y = 0; y < 12; y++)
+                    for (let x = 0; x < 12; x++) {
+                        const dx = x - 5.5
+                        const dy = y - 5.5
+                        const sx = Math.round(ca * dx + sa * dy + 5.5)
+                        const sy = Math.round(-sa * dx + ca * dy + 5.5)
+                        if (sx >= 0 && sy >= 0 && sx < 12 && sy < 12) {
+                            const v = b.getPixel(sx, sy)
+                            if (v) m.setPixel(x, y, v)
+                        }
+                    }
+                if (shadowSet) shadowImgs.push(m); else carImgs.push(m)
             }
         }
-        for (let p = 0; p < 7; p++) {
-            const c = OS.rd(COLORS, p)
-            const im = image.create(CS, CS)
-            im.fill(c)
-            im.drawLine(0, 0, CS - 2, 0, 1)
-            im.drawLine(0, 0, 0, CS - 2, 1)
-            im.drawLine(1, CS - 1, CS - 1, CS - 1, 12)
-            im.drawLine(CS - 1, 1, CS - 1, CS - 1, 12)
-            cellImg.push(im)
-            const mi = image.create(4, 4)
-            mi.fill(c)
-            mi.setPixel(0, 0, 1)
-            mi.setPixel(3, 3, 12)
-            miniImg.push(mi)
+        wreckImg = image.create(12, 12)
+        wreckImg.fillRect(1, 3, 10, 6, 11); wreckImg.fillRect(3, 4, 5, 4, 15); wreckImg.setPixel(5, 5, 4); wreckImg.setPixel(7, 6, 2)
+
+        const shirts = ["2", "d", "5", "4", "6", "7", "1"]
+        const hair = ["f", "e", "f", "b", "f", "f", "f"]
+        pedImgs = []
+        for (let i = 0; i < shirts.length; i++) {
+            const s = i == 6 ? "d" : shirts[i]                 // player: pink Vice City shirt
+            const h = i == 5 ? "b" : hair[i]
+            for (let f = 0; f < 2; f++) {
+                const rows = [
+                    ".ffff.",
+                    "f" + h + h + h + h + "f",
+                    s + s + h + h + s + s,
+                    s + s + s + s + s + s,
+                    "f" + s + s + s + s + "f",
+                    f == 0 ? "e....e" : ".e..e."]
+                pedImgs.push(OS.pic(rows))
+            }
         }
-        // static frame
-        bg = image.create(160, 120)
-        bg.fill(15)
-        for (let y = 0; y < 120; y += 4) for (let x = (y >> 2) % 2 * 2; x < 160; x += 4) bg.setPixel(x, y, 12)
-        bg.fillRect(WX - 3, WY - 3, BW * CS + 6, BH * CS + 6, 11)
-        bg.fillRect(WX - 2, WY - 2, BW * CS + 4, BH * CS + 4, 12)
-        bg.fillRect(WX, WY, BW * CS, BH * CS, 15)
-        for (let x = 1; x < BW; x++) for (let y = 0; y < BH; y++) bg.setPixel(WX + x * CS, WY + y * CS + 2, 12)
-        panel(4, 10, 44, 28, "HOLD")
-        panel(112, 10, 44, 56, "NEXT")
-        panel(4, 48, 44, 62, "")
-        bg.print("SCORE", 8, 52, 11, image.font5)
-        bg.print("LEVEL", 8, 72, 11, image.font5)
-        bg.print("LINES", 8, 92, 11, image.font5)
-        bg.print("BEST", 116, 74, 11, image.font5)
-        board = Buffer.create(BW * BH)
+        deadImg = OS.pic(["..22..", ".2332.", "223322", ".2.32."])
+        starOn = OS.pic(["...4...", "..444..", "4444444", ".44444.", ".44.44.", "4.....4"])
+        starOff = OS.pic(["...b...", "..b.b..", "bb...bb", ".b...b.", ".b.b.b.", "b.....b"])
+        heart = OS.pic([".dd.dd.", "ddddddd", "ddddddd", ".ddddd.", "..ddd..", "...d..."])
+        pickImgs = [
+            OS.pic(["77777", "71417", "77777"]),
+            OS.pic(["bbbbbb", "bbbbbb", "...bb.", "...bb."]),
+            OS.pic(["bbbbbbb", "b.bbbbb", "...bb..", "...b..."]),
+            OS.pic(["eeebbbbb", "eebbbbbb", "ee......"]),
+            OS.pic(["56665", "66666", "66666", ".666.", "..6.."]),
+            OS.pic(["11111", "11211", "12221", "11211", "11111"]),
+            OS.pic(["dddddd", "d1dd1d", "dddddd", "d.11.d"])
+        ]
+        for (let i = 0; i < 40; i++) parts.push(new Part())
+        for (let i = 0; i < MW * MH; i++) queue.push(0)
+        pals = [PAL, tint(PAL, 255, 140, 60, 0.22), tint(PAL, 20, 20, 80, 0.45), tint(PAL, 255, 180, 200, 0.15)]
     }
 
-    function panel(x: number, y: number, w: number, h: number, label: string) {
-        bg.fillRect(x, y, w, h, 15)
-        bg.drawRect(x, y, w, h, 11)
-        if (label != "") bg.print(label, x + 4, y + 3, 1, image.font5)
+    // ---------- city ----------
+    function buildCity() {
+        rng = seed
+        map = Buffer.create(MW * MH)
+        vis = Buffer.create(MW * MH)
+        flow = Buffer.create(MW * MH)
+        const blockKind: number[] = []
+        for (let i = 0; i < 36; i++) blockKind.push(rnd() < 0.22 ? -1 : Math.floor(rnd() * 3))
+        blockKind[2 * 6 + 2] = -1                    // central park = safehouse / spawn
+        for (let y = 0; y < MH; y++)
+            for (let x = 0; x < MW; x++) {
+                const i = y * MW + x
+                const rx = x % 8 < 2
+                const ry = y % 8 < 2
+                if (rx || ry) {
+                    map[i] = T_ROAD
+                    vis[i] = rx && ry ? 0 : (rx ? (x % 8 == 0 ? 1 : 2) : (y % 8 == 0 ? 3 : 4))
+                    continue
+                }
+                const bx = x % 8
+                const by = y % 8
+                if (bx == 2 || bx == 7 || by == 2 || by == 7) { map[i] = T_SIDE; vis[i] = 5; continue }
+                const k = blockKind[(y >> 3) * 6 + (x >> 3)]
+                if (k < 0) {
+                    const tree = (bx == 3 || bx == 6) && (by == 3 || by == 6) && rnd() < 0.7
+                    map[i] = tree ? T_TREE : T_GRASS
+                    vis[i] = tree ? 7 : 6
+                } else {
+                    map[i] = T_BLD
+                    vis[i] = 8 + k * 3 + (by == 3 ? 0 : (by == 6 ? 2 : 1))
+                    if (k == 2 && by == 4 && bx == 4 && rnd() < 0.5) vis[i] = 17       // rooftop pool
+                }
+            }
+        spawnX = 2 * 64 + 36
+        spawnY = 2 * 64 + 36
+        saveX = 2 * 64 + 28
+        saveY = 2 * 64 + 28
+        // radar image: whole city, 1 px per tile, clipped to a circle
+        radar = image.create(MW, MH)
+        for (let y = 0; y < MH; y++)
+            for (let x = 0; x < MW; x++) {
+                const dx = x - 20.5
+                const dy = y - 20.5
+                if (dx * dx + dy * dy > 21 * 21) continue
+                const t = map[y * MW + x]
+                radar.setPixel(x, y, t == T_ROAD ? 12 : (t == T_SIDE ? 11 : (t == T_BLD ? 15 : 9)))
+            }
     }
 
-    function nextFromBag(): number {
-        if (bag.length == 0) {
-            bag = [0, 1, 2, 3, 4, 5, 6]
-            for (let i = 6; i > 0; i--) { const j = randint(0, i); const t = bag[i]; bag[i] = bag[j]; bag[j] = t }
+    function placePickups() {
+        picks = []
+        picks.push(new Pick(saveX, saveY, 6, 0))
+        // weapons and goodies in the parks
+        let n = 0
+        for (let b = 0; b < 36 && n < 7; b++) {
+            const bx = (b % 6) * 8 + 4
+            const by = Math.idiv(b, 6) * 8 + 4
+            if (map[by * MW + bx] != T_GRASS || (bx == 20 && by == 20)) continue
+            const kinds = [1, 2, 4, 3, 5, 2, 4]
+            picks.push(new Pick(bx * TS + 4, by * TS + 4, kinds[n], 0))
+            n++
         }
-        return bag.pop()
+        picks.push(new Pick(spawnX + 10, spawnY, 1, 0))
     }
 
-    function fits(p: number, r: number, x: number, y: number): boolean {
-        const xs = ROTX[p * 4 + r]
-        const ys = ROTY[p * 4 + r]
+    function solidAt(x: number, y: number): boolean {
+        if (x < 0 || y < 0 || x >= WPX || y >= WPX) return true
+        return map[Math.floor(y / TS) * MW + Math.floor(x / TS)] >= T_TREE
+    }
+    function tileAt(x: number, y: number): number {
+        if (x < 0 || y < 0 || x >= WPX || y >= WPX) return T_BLD
+        return map[Math.floor(y / TS) * MW + Math.floor(x / TS)]
+    }
+    function blocked(x: number, y: number, r: number): boolean {
+        return solidAt(x - r, y - r) || solidAt(x + r, y - r) || solidAt(x - r, y + r) || solidAt(x + r, y + r)
+    }
+    function angDiff(a: number, b: number): number {
+        let d = b - a
+        while (d > Math.PI) d -= 2 * Math.PI
+        while (d < -Math.PI) d += 2 * Math.PI
+        return d
+    }
+    function playerX(): number { return car ? car.x : px }
+    function playerY(): number { return car ? car.y : py }
+    function dist2(ax: number, ay: number, bx: number, by: number): number {
+        return (ax - bx) * (ax - bx) + (ay - by) * (ay - by)
+    }
+    function hasW(w: number): boolean { return ((owned >> w) & 1) != 0 }
+
+    function buildFlow() {
+        flow.fill(255)
+        const s = Math.floor(playerY() / TS) * MW + Math.floor(playerX() / TS)
+        if (s < 0 || s >= MW * MH) return
+        flow[s] = 0
+        let head = 0
+        let tail = 0
+        queue[tail++] = s
+        while (head < tail) {
+            const i = queue[head++]
+            const d = flow[i] + 1
+            if (d >= 250) continue
+            const x = i % MW
+            if (x > 0 && map[i - 1] < T_TREE && flow[i - 1] == 255) { flow[i - 1] = d; queue[tail++] = i - 1 }
+            if (x < MW - 1 && map[i + 1] < T_TREE && flow[i + 1] == 255) { flow[i + 1] = d; queue[tail++] = i + 1 }
+            if (i >= MW && map[i - MW] < T_TREE && flow[i - MW] == 255) { flow[i - MW] = d; queue[tail++] = i - MW }
+            if (i < MW * (MH - 1) && map[i + MW] < T_TREE && flow[i + MW] == 255) { flow[i + MW] = d; queue[tail++] = i + MW }
+        }
+    }
+
+    function flowTarget(x: number, y: number): number {
+        const tx = Math.floor(x / TS)
+        const ty = Math.floor(y / TS)
+        const i0 = ty * MW + tx
+        let bi = i0
+        let bd = flow[i0]
+        if (tx > 0 && flow[i0 - 1] < bd) { bd = flow[i0 - 1]; bi = i0 - 1 }
+        if (tx < MW - 1 && flow[i0 + 1] < bd) { bd = flow[i0 + 1]; bi = i0 + 1 }
+        if (ty > 0 && flow[i0 - MW] < bd) { bd = flow[i0 - MW]; bi = i0 - MW }
+        if (ty < MH - 1 && flow[i0 + MW] < bd) { bd = flow[i0 + MW]; bi = i0 + MW }
+        return bi
+    }
+
+    // ---------- crime & feedback ----------
+    function say(s: string, t: number) { msg = s; msgT = t }
+
+    function addHeat(v: number) {
+        const before = Math.floor(heat)
+        heat = Math.min(5.99, heat + v)
+        if (Math.floor(heat) > before) { starFlash = 1.5; music.siren.play() }
+        seenT = 0
+    }
+    function burst(x: number, y: number, n: number, c: number, sp: number) {
+        for (const p of parts) {
+            if (n <= 0) break
+            if (p.life > 0) continue
+            const a = Math.random() * 6.28
+            p.x = x; p.y = y; p.vx = Math.cos(a) * sp * Math.random(); p.vy = Math.sin(a) * sp * Math.random()
+            p.life = 0.4 + Math.random() * 0.3; p.c = c
+            n--
+        }
+    }
+    function hurtPlayer(d: number) {
+        if (state != 0) return
+        if (car) { car.hp -= d; if (car.hp <= 0) explode(car); return }
+        const a = Math.min(armor, Math.idiv(d * 2, 3))
+        armor -= a
+        hp -= d - a
+        hurtT = 0.25
+        if (hp <= 0) { hp = 0; endRun(1) }
+    }
+    function dropAt(x: number, y: number, kind: number, v: number) {
+        const p = new Pick(x, y, kind, v)
+        p.respawn = -1                  // one-shot drop, vanishes when taken
+        p.t = 20
+        picks.push(p)
+    }
+    function killPed(p: Ped, byPlayer: boolean) {
+        if (!p.alive) return
+        p.alive = false
+        p.deadT = 0
+        burst(p.x, p.y, 6, 2, 30)
+        if (byPlayer) addHeat(p.cop ? 2 : 1)
+        if (p.cop) dropAt(p.x + 3, p.y, 1, 0)
+        else if (Math.random() < 0.6) dropAt(p.x + 3, p.y, 0, randint(5, 40))
+        OS.blip(140, 60)
+    }
+    function explode(c: Car) {
+        if (c.dead) return
+        c.dead = true
+        c.spd = 0; c.vx = 0; c.vy = 0
+        burst(c.x, c.y, 16, 5, 60)
+        burst(c.x, c.y, 10, 4, 40)
+        burst(c.x, c.y, 6, 2, 30)
+        shake = 0.4
+        music.bigCrash.play()
+        for (const p of peds) if (p.alive && dist2(p.x, p.y, c.x, c.y) < 400) killPed(p, c.driver == 2)
+        if (c == car) { car = null; px = c.x; py = c.y + 8; hp -= 40; if (hp <= 0) { hp = 0; endRun(1) } }
+        else if (!car && dist2(px, py, c.x, c.y) < 600) hurtPlayer(30)
+        if (c.driver == 3) addHeat(1.5)
+        c.driver = 0
+    }
+
+    function endRun(kind: number) {
+        if (state != 0) return
+        OS.submitScore(6, money)
+        best = OS.hiScore(6)
+        state = kind
+        stateT = 3
+        music.wawawawaa.play()
+    }
+
+    function respawn() {
+        // wasted: hospital fee; busted: the cops keep your guns and a bribe
+        money = Math.floor(money * (state == 2 ? 0.7 : 0.85))
+        if (state == 2) { owned = 1; ammo = [0, 0, 0, 0]; weapon = 0 }
+        state = 0
+        hp = 100
+        armor = 0
+        heat = 0
+        car = null
+        px = spawnX
+        py = spawnY
+        cars = cars.filter(c => c.driver != 3)
+        peds = peds.filter(p => !p.cop)
+    }
+
+    // ---------- saving ----------
+    function stateArr(): number[] {
+        return [seed, money, hp, armor, owned, ammo[1], ammo[2], ammo[3], deliveries, gameMin, weapon]
+    }
+
+    // ---------- spawning ----------
+    function laneSpot(minD: number, maxD: number): Car {
+        for (let tries = 0; tries < 20; tries++) {
+            const vert = Math.random() < 0.5
+            const k = randint(0, NK)
+            const along = randint(16, WPX - 16)
+            const dir = vert ? (Math.random() < 0.5 ? 1 : 3) : (Math.random() < 0.5 ? 0 : 2)
+            let x = 0
+            let y = 0
+            if (vert) { x = k * 64 + (dir == 1 ? 4 : 12); y = along } else { y = k * 64 + (dir == 0 ? 12 : 4); x = along }
+            const d = dist2(x, y, playerX(), playerY())
+            if (d < minD * minD || d > maxD * maxD) continue
+            if (Math.abs(x - playerX()) < 90 && Math.abs(y - playerY()) < 70) continue    // never pop in on screen
+            return new Car(x, y, dir, 0, 1)
+        }
+        return null
+    }
+
+    function sideSpot(): number {
+        for (let tries = 0; tries < 20; tries++) {
+            const x = randint(4, WPX - 4)
+            const y = randint(4, WPX - 4)
+            if (tileAt(x, y) != T_SIDE) continue
+            const d = dist2(x, y, playerX(), playerY())
+            if (d < 110 * 110 || d > 200 * 200) continue
+            return y * 1000 + x
+        }
+        return -1
+    }
+
+    function newGoal() {
+        for (let tries = 0; tries < 60; tries++) {
+            const x = randint(2, MW - 3)
+            const y = randint(2, MH - 3)
+            if (map[y * MW + x] != T_SIDE) continue
+            const wx = x * TS + 4
+            const wy = y * TS + 4
+            if (dist2(wx, wy, playerX(), playerY()) < 140 * 140) continue
+            goalX = wx
+            goalY = wy
+            return
+        }
+    }
+
+    function population(dt: number) {
+        const ppx = playerX()
+        const ppy = playerY()
+        let civ = 0
+        let cops = 0
+        for (let i = cars.length - 1; i >= 0; i--) {
+            const c = cars[i]
+            const far = dist2(c.x, c.y, ppx, ppy) > 300 * 300
+            if (c != car && far && (c.driver != 3 || heat < 1)) { cars.removeAt(i); continue }
+            if (c.driver == 3) cops++
+            else if (c != car) civ++
+        }
+        for (let i = peds.length - 1; i >= 0; i--) {
+            const p = peds[i]
+            if (dist2(p.x, p.y, ppx, ppy) > 230 * 230 && (!p.cop || heat < 1)) peds.removeAt(i)
+        }
+        spawnT -= dt
+        if (spawnT > 0) return
+        spawnT = 0.5
+        if (civ < MAX_CIV_CARS) {
+            const c = laneSpot(130, 260)
+            if (c) { c.col = randint(0, 4); cars.push(c) }
+        }
+        const stars = Math.floor(heat)
+        const wantCops = stars >= 5 ? 5 : Math.min(stars, 4)
+        if (cops < wantCops) {
+            const c = laneSpot(150, 230)
+            if (c) { c.col = 5; c.driver = 3; c.hp = 140; cars.push(c) }
+        }
+        let alive = 0
+        for (const p of peds) if (p.alive && !p.cop) alive++
+        if (alive < MAX_PEDS) {
+            const s = sideSpot()
+            if (s >= 0) peds.push(new Ped(s % 1000, Math.idiv(s, 1000), false, randint(0, 4)))
+        }
+    }
+
+    // ---------- vehicles ----------
+    function moveCar(c: Car, dt: number) {
+        let hit = false
+        const nx = c.x + c.vx * dt
+        if (!blocked(nx, c.y, 4)) c.x = nx; else { hit = true; c.vx *= -0.3 }
+        const ny = c.y + c.vy * dt
+        if (!blocked(c.x, ny, 4)) c.y = ny; else { hit = true; c.vy *= -0.3 }
+        if (hit) {
+            if (Math.abs(c.spd) > 35) {
+                c.hp -= Math.abs(c.spd) / 8
+                burst(c.x + Math.cos(c.ang) * 5, c.y + Math.sin(c.ang) * 5, 3, 4, 30)
+                if (c == car) { shake = 0.15; OS.blip(90, 60) }
+                if (c.hp <= 0) explode(c)
+            }
+            c.spd *= 0.4
+        }
+        if (Math.abs(c.spd) > 25) {
+            for (const p of peds)
+                if (p.alive && dist2(p.x, p.y, c.x, c.y) < 30) killPed(p, c.driver == 2)
+        }
+    }
+
+    // grip / drift model: velocity splits into forward and sideways parts,
+    // tyres kill the sideways part (much less with the handbrake on)
+    function drive(c: Car, throttle: number, steer: number, hand: boolean, dt: number) {
+        const max = c.driver == 3 ? COP_MAX : CAR_MAX
+        const ca = Math.cos(c.ang)
+        const sa = Math.sin(c.ang)
+        let vf = c.vx * ca + c.vy * sa
+        let vl = -c.vx * sa + c.vy * ca
+        if (throttle > 0) vf += (vf < 0 ? 190 : 85) * throttle * dt
+        else if (throttle < 0) vf += (vf > 0 ? 190 : 70) * throttle * dt
+        else vf -= OS.sgn(vf) * Math.min(Math.abs(vf), 40 * dt)
+        if (hand) vf -= OS.sgn(vf) * Math.min(Math.abs(vf), 75 * dt)
+        if (vf > max) vf = max
+        if (vf < -40) vf = -40
+        vl -= vl * Math.min(1, (hand ? 2.2 : 9) * dt)
+        const turn = Math.min(1, Math.abs(vf) / 30) * (hand ? 3.9 : 3.0)
+        c.ang += steer * turn * (vf < 0 ? -1 : 1) * dt
+        c.vx = ca * vf - sa * vl
+        c.vy = sa * vf + ca * vl
+        c.spd = vf
+        // tyre smoke while sliding
+        if (Math.abs(vl) > 22 && Math.random() < 0.5) burst(c.x - ca * 5, c.y - sa * 5, 1, 12, 8)
+        moveCar(c, dt)
+    }
+
+    function civDrive(c: Car, dt: number) {
+        let target = CIV_SPEED
+        for (const o of cars) {
+            if (o == c || o.dead) continue
+            const dx = o.x - c.x
+            const dy = o.y - c.y
+            const ahead = dx * DIRX[c.dir] + dy * DIRY[c.dir]
+            const side = Math.abs(dx * DIRY[c.dir] - dy * DIRX[c.dir])
+            if (ahead > 0 && ahead < 17 && side < 6) target = 0
+        }
+        if (!car) {
+            const dx = px - c.x
+            const dy = py - c.y
+            const ahead = dx * DIRX[c.dir] + dy * DIRY[c.dir]
+            if (ahead > 0 && ahead < 14 && Math.abs(dx * DIRY[c.dir] - dy * DIRX[c.dir]) < 6) target = 0
+        }
+        c.spd += (target - c.spd) * Math.min(1, dt * 3)
+        if (c.spd < 2) c.stuckT += dt; else c.stuckT = 0
+        if (c.stuckT > 2.5) { c.stuckT = 0; c.dir = (c.dir + 2) % 4; c.nextDir = -1 }
+        const ox = c.x
+        const oy = c.y
+        const k = Math.floor(c.x / 64)
+        const m = Math.floor(c.y / 64)
+        const nx = c.x + DIRX[c.dir] * c.spd * dt
+        const ny = c.y + DIRY[c.dir] * c.spd * dt
+        if (blocked(nx, ny, 3)) { c.dir = (c.dir + 2) % 4; return }
+        c.x = nx
+        c.y = ny
+        c.vx = DIRX[c.dir] * c.spd
+        c.vy = DIRY[c.dir] * c.spd
+        if (DIRX[c.dir] != 0) c.y += (m * 64 + (c.dir == 0 ? 12 : 4) - c.y) * Math.min(1, dt * 4)
+        else c.x += (k * 64 + (c.dir == 1 ? 4 : 12) - c.x) * Math.min(1, dt * 4)
+        const inter = (c.x % 64) < 16 && (c.y % 64) < 16
+        if (inter && !c.inInter) {
+            // pick a turn without allocating: straight counts twice
+            let pickN = 0
+            let choice = (c.dir + 2) % 4
+            for (let d = 0; d < 4; d++) {
+                if (d == (c.dir + 2) % 4) continue
+                if ((d == 0 && k >= NK) || (d == 2 && k <= 0) || (d == 1 && m >= NK) || (d == 3 && m <= 0)) continue
+                const w = d == c.dir ? 2 : 1
+                pickN += w
+                if (Math.random() * pickN < w) choice = d
+            }
+            c.nextDir = choice
+        }
+        c.inInter = inter
+        if (c.nextDir >= 0 && c.nextDir != c.dir && inter) {
+            const nd = c.nextDir
+            if (DIRX[nd] == 0) {
+                const tp = k * 64 + (nd == 1 ? 4 : 12)
+                if ((ox - tp) * (c.x - tp) <= 0) { c.x = tp; c.dir = nd; c.nextDir = -1 }
+            } else {
+                const tp = m * 64 + (nd == 0 ? 12 : 4)
+                if ((oy - tp) * (c.y - tp) <= 0) { c.y = tp; c.dir = nd; c.nextDir = -1 }
+            }
+        }
+        c.ang += angDiff(c.ang, DIRANG[c.dir]) * Math.min(1, dt * 8)
+        if (c.spd > 25) for (const p of peds) if (p.alive && dist2(p.x, p.y, c.x, c.y) < 25) killPed(p, false)
+    }
+
+    function copDrive(c: Car, dt: number) {
+        const ppx = playerX()
+        const ppy = playerY()
+        const d2 = dist2(c.x, c.y, ppx, ppy)
+        let tx = ppx
+        let ty = ppy
+        if (d2 > 36 * 36) {
+            const bi = flowTarget(c.x, c.y)
+            tx = (bi % MW) * TS + 4
+            ty = Math.idiv(bi, MW) * TS + 4
+        }
+        const want = Math.atan2(ty - c.y, tx - c.x)
+        const diff = angDiff(c.ang, want)
+        let steer = Math.max(-1, Math.min(1, diff * 2))
+        let throttle = Math.abs(diff) > 1.4 ? 0.3 : 1
+        if (!car && d2 < 30 * 30) throttle = -1
+        if (Math.abs(c.spd) < 6 && throttle > 0) c.stuckT += dt; else c.stuckT = 0
+        if (c.stuckT > 0.8) { c.revT = 0.6; c.stuckT = 0 }
+        if (c.revT > 0) { c.revT -= dt; throttle = -1; steer = -steer }
+        drive(c, throttle, steer, false, dt)
+        c.deployT -= dt
+        if (!car && d2 < 40 * 40 && Math.abs(c.spd) < 25 && c.deployT <= 0 && heat >= 1) {
+            c.deployT = 4
+            peds.push(new Ped(c.x, c.y + 7, true, 5))
+        }
+    }
+
+    function collideCars() {
+        for (let i = 0; i < cars.length; i++) {
+            const a = cars[i]
+            for (let j = i + 1; j < cars.length; j++) {
+                const b = cars[j]
+                const d2 = dist2(a.x, a.y, b.x, b.y)
+                if (d2 >= 81 || d2 < 0.01) continue
+                const d = Math.sqrt(d2)
+                const ux = (b.x - a.x) / d
+                const uy = (b.y - a.y) / d
+                const push = (9 - d) / 2
+                if (!blocked(a.x - ux * push, a.y - uy * push, 4)) { a.x -= ux * push; a.y -= uy * push }
+                if (!blocked(b.x + ux * push, b.y + uy * push, 4)) { b.x += ux * push; b.y += uy * push }
+                const impact = Math.abs(a.spd) + Math.abs(b.spd)
+                if (impact > 40) {
+                    a.hp -= impact / 10
+                    b.hp -= impact / 10
+                    burst((a.x + b.x) / 2, (a.y + b.y) / 2, 3, 4, 30)
+                    if (a == car || b == car) {
+                        shake = 0.2
+                        OS.blip(80, 70)
+                        const other = a == car ? b : a
+                        if (other.driver == 3) addHeat(0.3)
+                        else if (other.driver == 1) addHeat(0.1)
+                    }
+                    if (a.hp <= 0) explode(a)
+                    if (b.hp <= 0) explode(b)
+                }
+                a.spd *= 0.5; a.vx *= 0.5; a.vy *= 0.5
+                b.spd *= 0.5; b.vx *= 0.5; b.vy *= 0.5
+            }
+        }
+    }
+
+    // ---------- guns ----------
+    function ray(ox: number, oy: number, dx: number, dy: number, range: number, slot: number) {
+        let wall = 0
+        while (wall < range && !solidAt(ox + dx * wall, oy + dy * wall)) wall += 3
+        let bestD = wall
+        let hitPed: Ped = null
+        let hitCar: Car = null
+        for (const p of peds) {
+            if (!p.alive) continue
+            const rx = p.x - ox
+            const ry = p.y - oy
+            const along = rx * dx + ry * dy
+            if (along <= 0 || along >= bestD) continue
+            const perp = rx * dy - ry * dx
+            if (perp * perp < 16) { bestD = along; hitPed = p; hitCar = null }
+        }
+        for (const c of cars) {
+            if (c.dead || c == car) continue
+            const rx = c.x - ox
+            const ry = c.y - oy
+            const along = rx * dx + ry * dy
+            if (along <= 0 || along >= bestD) continue
+            const perp = rx * dy - ry * dx
+            if (perp * perp < 30) { bestD = along; hitCar = c; hitPed = null }
+        }
+        trXs[slot] = ox + dx * bestD
+        trYs[slot] = oy + dy * bestD
+        if (hitPed) killPed(hitPed, true)
+        else if (hitCar) {
+            hitCar.hp -= 15
+            burst(trXs[slot], trYs[slot], 3, 4, 25)
+            if (hitCar.driver == 3) addHeat(0.5)
+            if (hitCar.hp <= 0) explode(hitCar)
+        } else if (range > 20) burst(trXs[slot], trYs[slot], 2, 12, 20)
+    }
+
+    function attack(ox: number, oy: number, dx: number, dy: number) {
+        const w = weapon
+        if (w == 0) {
+            // punch: knock down whoever is right in front of you
+            for (const p of peds) {
+                if (!p.alive) continue
+                const rx = p.x - ox
+                const ry = p.y - oy
+                if (rx * rx + ry * ry < W_RANGE[0] * W_RANGE[0] && rx * dx + ry * dy > -1) { killPed(p, true); break }
+            }
+            OS.blip(160, 40)
+            fireCd = W_CD[0]
+            return
+        }
+        if (ammo[w] <= 0) {
+            say("OUT OF AMMO", 1)
+            weapon = 0
+            return
+        }
+        ammo[w]--
+        if (w == 3) {
+            const a0 = Math.atan2(dy, dx)
+            for (let k = 0; k < 5; k++) {
+                const a = a0 + (k - 2) * 0.1
+                ray(ox, oy, Math.cos(a), Math.sin(a), W_RANGE[3], k)
+            }
+            trN = 5
+            music.bigCrash.play()
+        } else {
+            const sp = w == 2 ? (Math.random() - 0.5) * 0.12 : 0
+            const a = Math.atan2(dy, dx) + sp
+            ray(ox, oy, Math.cos(a), Math.sin(a), W_RANGE[w], 0)
+            trN = 1
+            if (w == 2) OS.blip(200 + randint(0, 60), 25); else music.pewPew.play()
+        }
+        trX = ox; trY = oy
+        tracerT = 0.05
+        fireCd = W_CD[w]
+        for (const p of peds) if (p.alive && !p.cop && dist2(p.x, p.y, ox, oy) < 90 * 90) p.flee = 3
+        for (const c of cars) if (c.driver == 3 && dist2(c.x, c.y, ox, oy) < 110 * 110) addHeat(0.25)
+    }
+
+    function cycleWeapon() {
         for (let k = 0; k < 4; k++) {
-            const bx = x + xs[k]
-            const by = y + ys[k]
-            if (bx < 0 || bx >= BW || by >= BH) return false
-            if (by >= 0 && board[by * BW + bx]) return false
+            weapon = (weapon + 1) % 4
+            if (hasW(weapon) && (weapon == 0 || ammo[weapon] > 0)) break
         }
-        return true
+        say(W_NAME[weapon], 0.8)
+        OS.blip(700, 30)
     }
 
-    function spawn(p: number) {
-        cur = p
-        rot = 0
-        cx = p == 1 ? 4 : 3
-        cy = p == 0 ? -1 : 0
-        gravT = 0
-        lockT = 0
-        lockMoves = 0
-        if (!fits(cur, rot, cx, cy)) {
-            over = true
-            isNew = OS.submitScore(4, score)
-            best = OS.hiScore(4)
-            music.wawawawaa.play()
+    // ---------- people ----------
+    function updatePeds(dt: number) {
+        const ppx = playerX()
+        const ppy = playerY()
+        let near = false
+        for (let i = peds.length - 1; i >= 0; i--) {
+            const p = peds[i]
+            if (!p.alive) {
+                p.deadT += dt
+                if (p.deadT > 12) peds.removeAt(i)
+                continue
+            }
+            p.anim += dt
+            if (p.cop && heat >= 1) {
+                const d2 = dist2(p.x, p.y, ppx, ppy)
+                if (d2 < 110 * 110) near = true
+                if (d2 > 14 * 14) {
+                    const bi = flowTarget(p.x, p.y)
+                    let tx = (bi % MW) * TS + 4
+                    let ty = Math.idiv(bi, MW) * TS + 4
+                    if (d2 < 30 * 30) { tx = ppx; ty = ppy }
+                    const dx = tx - p.x
+                    const dy = ty - p.y
+                    const l = Math.sqrt(dx * dx + dy * dy) + 0.01
+                    p.vx = dx / l * 32
+                    p.vy = dy / l * 32
+                } else { p.vx = 0; p.vy = 0 }
+                p.shootT -= dt
+                if (d2 < 75 * 75 && p.shootT <= 0) {
+                    p.shootT = 0.9 + Math.random() * 0.5
+                    trX = p.x; trY = p.y; trXs[0] = ppx; trYs[0] = ppy; trN = 1; tracerT = 0.05
+                    music.pewPew.play()
+                    if (Math.random() < 0.45) hurtPlayer(car ? 4 : 6)
+                }
+                if (!car && d2 < 49) bustT += dt
+            } else if (p.cop) {
+                p.vx = 0; p.vy = 0
+            } else {
+                p.t -= dt
+                if (p.flee > 0) {
+                    p.flee -= dt
+                    const dx = p.x - ppx
+                    const dy = p.y - ppy
+                    const l = Math.sqrt(dx * dx + dy * dy) + 0.01
+                    p.vx = dx / l * 40
+                    p.vy = dy / l * 40
+                } else if (p.t <= 0) {
+                    p.t = 1.5 + Math.random() * 3
+                    const d = randint(0, 3)
+                    p.vx = DIRX[d] * 13
+                    p.vy = DIRY[d] * 13
+                }
+            }
+            const nx = p.x + p.vx * dt
+            const ny = p.y + p.vy * dt
+            const civStays = !p.cop && p.flee <= 0
+            if (blocked(nx, ny, 2) || (civStays && tileAt(nx, ny) == T_ROAD)) { p.t = 0; p.vx = -p.vx; p.vy = -p.vy }
+            else { p.x = nx; p.y = ny }
+        }
+        if (near) seenT = 0
+    }
+
+    function updatePicks(dt: number) {
+        for (let i = picks.length - 1; i >= 0; i--) {
+            const k = picks[i]
+            if (k.respawn > 0) { k.respawn -= dt; continue }
+            if (k.respawn < 0) { k.t -= dt; if (k.t <= 0) { picks.removeAt(i); continue } }
+            if (car && k.kind != 0) continue
+            const ppx = playerX()
+            const ppy = playerY()
+            if (dist2(k.x, k.y, ppx, ppy) > 49) continue
+            let taken = true
+            if (k.kind == 0) { money += k.v; say("+$" + k.v, 1); OS.blip(1200, 40) }
+            else if (k.kind <= 3) {
+                const w = k.kind
+                const first = !hasW(w)
+                owned |= 1 << w
+                ammo[w] = Math.min(W_MAXAMMO[w], ammo[w] + (w == 1 ? 24 : (w == 2 ? 60 : 10)))
+                if (first || weapon == 0) weapon = w
+                say(first ? "GOT " + W_NAME[w] + "!" : W_NAME[w] + " AMMO", 1.2)
+                music.baDing.play()
+            } else if (k.kind == 4) { if (armor < 100) { armor = 100; say("BODY ARMOR", 1); music.baDing.play() } else taken = false }
+            else if (k.kind == 5) { if (hp < 100) { hp = 100; say("HEALTH", 1); music.baDing.play() } else taken = false }
+            else {
+                taken = false
+                if (control.millis() - lastSaveT > 4000) {
+                    lastSaveT = control.millis()
+                    if (heat >= 1) say("LOSE THE COPS TO SAVE", 1.5)
+                    else { OS.saveLabel = "$" + money; OS.save(false) }
+                }
+            }
+            if (taken) {
+                if (k.respawn < 0) picks.removeAt(i)
+                else k.respawn = 60
+            }
         }
     }
 
-    function takeNext() {
-        spawn(queue.shift())
-        queue.push(nextFromBag())
-        holdUsed = false
+    // ---------- main update ----------
+    function updateDayNight() {
+        const h = Math.idiv(gameMin, 60) % 24
+        const ph = h >= 20 || h < 5 ? 2 : (h >= 17 ? 1 : (h < 8 ? 3 : 0))
+        if (ph != palPhase) {
+            palPhase = ph
+            OS.palette(pals[ph])
+        }
     }
 
-    function grounded(): boolean {
-        return !fits(cur, rot, cx, cy + 1)
+    function update() {
+        const dt = clock.tick(0.05)
+        if (shake > 0) shake -= dt
+        for (const p of parts) {
+            if (p.life <= 0) continue
+            p.life -= dt
+            p.x += p.vx * dt
+            p.y += p.vy * dt
+        }
+        if (state != 0) {
+            stateT -= dt
+            if (stateT <= 0) respawn()
+            return
+        }
+        gameMin += dt              // 1 real second = 1 game minute
+        if (gameMin >= 24 * 60) gameMin -= 24 * 60
+        updateDayNight()
+
+        let ix = 0
+        let iy = 0
+        if (controller.left.isPressed()) ix -= 1
+        if (controller.right.isPressed()) ix += 1
+        if (controller.up.isPressed()) iy -= 1
+        if (controller.down.isPressed()) iy += 1
+        fireCd -= dt
+        const bNow = controller.B.isPressed()
+
+        if (car) {
+            let throttle = 0
+            let steer = 0
+            const hand = bNow && Math.abs(car.spd) > 18
+            if (direct) {
+                if (ix != 0 || iy != 0) {
+                    const want = Math.atan2(iy, ix)
+                    const diff = angDiff(car.ang, want)
+                    if (Math.abs(diff) > 2.3 && car.spd < 30) {
+                        // pressing the opposite way: reverse, keeping the tail pointed where you push
+                        throttle = -1
+                        steer = -Math.max(-1, Math.min(1, angDiff(car.ang, want + Math.PI) * 2.5))
+                    } else {
+                        throttle = Math.abs(diff) > 1.6 ? 0.35 : 1
+                        steer = Math.max(-1, Math.min(1, diff * 2.5))
+                    }
+                }
+            } else {
+                throttle = -iy
+                steer = ix
+            }
+            drive(car, throttle, steer, hand, dt)
+            if (controller.A.isPressed() && fireCd <= 0) {
+                if (weapon > 0 && ammo[weapon] > 0) attack(car.x + Math.cos(car.ang) * 7, car.y + Math.sin(car.ang) * 7, Math.cos(car.ang), Math.sin(car.ang))
+                else { fireCd = 1; say("NO GUN FOR A DRIVE-BY", 1) }
+            }
+        } else {
+            if (ix != 0 || iy != 0) {
+                const inv = ix != 0 && iy != 0 ? 0.7071 : 1
+                fx = ix * inv
+                fy = iy * inv
+                const nx = px + fx * 44 * dt
+                const ny = py + fy * 44 * dt
+                if (!blocked(nx, py, 2)) px = nx
+                if (!blocked(px, ny, 2)) py = ny
+                walkT += dt
+            }
+            if (controller.A.isPressed() && fireCd <= 0) attack(px + fx * 4, py + fy * 4, fx, fy)
+            // B: tap = take the nearest car, hold = swap weapon
+            if (bNow) {
+                bHeld += dt
+                if (!bDone && bHeld > 0.35) { bDone = true; cycleWeapon() }
+            } else {
+                if (bHeld > 0 && !bDone) enterCar()
+                bHeld = 0
+                bDone = false
+            }
+        }
+
+        for (const c of cars) {
+            if (c.dead || c == car) continue
+            if (c.driver == 1) civDrive(c, dt)
+            else if (c.driver == 3) { if (heat >= 1) copDrive(c, dt); else drive(c, 0, 0, false, dt) }
+            else drive(c, 0, 0, false, dt)
+        }
+        collideCars()
+        updatePeds(dt)
+        updatePicks(dt)
+
+        // wanted level: stars only drop while no officer can see you
+        seenT += dt
+        for (const c of cars) if (c.driver == 3 && dist2(c.x, c.y, playerX(), playerY()) < 110 * 110) seenT = 0
+        if (heat >= 1 && seenT > 7) { heat = Math.floor(heat) - 1 + 0.5; seenT = 0; OS.blip(500, 60) }
+        if (heat < 1) heat = Math.max(0, heat - dt * 0.05)
+        if (heat < 1 || car) bustT = Math.max(0, bustT - dt)
+        if (bustT > 1.2) endRun(2)
+
+        flowT -= dt
+        if (flowT <= 0 && heat >= 1) { flowT = 0.35; buildFlow() }
+        population(dt)
+
+        // delivery mission
+        if (car && dist2(car.x, car.y, goalX, goalY) < 14 * 14) {
+            if (heat >= 1) { if (msgT <= 0) say("LOSE THE COPS FIRST!", 1.5) }
+            else {
+                deliveries++
+                const pay = 150 + Math.floor(car.hp) * 3 + deliveries * 25
+                money += pay
+                say("DELIVERED +$" + pay, 2)
+                music.powerUp.play()
+                const i = cars.indexOf(car)
+                if (i >= 0) cars.removeAt(i)
+                px = goalX; py = goalY - 10; car = null
+                OS.submitScore(6, money)
+                newGoal()
+            }
+        }
+        if (car && car.dead) car = null
+        if (msgT > 0) msgT -= dt
+        if (carNameT > 0) carNameT -= dt
+        if (starFlash > 0) starFlash -= dt
+        if (tracerT > 0) tracerT -= dt
+        if (hurtT > 0) hurtT -= dt
+
+        // camera leads the car (more at speed, so you see traffic coming)
+        let cx = playerX() - 80
+        let cy = playerY() - 62
+        if (car) { cx += car.vx * 0.3; cy += car.vy * 0.25 }
+        camX += (cx - camX) * Math.min(1, dt * 5)
+        camY += (cy - camY) * Math.min(1, dt * 5)
+        camX = Math.max(0, Math.min(WPX - 160, camX))
+        camY = Math.max(0, Math.min(WPX - 120, camY))
     }
 
-    function touched() {
-        if (grounded() && lockMoves < 15) { lockT = 0; lockMoves++ }
+    function enterCar() {
+        let bestC: Car = null
+        let bd = 14 * 14
+        for (const c of cars) {
+            if (c.dead) continue
+            const d = dist2(c.x, c.y, px, py)
+            if (d < bd) { bd = d; bestC = c }
+        }
+        if (!bestC) return
+        if (bestC.driver == 1 || bestC.driver == 3) {
+            const out = new Ped(bestC.x, bestC.y + 7, bestC.driver == 3, bestC.driver == 3 ? 5 : randint(0, 4))
+            out.flee = 4
+            peds.push(out)
+            addHeat(bestC.driver == 3 ? 1.5 : 0.5)
+        }
+        bestC.driver = 2
+        bestC.nextDir = -1
+        bestC.vx = Math.cos(bestC.ang) * bestC.spd
+        bestC.vy = Math.sin(bestC.ang) * bestC.spd
+        car = bestC
+        carName = CAR_NAMES[bestC.col]
+        carNameT = 2.5
+        OS.blip(600, 50)
     }
 
-    function tryMove(dx: number): boolean {
-        if (fits(cur, rot, cx + dx, cy)) { cx += dx; touched(); return true }
-        return false
-    }
-
-    function rotate(dir: number) {
-        if (cur == 1) return
-        const nr = (rot + dir + 4) % 4
-        for (let k = 0; k < 16; k += 2) {
-            const kx = OS.rd(KICKS, k)
-            if (fits(cur, nr, cx + kx, cy + OS.rd(KICKS, k + 1))) {
-                cx += kx
-                cy += OS.rd(KICKS, k + 1)
-                rot = nr
-                touched()
-                OS.blip(700, 20)
+    function onB() {
+        if (state != 0 || !car) return
+        if (Math.abs(car.spd) > 18) return
+        const offs = [-10, 10]
+        for (const o of offs) {
+            const ex = car.x + Math.cos(car.ang + Math.PI / 2) * o
+            const ey = car.y + Math.sin(car.ang + Math.PI / 2) * o
+            if (!blocked(ex, ey, 2)) {
+                px = ex; py = ey; car.driver = 0; car.spd = 0; car.vx = 0; car.vy = 0; car = null
+                bHeld = 0; bDone = true
+                OS.blip(300, 40)
                 return
             }
         }
     }
 
-    function lockPiece() {
-        const xs = ROTX[cur * 4 + rot]
-        const ys = ROTY[cur * 4 + rot]
-        let above = false
-        for (let k = 0; k < 4; k++) {
-            const by = cy + ys[k]
-            if (by < 0) { above = true; continue }
-            board[by * BW + cx + xs[k]] = cur + 1
+    // ---------- render ----------
+    function weaponIcon(t: Image, w: number, x: number, y: number) {
+        if (w == 0) { t.fillRect(x + 4, y + 5, 7, 6, 13); t.fillRect(x + 4, y + 5, 7, 1, 1); t.fillRect(x + 5, y + 11, 5, 2, 13) }
+        else if (w == 1) { t.fillRect(x + 2, y + 5, 11, 3, 12); t.fillRect(x + 9, y + 8, 3, 5, 11) }
+        else if (w == 2) { t.fillRect(x + 1, y + 5, 13, 3, 12); t.fillRect(x + 7, y + 8, 3, 5, 11); t.fillRect(x + 3, y + 8, 2, 3, 11) }
+        else { t.fillRect(x, y + 6, 14, 2, 12); t.fillRect(x + 9, y + 8, 5, 3, 14); t.fillRect(x + 4, y + 8, 3, 2, 11) }
+    }
+
+    let clkMin = -1
+    let clkStr = ""
+    let monVal = -1
+    let monStr = ""
+    function drawHud(t: Image) {
+        // Vice City corner: clock + weapon circle, health, armor, money, stars
+        const gm = Math.floor(gameMin)
+        if (gm != clkMin) {
+            clkMin = gm
+            const h = Math.idiv(gm, 60)
+            const mm = gm % 60
+            clkStr = (h < 10 ? "0" : "") + h + ":" + (mm < 10 ? "0" : "") + mm
         }
-        if (above) {
-            over = true
-            isNew = OS.submitScore(4, score)
-            best = OS.hiScore(4)
-            music.wawawawaa.play()
-            return
+        OS.shadow(t, clkStr, 104, 3, 1, 15, image.font8)
+        t.fillCircle(147, 10, 10, 15)
+        t.drawCircle(147, 10, 10, 5)
+        weaponIcon(t, weapon, 140, 2)
+        if (weapon > 0) {
+            const a = "" + ammo[weapon]
+            t.print(a, 147 - a.length * 3, 14, 1, image.font5)
         }
-        clearRows = []
-        for (let y = 0; y < BH; y++) {
-            let full = true
-            for (let x = 0; x < BW; x++) if (!board[y * BW + x]) { full = false; break }
-            if (full) clearRows.push(y)
+        t.drawTransparentImage(heart, 104, 14)
+        OS.shadow(t, "" + hp, 113, 14, 13, 15, image.font5)
+        if (armor > 0) OS.shadow(t, "" + armor, 113, 21, 6, 15, image.font5)
+        if (money != monVal) {
+            monVal = money
+            let ms = "" + money
+            while (ms.length < 7) ms = "0" + ms
+            monStr = "$" + ms
         }
-        if (clearRows.length > 0) {
-            const n = clearRows.length
-            combo++
-            score += [0, 100, 300, 500, 800][n] * level + Math.max(0, combo) * 50 * level
-            lines += n
-            level = Math.idiv(lines, 10) + 1
-            clearT = 0.28
-            msg = ["", "SINGLE", "DOUBLE", "TRIPLE", "QUAD!"][n]
-            if (combo > 0) msg = msg + " x" + (combo + 1)
-            msgT = 1.2
-            if (n == 4) music.powerUp.play()
-            else music.baDing.play()
+        OS.shadow(t, monStr, 108, 27, 7, 15, image.font8)
+        const stars = Math.floor(heat)
+        const blink = starFlash > 0 && Math.floor(starFlash * 8) % 2 == 0
+        for (let i = 0; i < 5; i++) t.drawTransparentImage(i < stars && !blink ? starOn : starOff, 117 + i * 8, 38)
+        // radar
+        if (radarOn) {
+            const rx = 3
+            const ry = 75
+            t.fillCircle(rx + 21, ry + 21, 22, 15)
+            t.drawTransparentImage(radar, rx, ry)
+            t.drawCircle(rx + 21, ry + 21, 22, 5)
+            t.print("N", rx + 19, ry - 6, 1, image.font5)
+            const f = Math.floor(control.millis() / 200) % 2
+            t.fillRect(rx + Math.floor(goalX / TS) - 1, ry + Math.floor(goalY / TS) - 1, 3, 3, f ? 13 : 1)
+            t.fillRect(rx + Math.floor(saveX / TS), ry + Math.floor(saveY / TS), 2, 2, 7)
+            for (const c of cars) if (c.driver == 3 && !c.dead) t.setPixel(rx + Math.floor(c.x / TS), ry + Math.floor(c.y / TS), f ? 2 : 6)
+            t.fillRect(rx + Math.floor(playerX() / TS) - 1, ry + Math.floor(playerY() / TS) - 1, 3, 3, 1)
+            t.setPixel(rx + Math.floor(playerX() / TS), ry + Math.floor(playerY() / TS), 4)
         } else {
-            combo = -1
-            OS.blip(180, 30)
-            takeNext()
+            OS.bar(t, 2, 112, 42, 6, hp / 100, hp > 30 ? 13 : 2, 3, 15)
+        }
+        if (car) {
+            t.fillRect(118, 112, 40, 7, 15)
+            OS.bar(t, 119, 113, 14, 5, Math.max(0, car.hp) / (car.col == 5 ? 140 : 100), 12, 11, 15)
+            t.print(Math.floor(Math.abs(car.spd) * 1.5) + "", 136, 113, 1, image.font5)
+        }
+        if (carNameT > 0) {
+            const c = carNameT < 0.5 && Math.floor(carNameT * 10) % 2 == 0 ? 6 : 5
+            OS.shadow(t, carName, 156 - carName.length * 6, 101, c, 15, image.font5)
         }
     }
 
-    function finishClear() {
-        let dst = BH - 1
-        for (let y = BH - 1; y >= 0; y--) {
-            if (clearRows.indexOf(y) >= 0) continue
-            if (dst != y) for (let x = 0; x < BW; x++) board[dst * BW + x] = board[y * BW + x]
-            dst--
+    function render(t: Image) {
+        const sx = shake > 0 ? randint(-2, 2) : 0
+        const cx = Math.floor(camX) + sx
+        const cy = Math.floor(camY)
+        const tx0 = Math.max(0, cx >> 3)
+        const ty0 = Math.max(0, cy >> 3)
+        for (let ty = ty0; ty <= ty0 + 15 && ty < MH; ty++)
+            for (let tx = tx0; tx <= tx0 + 20 && tx < MW; tx++)
+                t.drawImage(tileImgs[vis[ty * MW + tx]], tx * TS - cx, ty * TS - cy)
+
+        // garage marker (pink, pulsing)
+        const gx = goalX - cx
+        const gy = goalY - cy
+        const pulse = Math.floor(control.millis() / 200) % 2
+        t.drawRect(gx - 7 - pulse, gy - 7 - pulse, 14 + pulse * 2, 14 + pulse * 2, 13)
+        t.drawRect(gx - 5, gy - 5, 10, 10, 1)
+
+        // pickups (bobbing)
+        const bob = Math.floor(control.millis() / 250) % 2
+        for (const k of picks) {
+            if (k.respawn > 0) continue
+            const x = Math.floor(k.x) - cx
+            const y = Math.floor(k.y) - cy
+            if (x < -8 || y < -8 || x > 168 || y > 128) continue
+            const im = pickImgs[k.kind]
+            if (k.kind != 0) t.fillRect(x - 4, y + 3, 8, 1, 15)
+            t.drawTransparentImage(im, x - (im.width >> 1), y - (im.height >> 1) - (k.kind != 0 ? bob : 0))
         }
-        for (let y = dst; y >= 0; y--) for (let x = 0; x < BW; x++) board[y * BW + x] = 0
-        clearRows = []
-        takeNext()
+
+        for (const p of peds) {
+            const x = Math.floor(p.x) - cx - 3
+            const y = Math.floor(p.y) - cy - 3
+            if (x < -8 || y < -8 || x > 160 || y > 120) continue
+            if (!p.alive) t.drawTransparentImage(deadImg, x, y + 1)
+            else t.drawTransparentImage(pedImgs[p.col * 2 + (Math.floor(p.anim * 5) % 2)], x, y)
+        }
+        for (const c of cars) {
+            const x = Math.floor(c.x) - cx - 6
+            const y = Math.floor(c.y) - cy - 6
+            if (x < -12 || y < -12 || x > 160 || y > 120) continue
+            if (c.dead) {
+                t.drawTransparentImage(wreckImg, x, y)
+                if (Math.random() < 0.3) t.setPixel(x + randint(3, 8), y + randint(0, 4), 11)
+                continue
+            }
+            let k = Math.round(c.ang / (Math.PI / 8)) % 16
+            if (k < 0) k += 16
+            t.drawTransparentImage(shadowImgs[k], x + 1, y + 2)
+            t.drawTransparentImage(carImgs[c.col * 16 + k], x, y)
+            if (c.driver == 3 && heat >= 1) {
+                const f = Math.floor(control.millis() / 120) % 2
+                t.setPixel(x + 5, y + 6, f == 0 ? 2 : 6)
+                t.setPixel(x + 6, y + 5, f == 0 ? 6 : 2)
+            }
+            if (c == car && pulse) {                    // your car is always marked
+                t.fillRect(x + 4, y - 4, 5, 1, 4)
+                t.fillRect(x + 5, y - 3, 3, 1, 4)
+                t.setPixel(x + 6, y - 2, 4)
+            }
+            if (palPhase == 2 && (c.driver == 1 || c == car)) {        // headlights at night
+                const hx = x + 6 + Math.round(Math.cos(c.ang) * 9)
+                const hy = y + 6 + Math.round(Math.sin(c.ang) * 9)
+                t.fillCircle(hx, hy, 2, 4)
+            }
+        }
+        for (const p of parts) if (p.life > 0) t.setPixel(Math.floor(p.x) - cx, Math.floor(p.y) - cy, p.c)
+        if (!car && state == 0) {
+            const x = Math.floor(px) - cx
+            const y = Math.floor(py) - cy
+            t.fillRect(x - 3, y + 3, 6, 1, 15)
+            if (!(hurtT > 0 && Math.floor(hurtT * 30) % 2 == 0)) t.drawTransparentImage(pedImgs[12 + (Math.floor(walkT * 6) % 2)], x - 3, y - 3)
+            // the gun you hold is drawn in your hand (none for fists)
+            if (weapon > 0) {
+                const len = weapon == 3 ? 6 : (weapon == 2 ? 5 : 4)
+                const gc = weapon == 3 ? 14 : 15
+                t.drawLine(x + Math.round(fx * 2), y + Math.round(fy * 2), x + Math.round(fx * len), y + Math.round(fy * len), gc)
+                if (weapon == 2) t.setPixel(x + Math.round(fx * 3 - fy), y + Math.round(fy * 3 + fx), 15)
+            } else t.fillRect(x + Math.round(fx * 3), y + Math.round(fy * 3), 2, 2, 13)
+            // player marker so you never lose yourself in a crowd
+            if (pulse) { t.setPixel(x, y - 6, 4); t.fillRect(x - 1, y - 8, 3, 1, 4) }
+        }
+        if (tracerT > 0) {
+            for (let k = 0; k < trN; k++)
+                t.drawLine(Math.floor(trX) - cx, Math.floor(trY) - cy, Math.floor(trXs[k]) - cx, Math.floor(trYs[k]) - cy, 4)
+        }
+        // arrow to the garage when it is off screen
+        if (gx < 0 || gy < 0 || gx > 160 || gy > 120) {
+            const a = Math.atan2(gy - 60, gx - 80)
+            const ax = 80 + Math.cos(a) * 60
+            const ay = 60 + Math.sin(a) * 42
+            const ux = Math.cos(a)
+            const uy = Math.sin(a)
+            t.drawLine(ax, ay, ax - ux * 7 - uy * 4, ay - uy * 7 + ux * 4, 13)
+            t.drawLine(ax, ay, ax - ux * 7 + uy * 4, ay - uy * 7 - ux * 4, 13)
+            t.drawLine(ax - ux * 7 - uy * 4, ay - uy * 7 + ux * 4, ax - ux * 7 + uy * 4, ay - uy * 7 - ux * 4, 13)
+        }
+        drawHud(t)
+        if (msgT > 0) OS.shadow(t, msg, 80 - msg.length * 3, 52, 5, 15, image.font5)
+        else if (!car && state == 0) {
+            for (const c of cars) if (!c.dead && dist2(c.x, c.y, px, py) < 196) { OS.shadow(t, "TAP B: TAKE CAR", 35, 52, 4, 15, image.font5); break }
+        }
+        if (state != 0) {
+            t.fillRect(0, 46, 160, 28, 15)
+            OS.center(t, state == 1 ? "WASTED" : "BUSTED", 50, state == 1 ? 2 : 6, image.font8)
+            OS.center(t, state == 1 ? "HOSPITAL FEE 15%" : "GUNS TAKEN, BRIBE 30%", 62, 1, image.font5)
+        }
     }
 
-    function gravity(): number {
-        const l = Math.min(level, 15)
-        return Math.pow(0.8 - (l - 1) * 0.007, l - 1)
+    export function start() {
+        OS.palette(PAL)
+        OS.noCombo()
+        scene.setBackgroundColor(15)
+        buildArt()
+        const st = OS.loadState()
+        seed = st ? st[0] : randint(1, 99999)
+        buildCity()
+        placePickups()
+        if (st && st.length >= 11) {
+            money = st[1]; hp = st[2]; armor = st[3]; owned = st[4]
+            ammo = [0, st[5], st[6], st[7]]
+            deliveries = st[8]; gameMin = st[9]; weapon = st[10]
+        }
+        px = saveX + 10
+        py = saveY + 6
+        camX = px - 80
+        camY = py - 64
+        best = OS.hiScore(6)
+        direct = !(settings.exists("gh_st") && settings.readNumber("gh_st") == 1)
+        radarOn = !(settings.exists("gh_rd") && settings.readNumber("gh_rd") == 1)
+        OS.option(function () { return direct ? "STEER: DIRECT" : "STEER: TANK" }, function () {
+            direct = !direct
+            settings.writeNumber("gh_st", direct ? 0 : 1)
+        })
+        OS.option(function () { return radarOn ? "RADAR: ON" : "RADAR: OFF" }, function () {
+            radarOn = !radarOn
+            settings.writeNumber("gh_rd", radarOn ? 0 : 1)
+        })
+        OS.onSave(function () {
+            if (heat >= 1) return null
+            OS.saveLabel = "$" + money
+            return stateArr()
+        })
+        newGoal()
+        say(st ? "WELCOME BACK" : "STEAL A CAR > PINK GARAGE", 4)
+        for (let i = 0; i < 6; i++) {
+            const c = laneSpot(30, 200)
+            if (c) { c.col = randint(0, 4); cars.push(c) }
+        }
+        cars.push(new Car(spawnX, 23 * TS + 4, 2, 1, 0))     // a parked car by the start
+        updateDayNight()
+        clock = new OS.Clock()
+        controller.B.onEvent(ControllerButtonEvent.Pressed, onB)
+        game.onUpdate(update)
+        scene.createRenderable(0, function (t: Image, c: scene.Camera) { render(t) })
     }
 
-    function newGame() {
-        board.fill(0)
-        bag = []
-        queue = [nextFromBag(), nextFromBag(), nextFromBag()]
-        hold = -1
+    export function icon(): Image {
+        const m = image.create(24, 24)
+        m.fill(3)
+        m.fillRect(0, 0, 24, 6, 10)
+        m.fillRect(0, 6, 24, 6, 4)
+        m.fillRect(0, 12, 24, 12, 3)
+        m.fillCircle(12, 13, 6, 5)
+        m.fillRect(0, 17, 24, 7, 15)
+        m.fillRect(3, 4, 1, 14, 14); m.fillRect(1, 3, 5, 2, 7); m.fillRect(0, 4, 2, 1, 7); m.fillRect(5, 4, 2, 1, 7)
+        m.fillRect(9, 18, 10, 4, 3); m.fillRect(11, 17, 6, 2, 3); m.fillRect(12, 18, 4, 1, 9)
+        m.setPixel(18, 19, 5); m.setPixel(9, 19, 2)
+        m.fillRect(17, 2, 2, 2, 1); m.fillRect(20, 3, 2, 2, 1)
+        return m
+    }
+
+    OS.register(6, "CITY HEIST", "Vice-style open world", "CRIME", start, icon,
+        "D-PAD=WALK / DRIVE;CAR=STEERS TO D-PAD;OPPOSITE=REVERSE;A=SHOOT / PUNCH;TAP B=ENTER CAR;B (SLOW)=EXIT CAR;HOLD B=SWAP WEAPON;DRIVE+B=HANDBRAKE;GARAGE=DELIVER CAR;STARS=LOSE THE COPS;CASSETTE=SAVE GAME;MENU=STEER, RADAR")
+}
+
+// ============================================================
+//  GAME 2: NITRO RUN - pseudo-3D arcade racer, 4 tracks, 4 cars
+//   SELECT  Up/Down pick TRACK or CAR row, Left/Right change, A race
+//   RACE    Left/Right steer, A gas, B brake, Up NITRO (meter)
+//   Reach checkpoints before the timer runs out. Close passes and
+//   checkpoints refill nitro. Reach 5 checkpoints to unlock the next
+//   track. Cars ahead show tail lights, a warning chevron when close,
+//   and a dot on the lane radar (right edge).
+//
+//  Tech: scanline road renderer (one fillRect batch per row, curvature
+//  integrated per row), lookup tables for depth and scale, sprites are
+//  pre-scaled once at load so drawing is a single blit each.
+// ============================================================
+namespace Racer {
+    // per-track palettes: 0 - | 1 white | 2 red | 3 dark red | 4 yellow | 5 orange | 6 sky light | 7 sky
+    // 8 ground light | 9 ground dark | 10 road | 11 road dark | 12 far hills | 13 near hills | 14 accent | 15 black
+    const PALS = [
+        hex`000000ffffffe02020801010ffe040ff9020a0d8ff5090e050b030307a206a6a724a4a526a5088202850d8c080101018`,
+        hex`000000ffffffe02020801010ffe040ff9020ffd890f09040e0b060c08a407070705858589a5030703020309a30101018`,
+        hex`000000ffffffff3060801030ffe040ff902030286010083030304020203050506038384828285018183840e0ff101018`,
+        hex`000000ffffffe02020801010ffe040ff9020d0e0f090a8c8f0f4ffc8d0e06a6a724a4a528090a8506078205030101018`
+    ]
+    const TNAME = ["SUNSET COAST", "DESERT DUNES", "NEON CITY", "ALPINE PASS"]
+    const CNAME = ["VIPER", "BOLT", "BRUISER", "GHOST"]
+    // car stats: top speed, acceleration, grip, toughness (0..1 crash slow-down kept)
+    const C_TOP = [32, 36, 30, 34]
+    const C_ACC = [16, 13, 18, 15]
+    const C_GRIP = [2.1, 1.8, 2.3, 2.6]
+    const C_TOUGH = [0.5, 0.4, 0.75, 0.5]
+    const C_BODY = [2, 4, 7, 1]
+    const C_DARK = [3, 5, 13, 12]
+
+    const W = 160
+    const H = 120
+    const HOR = 52              // horizon row
+    const NSEG = 640            // track length in segments (one lap)
+    const DEPTH = 60
+    const DRAW = 85             // sprite draw distance (segments) - far enough to see traffic coming
+    const ROAD_PX = 76
+    const CHECK_LEN = 220
+    const NCARS = 11
+    const SIZES = hex`05000700090009000c000f00130018001d002200`
+
+    const ZT: number[] = []
+    const PX: number[] = []
+    const CX: number[] = []
+    let CURV: number[] = []
+    let MT: number[] = []
+
+    class Car {
+        z: number
+        x: number
+        speed: number
+        col: number
+        laneT: number
+        tx: number
+        passed: boolean
+        constructor() {
+            this.z = 0; this.x = 0; this.speed = 0; this.col = 0; this.laneT = 0; this.tx = 0; this.passed = false
+        }
+    }
+
+    let carImgs: Image[][] = []     // [colour][size]
+    let sceneImgs: Image[] = []     // roadside sprite for this track, per size
+    let signImgs: Image[] = []
+    let playerImgs: Image[] = []    // left, centre, right
+    let bigCar: Image = null
+    let cars: Car[] = []
+
+    const LMAX = 48
+    const lDz: number[] = []
+    const lX: number[] = []
+    const lKind: number[] = []
+    const lRef: number[] = []
+    let lN = 0
+
+    // state
+    let track = 0
+    let carSel = 0
+    let unlocked = 1
+    let selRow = 0
+    let pos = 0
+    let speed = 0
+    let playerX = 0
+    let steerVis = 0
+    let timeLeft = 0
+    let dist = 0
+    let checks = 0
+    let nextCheck = 0
+    let crashT = 0
+    let shakeT = 0
+    let state = -1              // -1 select, 0 countdown, 1 racing, 2 over
+    let stateT = 0
+    let bgOff = 0
+    let msgT = 0
+    let msg = ""
+    let score = 0
+    let passes = 0
+    let nitro = 50
+    let boosting = false
+    let best = 0
+    let isNew = false
+    let engineT = 0
+    let last = 0
+    let built = false
+
+    // ---------- assets ----------
+    function scaleImg(src: Image, w: number): Image {
+        const h = Math.max(1, Math.idiv(src.height * w, src.width))
+        const out = image.create(w, h)
+        for (let y = 0; y < h; y++) {
+            const sy = Math.idiv(y * src.height, h)
+            for (let x = 0; x < w; x++) {
+                const c = src.getPixel(Math.idiv(x * src.width, w), sy)
+                if (c) out.setPixel(x, y, c)
+            }
+        }
+        return out
+    }
+
+    function makeCar(body: number, dark: number, tilt: number, style: number): Image {
+        const m = image.create(32, 18)
+        m.fillRect(8 + tilt, style == 0 ? 1 : 0, 16, 7, dark)      // roof
+        m.fillRect(10 + tilt, style == 0 ? 2 : 1, 12, 4, 13)       // rear window
+        m.fillRect(11 + tilt, 2, 3, 1, 6)                          // glint
+        m.fillRect(2, 6, 28, 8, body)                              // body
+        m.fillRect(2, 6, 28, 1, 1)
+        m.fillRect(2, 12, 28, 2, dark)
+        if (style == 1) { m.fillRect(1, 4, 30, 2, 15); m.fillRect(4, 5, 2, 2, 15); m.fillRect(26, 5, 2, 2, 15) }   // spoiler
+        if (style == 2) { m.fillRect(13, 6, 2, 8, 1); m.fillRect(17, 6, 2, 8, 1) }   // racing stripes
+        if (style == 3) m.fillRect(2, 9, 28, 1, 2)                 // pin stripe
+        m.fillRect(3, 8, 6, 2, 2); m.fillRect(4, 8, 4, 1, 5)        // tail lights
+        m.fillRect(23, 8, 6, 2, 2); m.fillRect(24, 8, 4, 1, 5)
+        m.fillRect(13, 9, 6, 3, 1); m.fillRect(14, 10, 4, 1, 15)    // plate
+        m.fillRect(1, 13, 30, 2, 15)                                // bumper
+        m.fillRect(1, 14, 7, 4, 15); m.fillRect(24, 14, 7, 4, 15)   // tyres
+        m.fillRect(2, 15, 5, 1, 11); m.fillRect(25, 15, 5, 1, 11)
+        return m
+    }
+
+    function makeScenery(t: number): Image {
+        const m = image.create(16, 28)
+        if (t == 0) {               // palm
+            m.drawLine(8, 27, 9, 8, 5); m.drawLine(9, 27, 10, 8, 3)
+            for (let k = 0; k < 5; k++) {
+                const a = -2.8 + k * 0.7
+                m.drawLine(9, 8, 9 + Math.round(Math.cos(a) * 8), 8 + Math.round(Math.sin(a) * 4) + 3, 9)
+                m.drawLine(9, 7, 9 + Math.round(Math.cos(a) * 7), 7 + Math.round(Math.sin(a) * 4) + 3, 8)
+            }
+        } else if (t == 1) {        // cactus
+            m.fillRect(6, 6, 4, 22, 14); m.fillRect(7, 6, 1, 22, 1)
+            m.fillRect(1, 12, 4, 3, 14); m.fillRect(1, 7, 3, 6, 14)
+            m.fillRect(11, 15, 4, 3, 14); m.fillRect(12, 9, 3, 7, 14)
+        } else if (t == 2) {        // street lamp
+            m.fillRect(7, 4, 2, 24, 12)
+            m.fillRect(2, 3, 8, 2, 12)
+            m.fillRect(1, 5, 4, 2, 4); m.fillRect(0, 7, 6, 1, 14)
+        } else {                    // snowy pine
+            for (let k = 0; k < 4; k++) {
+                const y = 2 + k * 6
+                const w = 3 + k * 2
+                m.fillRect(8 - w, y + 4, w * 2, 3, 14)
+                m.fillRect(8 - w + 2, y + 2, w * 2 - 4, 2, 14)
+                m.fillRect(8 - w + 2, y + 2, w * 2 - 4, 1, 1)
+            }
+            m.fillRect(7, 24, 2, 4, 3)
+        }
+        return m
+    }
+
+    function makeSign(): Image {
+        const m = image.create(16, 20)
+        m.fillRect(7, 8, 2, 12, 10)
+        m.fillRect(0, 0, 16, 9, 4)
+        m.drawRect(0, 0, 16, 9, 15)
+        for (let k = 0; k < 3; k++) {
+            m.drawLine(4 + k * 4, 2, 6 + k * 4, 4, 15)
+            m.drawLine(6 + k * 4, 4, 4 + k * 4, 6, 15)
+        }
+        return m
+    }
+
+    function buildStatic() {
+        for (let y = 0; y < H; y++) {
+            if (y <= HOR) { ZT.push(0); PX.push(0); CX.push(80); continue }
+            ZT.push(DEPTH / (y - HOR))
+            PX.push(0)
+            CX.push(80)
+        }
+        const zb = ZT[H - 1]
+        for (let y = HOR + 1; y < H; y++) PX[y] = ROAD_PX * zb / ZT[y]
+        // traffic: bright bodies so they stand out from the road and sky
+        const bodies = [4, 1, 5, 2]
+        const darks = [5, 12, 3, 3]
+        carImgs = []
+        for (let c = 0; c < bodies.length; c++) {
+            const base = makeCar(bodies[c], darks[c], 0, c)
+            const row: Image[] = []
+            for (let s = 0; s < 10; s++) row.push(scaleImg(base, OS.rd(SIZES, s)))
+            carImgs.push(row)
+        }
+        const sign = makeSign()
+        signImgs = []
+        for (let s = 0; s < 10; s++) signImgs.push(scaleImg(sign, OS.rd(SIZES, s)))
+        for (let i = 0; i < LMAX; i++) { lDz.push(0); lX.push(0); lKind.push(0); lRef.push(0) }
+        sizeLut = control.createBuffer(41)
+        for (let w = 0; w <= 40; w++) {
+            let k = 9
+            for (let s = 0; s < 10; s++) if (OS.rd(SIZES, s) >= w) { k = s; break }
+            sizeLut[w] = k
+        }
+        built = true
+    }
+
+    function buildTrackArt() {
+        const sc = makeScenery(track)
+        sceneImgs = []
+        for (let s = 0; s < 10; s++) sceneImgs.push(scaleImg(sc, OS.rd(SIZES, s)))
+        const b = C_BODY[carSel]
+        const d = C_DARK[carSel]
+        playerImgs = [makeCar(b, d, -1, carSel), makeCar(b, d, 0, carSel), makeCar(b, d, 1, carSel)]
+        bigCar = playerImgs[1].doubled()
+        // far scenery heights: hills, mesas, skyline, peaks
+        MT = []
+        for (let i = 0; i < 256; i++) {
+            const a = i * 6.2832 / 256
+            let h = Math.floor(12 + 6 * Math.sin(a * 3) + 4 * Math.sin(a * 7 + 1) + 2 * Math.sin(a * 17 + 2))
+            if (track == 1) h = h > 14 ? 18 : 8                          // flat-topped mesas
+            else if (track == 2) h = 8 + ((Math.idiv(i, 6) * 37) % 17)    // city blocks
+            else if (track == 3) h = Math.floor(10 + 10 * Math.abs(Math.sin(a * 5)) + 4 * Math.sin(a * 11))
+            MT.push(h)
+        }
+    }
+
+    function buildTrack() {
+        // each track has its own curve character, always the same layout
+        let sd = track * 7919 + 13
+        CURV = []
+        let i = 0
+        const sharp = [0.03, 0.022, 0.045, 0.05][track]
+        while (i < NSEG) {
+            sd = (sd * 1103515245 + 12345) & 0x7fffffff
+            const r1 = (sd >> 8) / 8388608
+            sd = (sd * 1103515245 + 12345) & 0x7fffffff
+            const r2 = (sd >> 8) / 8388608
+            const len = 24 + Math.floor(r1 * 40)
+            const k = Math.floor(r2 * 10)
+            const dir = (sd & 256) ? -1 : 1
+            let c = 0
+            if (k < 3) c = 0
+            else if (k < 7) c = dir * (0.015 + r1 * 0.02)
+            else c = dir * (sharp + r2 * 0.015)
+            for (let j = 0; j < len && i < NSEG; j++) {
+                const e = Math.min(1, Math.min(j, len - j) / 10)
+                CURV.push(c * e)
+                i++
+            }
+        }
+        for (let j = 0; j < 40; j++) CURV[j] = 0
+    }
+
+    function race() {
+        OS.palette(PALS[track])
+        buildTrackArt()
+        buildTrack()
+        pos = 0
+        speed = 0
+        playerX = 0
+        timeLeft = 45
+        dist = 0
+        checks = 0
+        nextCheck = CHECK_LEN
+        crashT = 0
+        shakeT = 0
+        state = 0
+        stateT = 3
+        bgOff = 0
+        msgT = 0
         score = 0
-        lines = 0
-        level = 1
-        combo = -1
-        over = false
+        passes = 0
+        nitro = 50
         isNew = false
-        clearRows = []
-        best = OS.hiScore(4)
-        takeNext()
+        cars = []
+        for (let i = 0; i < NCARS; i++) {
+            const c = new Car()
+            c.z = 40 + i * (NSEG / NCARS)
+            c.x = [-0.6, 0, 0.6][randint(0, 2)]
+            c.tx = c.x
+            c.speed = 11 + Math.random() * 10 + track * 1.5
+            c.col = randint(0, 3)
+            c.laneT = 2 + Math.random() * 4
+            cars.push(c)
+        }
+        best = trackBest(track)
     }
 
+    function trackBest(t: number): number {
+        const k = "nr_b" + t
+        return settings.exists(k) ? settings.readNumber(k) : 0
+    }
+
+    function toSelect() {
+        state = -1
+        OS.palette(PALS[track])
+        buildTrackArt()
+    }
+
+    function segAt(z: number): number {
+        let s = Math.floor(z) % NSEG
+        if (s < 0) s += NSEG
+        return s
+    }
+
+    let sizeLut: Buffer = null
+    function sizeIndex(w: number): number {
+        const i = Math.ceil(w)
+        return i < 0 ? 0 : (i > 40 ? 9 : sizeLut[i])
+    }
+
+    // ---------- update ----------
     function update() {
         const now = control.millis()
         const dt = Math.max(0, Math.min(0.05, (now - last) / 1000))
         last = now
-        if (msgT > 0) msgT -= dt
-        if (over) return
-        if (clearRows.length > 0) {
-            clearT -= dt
-            if (clearT <= 0) finishClear()
-            return
+        if (state == -1) { bgOff += dt * 20; return }
+
+        const TOP = C_TOP[carSel]
+        if (state == 2) {
+            speed = Math.max(0, speed - 30 * dt)
+        } else if (state == 0) {
+            stateT -= dt
+            const before = Math.ceil(stateT + dt)
+            if (Math.ceil(stateT) != before && stateT > 0) OS.blip(440, 120)
+            if (stateT <= 0) { state = 1; msg = "GO!"; msgT = 0.8; OS.blip(880, 250) }
         }
 
-        // auto-repeat shifting
-        let dir = 0
-        if (controller.left.isPressed()) dir = -1
-        else if (controller.right.isPressed()) dir = 1
-        if (dir != dasDir) {
-            dasDir = dir
-            dasT = 0
-            if (dir != 0) tryMove(dir)
-        } else if (dir != 0) {
-            dasT += dt
-            while (dasT >= DAS) {
-                if (!tryMove(dir)) { dasT = DAS; break }
-                dasT -= ARR
+        let steer = 0
+        if (controller.left.isPressed()) steer -= 1
+        if (controller.right.isPressed()) steer += 1
+        const gas = state == 1 && controller.A.isPressed()
+        const brake = state == 1 && (controller.B.isPressed() || controller.down.isPressed())
+        boosting = state == 1 && controller.up.isPressed() && nitro > 0 && crashT <= 0
+        if (boosting) nitro = Math.max(0, nitro - 35 * dt)
+        else if (state == 1) nitro = Math.min(100, nitro + 2 * dt)
+
+        const offroad = Math.abs(playerX) > 1.05
+        let top = offroad ? TOP * 0.35 : TOP
+        if (boosting) top *= 1.4
+        if (crashT > 0) crashT -= dt
+        const acc = C_ACC[carSel] * (boosting ? 1.8 : 1)
+        if ((gas || boosting) && crashT <= 0) speed += (speed < top ? acc : -20) * dt
+        else if (brake) speed -= 36 * dt
+        else speed -= 6 * dt
+        if (speed > top) speed -= 30 * dt
+        if (speed < 0) speed = 0
+
+        const sNorm = speed / TOP
+        if (state != 0) playerX += steer * dt * C_GRIP[carSel] * (0.25 + 0.75 * Math.min(1, sNorm)) * (speed > 0.5 ? 1 : 0)
+        const curHere = CURV[segAt(pos + 1)]
+        playerX -= curHere * speed * speed * 0.012 * dt
+        if (playerX < -2.2) playerX = -2.2
+        if (playerX > 2.2) playerX = 2.2
+        steerVis += (steer - steerVis) * Math.min(1, dt * 10)
+
+        pos += speed * dt
+        if (pos >= NSEG) pos -= NSEG
+        dist += speed * dt
+        bgOff += curHere * speed * dt * 30
+        if (offroad && speed > 4) shakeT = 0.05
+
+        if (state == 1) {
+            timeLeft -= dt
+            if (dist >= nextCheck) {
+                checks++
+                const bonus = Math.max(14, 26 - checks)
+                timeLeft += bonus
+                nextCheck += CHECK_LEN
+                nitro = Math.min(100, nitro + 20)
+                msg = "CHECKPOINT +" + bonus
+                msgT = 1.5
+                music.baDing.play()
+                if (checks == 5 && track + 1 < 4 && unlocked < track + 2) {
+                    unlocked = track + 2
+                    msg = TNAME[track + 1] + " UNLOCKED!"
+                    msgT = 2.5
+                    OS.saveLabel = unlocked + " TRACKS"
+                    OS.save(true)
+                }
+            }
+            if (timeLeft <= 0) {
+                timeLeft = 0
+                state = 2
+                score = Math.floor(dist * 10) + passes * 50
+                isNew = score > trackBest(track)
+                if (isNew) settings.writeNumber("nr_b" + track, score)
+                OS.submitScore(1, score)
+                best = trackBest(track)
+                music.powerDown.play()
+            }
+        }
+        if (state != 2) score = Math.floor(dist * 10) + passes * 50
+        if (msgT > 0) msgT -= dt
+        if (shakeT > 0) shakeT -= dt
+
+        // traffic
+        for (const c of cars) {
+            c.z += c.speed * dt
+            if (c.z >= NSEG) c.z -= NSEG
+            c.laneT -= dt
+            if (c.laneT <= 0) {
+                c.laneT = 2 + Math.random() * 4
+                c.tx = [-0.6, 0, 0.6][randint(0, 2)]
+            }
+            c.x += (c.tx - c.x) * Math.min(1, dt * 1.5)
+            let dz = c.z - pos
+            if (dz < -NSEG / 2) dz += NSEG
+            if (dz > NSEG / 2) dz -= NSEG
+            if (dz > 0 && dz < 1.0 && Math.abs(c.x - playerX) < 0.42 && crashT <= 0) {
+                crashT = 0.7
+                shakeT = 0.35
+                speed = Math.min(speed, c.speed * C_TOUGH[carSel] + speed * (C_TOUGH[carSel] - 0.4))
+                c.z = pos + 1.2
+                OS.blip(110, 200)
+            }
+            // close pass bonus: nitro + points
+            if (dz > 2) c.passed = false
+            if (!c.passed && dz < 0 && dz > -1.5 && state == 1) {
+                c.passed = true
+                passes++
+                if (Math.abs(c.x - playerX) < 0.75 && crashT <= 0) { nitro = Math.min(100, nitro + 12); msg = "CLOSE PASS!"; msgT = 0.6 }
             }
         }
 
-        // gravity / soft drop
-        const soft = controller.down.isPressed()
-        const g = soft ? Math.min(gravity(), 0.03) : gravity()
-        gravT += dt
-        while (gravT >= g) {
-            gravT -= g
-            if (fits(cur, rot, cx, cy + 1)) {
-                cy++
-                if (soft) score++
-            } else { gravT = 0; break }
-        }
-        if (grounded()) {
-            lockT += dt
-            if (lockT >= LOCK) lockPiece()
+        engineT -= dt
+        if (engineT <= 0 && state == 1) {
+            engineT = 0.22
+            OS.blip(70 + Math.floor(speed * (boosting ? 9 : 7)), 60)
         }
     }
 
-    function drawPiece(t: Image, p: number, r: number, x0: number, y0: number, ghost: boolean) {
-        const xs = ROTX[p * 4 + r]
-        const ys = ROTY[p * 4 + r]
-        for (let k = 0; k < 4; k++) {
-            const by = y0 + ys[k]
-            if (by < 0) continue
-            const sx = WX + (x0 + xs[k]) * CS
-            const sy = WY + by * CS
-            if (ghost) t.drawRect(sx, sy, CS, CS, OS.rd(COLORS, p))
-            else t.drawImage(cellImg[p], sx, sy)
-        }
+    // ---------- render ----------
+    function addItem(dz: number, x: number, kind: number, ref: number) {
+        if (lN >= LMAX) return
+        lDz[lN] = dz
+        lX[lN] = x
+        lKind[lN] = kind
+        lRef[lN] = ref
+        lN++
     }
 
-    function drawMini(t: Image, p: number, x: number, y: number) {
-        const xs = ROTX[p * 4]
-        const ys = ROTY[p * 4]
-        const w = p == 0 ? 16 : (p == 1 ? 8 : 12)
-        const ox = x + ((36 - w) >> 1)
-        for (let k = 0; k < 4; k++) t.drawImage(miniImg[p], ox + xs[k] * 4, y + ys[k] * 4)
+    function drawSky(t: Image) {
+        t.fillRect(0, 0, W, 22, 7)
+        t.fillRect(0, 22, W, HOR - 22, 6)
+        const sunX = 120 - (Math.floor(bgOff * 0.3) % 200 + 200) % 200
+        if (track == 2) { if (sunX > -10) { t.fillCircle(sunX, 14, 6, 1); t.fillCircle(sunX + 3, 12, 5, 7) } }
+        else if (sunX > -10) t.fillCircle(sunX, 18, 7, track == 3 ? 1 : 4)
+        const off = Math.floor(bgOff)
+        for (let x = 0; x < W; x += 4) {
+            const h = MT[(x + off) & 255]
+            t.fillRect(x, HOR - h, 4, h + 1, 12)
+            if (track == 3 && h > 16) t.fillRect(x, HOR - h, 4, 2, 1)          // snow caps
+            if (track == 2 && ((x + off) & 7) == 0) t.setPixel(x + 1, HOR - h + 3, 4)   // lit windows
+            const h2 = MT[(x * 2 + off * 2 + 97) & 255] >> 1
+            t.fillRect(x, HOR - h2, 4, h2 + 1, 13)
+            if (track == 2 && ((x + off * 2) % 12) == 0) t.setPixel(x + 2, HOR - h2 + 2, 14)
+        }
     }
 
     function render(t: Image) {
-        t.drawImage(bg, 0, 0)
-        for (let y = 0; y < BH; y++) {
-            const flashing = clearRows.indexOf(y) >= 0
-            for (let x = 0; x < BW; x++) {
-                const v = board[y * BW + x]
-                if (!v) continue
-                if (flashing) t.fillRect(WX + x * CS, WY + y * CS, CS, CS, Math.floor(clearT * 20) % 2 == 0 ? 1 : 5)
-                else t.drawImage(cellImg[v - 1], WX + x * CS, WY + y * CS)
+        if (state == -1) { renderSelect(t); return }
+        const sk = shakeT > 0 ? randint(-1, 1) : 0
+        drawSky(t)
+
+        let wx = 0
+        let wdx = 0
+        let prevZ = 0
+        for (let y = H - 1; y > HOR; y--) {
+            const z = ZT[y]
+            const zz = pos + z
+            const si = segAt(zz)
+            const dz = z - prevZ
+            prevZ = z
+            wdx += CURV[si] * dz
+            wx += wdx * dz
+            const p = PX[y]
+            const cx = 80 + (wx - playerX) * p + sk
+            CX[y] = cx
+            const stripe = (Math.floor(zz * 0.5) & 1) == 0
+            const rum = p * 0.14 + 1
+            const l = Math.floor(cx - p)
+            const rw = Math.floor(p * 2)
+            t.fillRect(0, y, W, 1, stripe ? 8 : 9)
+            t.fillRect(Math.floor(l - rum), y, Math.floor(rum), 1, stripe ? 2 : 1)
+            t.fillRect(l + rw, y, Math.floor(rum), 1, stripe ? 2 : 1)
+            t.fillRect(l, y, rw, 1, stripe ? 10 : 11)
+            if (!stripe) {
+                const lw = Math.max(1, Math.floor(p * 0.03))
+                t.fillRect(Math.floor(cx - p / 3), y, lw, 1, track == 2 ? 14 : 1)
+                t.fillRect(Math.floor(cx + p / 3), y, lw, 1, track == 2 ? 14 : 1)
             }
         }
-        if (!over && clearRows.length == 0) {
-            let gy = cy
-            while (fits(cur, rot, cx, gy + 1)) gy++
-            if (gy != cy) drawPiece(t, cur, rot, cx, gy, true)
-            drawPiece(t, cur, rot, cx, cy, false)
+
+        lN = 0
+        const step = 6
+        for (let s = Math.ceil(pos / step) * step; s < pos + DRAW; s += step) {
+            const dz = s - pos
+            if (dz < 1) continue
+            const si = segAt(s)
+            const side = (Math.idiv(si, step) & 1) == 0 ? -1 : 1
+            const isSign = Math.abs(CURV[si]) > 0.03 && (Math.idiv(si, step) % 3 == 0)
+            addItem(dz, side * (isSign ? 1.45 : 1.8 + (si % 5) * 0.12), isSign ? 2 : 1, 0)
+            if (si % 4 == 0) addItem(dz, -side * 2.4, 1, 0)
         }
-        if (hold >= 0) drawMini(t, hold, 8, 22)
-        for (let i = 0; i < 3; i++) drawMini(t, queue[i], 116, 21 + i * 14)
-        t.print("" + score, 8, 60, 5, image.font5)
-        t.print("" + level, 8, 80, 1, image.font5)
-        t.print("" + lines, 8, 100, 1, image.font5)
-        t.print("" + Math.max(best, score), 116, 82, 5, image.font5)
-        if (msgT > 0) t.print(msg, WX + 25 - msg.length * 3, WY + 40, Math.floor(msgT * 10) % 2 == 0 ? 5 : 1, image.font5)
-        if (over) OS.endCard(t, "TOP OUT", score, best, isNew, 15, 1, 10)
+        for (let i = 0; i < cars.length; i++) {
+            let dz = cars[i].z - pos
+            if (dz < 0) dz += NSEG
+            if (dz > 0.6 && dz < DRAW) addItem(dz, cars[i].x, 0, i)
+        }
+        for (let i = 1; i < lN; i++) {
+            const d = lDz[i], x = lX[i], k = lKind[i], r = lRef[i]
+            let j = i - 1
+            while (j >= 0 && lDz[j] < d) {
+                lDz[j + 1] = lDz[j]; lX[j + 1] = lX[j]; lKind[j + 1] = lKind[j]; lRef[j + 1] = lRef[j]
+                j--
+            }
+            lDz[j + 1] = d; lX[j + 1] = x; lKind[j + 1] = k; lRef[j + 1] = r
+        }
+        const blink = Math.floor(control.millis() / 150) % 2 == 0
+        for (let i = 0; i < lN; i++) {
+            let y = Math.floor(HOR + DEPTH / lDz[i])
+            if (y >= H) y = H - 1
+            if (y <= HOR) continue
+            const p = PX[y]
+            const sx = CX[y] + lX[i] * p
+            let im: Image
+            if (lKind[i] == 0) im = carImgs[cars[lRef[i]].col][sizeIndex(0.42 * p)]
+            else if (lKind[i] == 1) im = sceneImgs[sizeIndex(0.55 * p)]
+            else im = signImgs[sizeIndex(0.4 * p)]
+            if (sx + im.width < 0 || sx - im.width > W) continue
+            const x0 = Math.floor(sx - (im.width >> 1))
+            const y0 = y - im.height + 1
+            t.drawTransparentImage(im, x0, y0)
+            if (lKind[i] == 0) {
+                // tail lights stay visible at any distance; a chevron warns when a car is close in your lane
+                const hw = im.width >> 1
+                const ly = y0 + (im.height >> 1)
+                t.setPixel(x0 + 1, ly, 2); t.setPixel(x0 + im.width - 2, ly, 2)
+                if (lDz[i] > 30) { t.setPixel(x0 + 1, ly - 1, 5); t.setPixel(x0 + im.width - 2, ly - 1, 5) }
+                if (lDz[i] < 28 && Math.abs(cars[lRef[i]].x - playerX) < 0.55 && blink) {
+                    const cxp = x0 + hw
+                    const cy = y0 - 4
+                    t.drawLine(cxp - 3, cy - 2, cxp, cy + 1, 4)
+                    t.drawLine(cxp + 3, cy - 2, cxp, cy + 1, 4)
+                }
+            }
+        }
+
+        // player car
+        const vis = steerVis < -0.35 ? 0 : (steerVis > 0.35 ? 2 : 1)
+        const bounce = (shakeT > 0 || (Math.abs(playerX) > 1.05 && speed > 3)) ? randint(0, 1) : 0
+        t.drawTransparentImage(playerImgs[vis], 64 + sk, 99 - bounce)
+        if (boosting) {
+            const f = randint(0, 2)
+            t.fillRect(68 + sk, 115 - bounce, 4, 2 + f, 5); t.fillRect(88 + sk, 115 - bounce, 4, 2 + f, 5)
+            t.fillRect(69 + sk, 115 - bounce, 2, 1, 4); t.fillRect(89 + sk, 115 - bounce, 2, 1, 4)
+        }
+        if (crashT > 0 && Math.floor(crashT * 20) % 2 == 0) {
+            t.fillCircle(72, 102, 3, 5)
+            t.fillCircle(88, 101, 2, 4)
+        }
+
+        // HUD
+        const tl = Math.ceil(timeLeft)
+        t.fillRect(62, 1, 36, 13, 15)
+        t.drawRect(62, 1, 36, 13, tl <= 10 && state == 1 ? 2 : 4)
+        const ts = "" + tl
+        t.print(ts, 80 - ts.length * 3, 4, tl <= 10 ? 2 : 4, image.font8)
+        OS.shadow(t, "SCORE", 3, 2, 1, 15, image.font5)
+        OS.shadow(t, "" + score, 3, 9, 4, 15, image.font5)
+        OS.shadow(t, "BEST", 124, 2, 1, 15, image.font5)
+        OS.shadow(t, "" + best, 124, 9, 4, 15, image.font5)
+        // lane radar: cars within 60 segments, you at the bottom
+        t.fillRect(149, 20, 10, 42, 15)
+        t.drawRect(149, 20, 10, 42, 11)
+        for (const c of cars) {
+            let dz = c.z - pos
+            if (dz < 0) dz += NSEG
+            if (dz > 60) continue
+            const ry = 58 - Math.floor(dz * 0.62)
+            const rx = 153 + Math.round((c.x - playerX) * 3)
+            if (rx >= 150 && rx <= 157) t.fillRect(rx, ry, 2, 2, dz < 20 ? 2 : 4)
+        }
+        t.fillRect(153, 58, 2, 3, 1)
+        // speed + nitro
+        const kmh = Math.floor(speed * 9)
+        OS.bar(t, 2, 110, 44, 8, speed / (C_TOP[carSel] * 1.4), speed > C_TOP[carSel] ? 5 : 4, 11, 15)
+        OS.shadow(t, kmh + "KM/H", 112, 102, 1, 15, image.font5)
+        OS.shadow(t, "NOS", 112, 112, boosting ? 5 : 6, 15, image.font5)
+        OS.bar(t, 131, 111, 27, 7, nitro / 100, boosting ? 5 : 7, 11, 15)
+
+        if (state == 0) {
+            const n = "" + Math.ceil(stateT)
+            t.fillRect(66, 30, 28, 20, 15)
+            t.drawRect(66, 30, 28, 20, 4)
+            t.print(n, 77, 36, 4, image.font8)
+            OS.center(t, TNAME[track], 22, 1, image.font5)
+        }
+        if (msgT > 0 && state != 2) OS.center(t, msg, 22, Math.floor(msgT * 8) % 2 == 0 ? 4 : 1, image.font5)
+        if (state == 2) OS.endCard(t, "TIME UP", score, best, isNew, 15, 1, 4)
+    }
+
+    function renderSelect(t: Image) {
+        drawSky(t)
+        t.fillRect(0, HOR, W, H - HOR, 9)
+        for (let y = HOR + 2; y < H; y += 4) t.fillRect(0, y, W, 2, 8)
+        t.fillRect(0, 0, W, 13, 15)
+        OS.center(t, "CHOOSE TRACK AND CAR", 4, 4, image.font5)
+        // track row
+        const locked = track >= unlocked
+        t.fillRect(8, 17, 144, 14, selRow == 0 ? 15 : 11)
+        t.drawRect(8, 17, 144, 14, selRow == 0 ? 4 : 12)
+        t.print("<", 11, 21, 1, image.font5); t.print(">", 145, 21, 1, image.font5)
+        OS.center(t, (track + 1) + ". " + TNAME[track], 21, locked ? 12 : 1, image.font5)
+        // car row
+        t.fillRect(8, 34, 144, 14, selRow == 1 ? 15 : 11)
+        t.drawRect(8, 34, 144, 14, selRow == 1 ? 4 : 12)
+        t.print("<", 11, 38, 1, image.font5); t.print(">", 145, 38, 1, image.font5)
+        OS.center(t, CNAME[carSel], 38, 1, image.font5)
+        t.drawTransparentImage(bigCar, 8, 54)
+        // stats
+        const sx = 82
+        t.fillRect(sx - 4, 52, 78, 40, 15)
+        t.print("SPEED", sx, 55, 1, image.font5); OS.bar(t, sx + 36, 55, 34, 5, (C_TOP[carSel] - 26) / 12, 2, 11, 12)
+        t.print("ACCEL", sx, 64, 1, image.font5); OS.bar(t, sx + 36, 64, 34, 5, (C_ACC[carSel] - 10) / 10, 4, 11, 12)
+        t.print("GRIP", sx, 73, 1, image.font5); OS.bar(t, sx + 36, 73, 34, 5, (C_GRIP[carSel] - 1.4) / 1.4, 7, 11, 12)
+        t.print("ARMOR", sx, 82, 1, image.font5); OS.bar(t, sx + 36, 82, 34, 5, C_TOUGH[carSel], 5, 11, 12)
+        t.fillRect(0, 96, W, 24, 15)
+        if (locked) OS.center(t, "LOCKED: GET 5 CHECKS ON T" + track, 100, 2, image.font5)
+        else OS.center(t, "TRACK BEST " + trackBest(track), 100, 4, image.font5)
+        if (Math.floor(control.millis() / 400) % 2 == 0) OS.center(t, locked ? "PICK AN OPEN TRACK" : "A: RACE!", 110, locked ? 12 : 1, image.font5)
+    }
+
+    function selMove(dx: number, dy: number) {
+        if (state != -1) return
+        if (dy != 0) { selRow = 1 - selRow; OS.blip(660, 20); return }
+        if (selRow == 0) track = (track + dx + 4) % 4
+        else carSel = (carSel + dx + 4) % 4
+        OS.blip(880, 20)
+        OS.palette(PALS[track])
+        buildTrackArt()
     }
 
     export function start() {
         scene.setBackgroundColor(15)
-        buildAssets()
-        newGame()
+        buildStatic()
+        const st = OS.loadState()
+        if (st && st.length >= 3) { unlocked = st[0]; track = st[1]; carSel = st[2] }
+        OS.onSave(function () {
+            OS.saveLabel = unlocked + " TRACKS"
+            return [unlocked, track, carSel]
+        })
+        toSelect()
+        controller.left.onEvent(ControllerButtonEvent.Pressed, function () { selMove(-1, 0) })
+        controller.right.onEvent(ControllerButtonEvent.Pressed, function () { selMove(1, 0) })
+        controller.up.onEvent(ControllerButtonEvent.Pressed, function () { selMove(0, -1) })
+        controller.down.onEvent(ControllerButtonEvent.Pressed, function () { selMove(0, 1) })
         controller.A.onEvent(ControllerButtonEvent.Pressed, function () {
-            if (over) { newGame(); return }
-            if (clearRows.length == 0) rotate(1)
+            if (state == -1) { if (track < unlocked) { music.powerUp.play(); race() } else OS.blip(200, 80) }
+            else if (state == 2 && speed < 1) race()
         })
         controller.B.onEvent(ControllerButtonEvent.Pressed, function () {
-            if (over) { OS.toMenu(); return }
-            if (clearRows.length > 0 || holdUsed) return
-            const h = hold
-            hold = cur
-            holdUsed = true
-            if (h < 0) { spawn(queue.shift()); queue.push(nextFromBag()) }
-            else spawn(h)
-            OS.blip(400, 30)
-        })
-        controller.up.onEvent(ControllerButtonEvent.Pressed, function () {
-            if (over || clearRows.length > 0) return
-            let n = 0
-            while (fits(cur, rot, cx, cy + 1)) { cy++; n++ }
-            score += n * 2
-            lockPiece()
+            if (state == 2 && speed < 1) toSelect()
         })
         last = control.millis()
         game.onUpdate(update)
         scene.createRenderable(0, function (t: Image, c: scene.Camera) { render(t) })
     }
 
-    // menu icon (drawn in the default palette; only the menu uses it)
+    // menu icon (default palette)
     export function icon(): Image {
         const m = image.create(24, 24)
-        m.fill(15)
-        const cols = [9, 5, 10, 7, 2, 8, 4]
-        const cells = [0, 20, 1, 20, 2, 20, 3, 20, 3, 16, 4, 16, 4, 20, 0, 16, 1, 12, 1, 16, 2, 16, 2, 8]
-        for (let k = 0; k < cells.length; k += 2) {
-            const c = cols[(k >> 1) % 7]
-            const x = cells[k] * 4 + 2
-            const y = cells[k + 1]
-            m.fillRect(x, y, 4, 4, c)
-            m.setPixel(x, y, 1)
+        m.fillRect(0, 0, 24, 9, 9)
+        m.fillRect(0, 9, 24, 15, 7)
+        for (let y = 9; y < 24; y++) {
+            const hw = 2 + (y - 9)
+            m.fillRect(12 - hw, y, hw * 2, 1, 15)
+            if (y % 4 < 2) m.setPixel(12, y, 1)
         }
-        m.fillRect(10, 1, 4, 4, 10); m.fillRect(14, 1, 4, 4, 10); m.fillRect(14, 5, 4, 4, 10)
+        m.fillRect(6, 16, 12, 5, 2); m.fillRect(8, 13, 8, 3, 2); m.fillRect(9, 14, 6, 1, 8)
+        m.fillRect(6, 21, 3, 2, 15); m.fillRect(15, 21, 3, 2, 15)
+        m.setPixel(7, 18, 5); m.setPixel(16, 18, 5)
+        m.fillRect(9, 22, 2, 2, 4); m.fillRect(13, 22, 2, 2, 4)
         return m
     }
 
-    OS.register(4, "BLOCK DROP", "Falling blocks", "PUZZLE", start, icon)
+    OS.register(1, "NITRO RUN", "4 tracks, 4 cars racer", "RACING", start, icon,
+        "LEFT/RT=STEER;A=GAS;B / DOWN=BRAKE;UP=NITRO BOOST;PASS BY=NITRO REFILL;CHECKS=+TIME, +NITRO;CHEVRON=CAR AHEAD!;RADAR=CARS IN LANES;5 CHECKS=UNLOCK TRACK;SELECT=UP/DN + L/R")
+}
+
+// ============================================================
+//  GAME 12: DASH RUSH - high-speed momentum runner, 4 zones
+//   Left/Right run (build speed, use the hills), A jump (hold = higher)
+//   Down while running = roll, Down while still = crouch:
+//   tap A to rev a SPIN DASH, let go of Down to launch.
+//   Jump or roll into robots to smash them; chain smashes in the air
+//   for bigger points. Break item boxes: SHIELD, SPEED SHOES, 10
+//   SPARKS, 1-UP. Getting hit scatters your sparks; no sparks = a life.
+//   Zones change every stage: GREEN HILLS, SUNSET CANYON (rolling
+//   spike balls), NEON TECH (zappers, moving platforms), ICE CAP
+//   (slippery). Every 3rd stage ends with a boss: bounce on it 6 times.
+//
+//  Tech: the ground is a height-map (one byte per 2 px column) so
+//  slopes, angles and landing are a single lookup; momentum physics
+//  uses ground speed along the slope; terrain renders as 16 px blocks
+//  per 2 px column and the parallax layers are pre-rendered strips.
+// ============================================================
+namespace Dash {
+    // zone palettes: 1 white | 2 red | 3 gold | 4 orange | 5 sky light | 6 sky deep | 7 ground top
+    // 8 ground dark / far | 9 terrain A | 10 terrain B | 11 lime | 12 purple | 13 cream | 14 metal | 15 black
+    const PALS = [
+        hex`000000ffffffe83030ffd020ff802050c8f82878e058d0482c9030c878388a4a20a0f0709060d8e8e0a0707888101018`,
+        hex`000000ffffffe83030ffd020ff8020ffb070c04830e09040904020d07040a04828a0f0709060d8e8e0a0707888101018`,
+        hex`000000ffffffff3060ffd020ff802030286810103040e0ff283058586078384058a0f070c060e8e8e0a0909aa8080810`,
+        hex`000000ffffffe83030ffd020ff8020c0e8ff70a8e0f0f8ff90b8d8a0d0f07090c8a0f0709060d8e8e0a0707888101018`
+    ]
+    const ZNAME = ["GREEN HILLS", "SUNSET CANYON", "NEON TECH", "ICE CAP"]
+    const PIT = 255
+    const ACC = 320
+    const MAX = 430
+    const SLOPE = 430
+    const GRAV = 820
+    const JUMP = 320
+    const AIR_ACC = 230
+    // thing kinds
+    const K_SPARK = 0
+    const K_SPRING = 1
+    const K_PAD = 2
+    const K_SPIKES = 3
+    const K_CRAWL = 4
+    const K_FLY = 5
+    const K_LOST = 6
+    const K_CHECK = 7
+    const K_GOAL = 8
+    const K_ROLLER = 9
+    const K_ZAP = 10
+    const K_BOX = 11
+    const K_BOSS = 12
+    const K_BOMB = 13
+
+    class Thing {
+        kind: number
+        x: number; y: number; vx: number; vy: number; t: number; alive: boolean; a: number
+        constructor(kind: number, x: number, y: number) {
+            this.kind = kind; this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.t = 0; this.alive = true; this.a = 0
+        }
+    }
+
+    let LW = 0
+    let H: Buffer = null                // surface y per 2 px column (PIT = no ground)
+    let plats: number[] = []            // packed platforms: x, y, w, swing
+    let things: Thing[] = []
+    let far: Image = null
+    let near: Image = null
+    let clock: OS.Clock = null
+    let pR: Image[] = []                // idle, run1, run2, run3, fast (facing right)
+    let pL: Image[] = []
+    let ballImg: Image[] = []
+    let crawlImg: Image = null
+    let flyImg: Image[] = []
+    let boxImg: Image = null
+    let bossImg: Image = null
+
+    // player
+    let x = 40
+    let y = 0
+    let gs = 0
+    let vx = 0
+    let vy = 0
+    let onGround = false
+    let onPlat = -1
+    let platDX = 0
+    let ang = 0
+    let face = 1
+    let rolling = false
+    let crouch = false
+    let charge = 0
+    let jumpHeld = false
+    let inv = 0
+    let shield = false
+    let shoesT = 0
+    let chain = 0
+    let dead = false
+    let deadT = 0
+    let runT = 0
+    let spinA = 0
+    // game
+    let camX = 0
+    let camY = 60
+    let stage = 1
+    let zone = 0
+    let lives = 3
+    let sparks = 0
+    let score = 0
+    let time = 0
+    let checkX = 40
+    let goalX = 0
+    let clearT = 0
+    let over = false
+    let best = 0
+    let isNew = false
+    let seed = 1
+    let bossOn = false
+    let boss: Thing = null
+    let arenaL = 0
+    let popT = 0
+    let popS = ""
+    let popX = 0
+    let popY = 0
+
+    function rnd(): number {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff
+        return (seed >> 8) / 8388608
+    }
+    function rint(a: number, b: number): number { return a + Math.floor(rnd() * (b - a + 1)) }
+
+    // ---------- terrain ----------
+    function surf(px: number): number {
+        const i = Math.floor(px / 2)
+        if (i < 0) return H[0]
+        if (i >= H.length) return H[H.length - 1]
+        return H[i]
+    }
+    function angleAt(px: number): number {
+        const a = surf(px - 4)
+        const b = surf(px + 4)
+        if (a == PIT || b == PIT) return 0
+        return Math.atan2(b - a, 8)
+    }
+    function platX(p: number): number {
+        return plats[p] + plats[p + 3] * Math.sin(time * 1.4 + p)
+    }
+
+    let gI = 0
+    function put(v: number) {
+        if (gI < H.length) { H[gI] = v; gI++ }
+    }
+
+    function generate() {
+        zone = (stage - 1) % 4
+        bossOn = stage % 3 == 0
+        seed = stage * 4243 + 9
+        LW = Math.min(3600 + stage * 500, 6400)
+        H = Buffer.create(LW >> 1)
+        things = []
+        plats = []
+        gI = 0
+        let h = 150
+        const n = H.length
+        const tail = bossOn ? 260 : 120
+        while (gI < n - tail) {
+            const r = rnd()
+            const len = rint(30, 90)
+            const sx = gI * 2
+            if (gI < 60 || r < 0.2) {                                    // flat with a spark row
+                for (let k = 0; k < (gI < 60 ? 80 : len); k++) put(h)
+                if (gI > 80) for (let k = 0; k < 5; k++) things.push(new Thing(K_SPARK, sx + 30 + k * 14, h - 12))
+                if (gI > 120) {
+                    const q = rnd()
+                    if (q < 0.3 + stage * 0.03) things.push(new Thing(zone == 1 && rnd() < 0.5 ? K_ROLLER : K_CRAWL, sx + len, h))
+                    else if (q < 0.48) things.push(new Thing(zone == 2 ? K_ZAP : K_SPIKES, sx + len, h))
+                    else if (q < 0.62) things.push(new Thing(K_BOX, sx + len - 20, h))
+                }
+            } else if (r < 0.42) {                                       // hill or valley
+                const amp = rint(14, 36) * (rnd() < 0.5 ? -1 : 1)
+                for (let k = 0; k < len * 2; k++) put(Math.max(70, Math.min(225, Math.round(h - amp * Math.sin(Math.PI * k / (len * 2))))))
+                if (amp > 0) for (let k = 0; k < 4; k++) things.push(new Thing(K_SPARK, sx + len * 2 - 20 + k * 12, h - amp - 30 - k * 2))
+                if (zone == 1 && amp < 0) things.push(new Thing(K_ROLLER, sx + 10, h))
+            } else if (r < 0.58) {                                       // slope to a new level
+                const nh = Math.max(80, Math.min(220, h + rint(-50, 50)))
+                for (let k = 0; k < len; k++) put(Math.round(h + (nh - h) * k / len))
+                h = nh
+            } else if (r < 0.74) {                                       // launch ramp over a pit
+                const rise = rint(14, 26)
+                for (let k = 0; k < 30; k++) put(Math.round(h - rise * k / 30))
+                const gap = rint(20, 32) + Math.min(10, stage * 2)
+                const lx = gI * 2
+                for (let k = 0; k < gap; k++) put(PIT)
+                for (let k = 0; k < 7; k++) things.push(new Thing(K_SPARK, lx + 10 + k * gap * 2 / 7, h - rise - 26 - Math.round(20 * Math.sin(Math.PI * k / 6))))
+                if (zone == 2 && gap > 24) { plats.push(lx + gap - 20); plats.push(h - rise - 6); plats.push(40); plats.push(gap - 8) }
+                h = Math.min(220, h + rint(0, 20))
+                for (let k = 0; k < 20; k++) put(h)
+            } else if (r < 0.86) {                                       // spring up to a platform
+                for (let k = 0; k < len; k++) put(h)
+                things.push(new Thing(K_SPRING, sx + 20, h))
+                const py = h - 70
+                if (py > 30) {
+                    plats.push(sx + 40); plats.push(py); plats.push(70); plats.push(zone == 2 ? 30 : 0)
+                    for (let k = 0; k < 4; k++) things.push(new Thing(K_SPARK, sx + 50 + k * 14, py - 10))
+                    if (rnd() < 0.5) things.push(new Thing(K_BOX, sx + 100, py))
+                    else { const f = new Thing(K_FLY, sx + 70, py - 26); f.a = py - 26; things.push(f) }
+                }
+            } else {                                                     // dash pad down a slope
+                for (let k = 0; k < 20; k++) put(h)
+                things.push(new Thing(K_PAD, sx + 16, h))
+                const nh = Math.min(220, h + rint(20, 50))
+                for (let k = 0; k < len; k++) put(Math.round(h + (nh - h) * k / len))
+                h = nh
+                if (rnd() < 0.5) { const f = new Thing(K_FLY, sx + len, h - 40); f.a = h - 40; things.push(f) }
+            }
+        }
+        while (gI < n) put(h)
+        let cx = LW >> 1
+        while (surf(cx) == PIT || surf(cx - 6) == PIT || surf(cx + 6) == PIT) cx += 8
+        things.push(new Thing(K_CHECK, cx, surf(cx)))
+        goalX = LW - 140
+        things.push(new Thing(K_GOAL, goalX, h))
+        boss = null
+        if (bossOn) {
+            arenaL = goalX - 170
+            boss = new Thing(K_BOSS, arenaL + 110, h - 50)
+            boss.a = 6
+            boss.vx = 50
+            things.push(boss)
+        }
+    }
+
+    // ---------- art ----------
+    const UP = [
+        "......bbbb......",
+        ".....bbbbbbb....",
+        "...8bbbbbbbbb...",
+        "..88bbbbeeebb...",
+        "....bbbbe1ebb...",
+        "....bbbbbbbbbb..",
+        ".....bbbbbdd....",
+        "....2222222.....",
+        "..2.bbbdddbb....",
+        ".2..bbbdddb.b...",
+        "....b.bbbbb....."]
+
+    function buildArt() {
+        pR = [
+            OS.pic(UP.concat(["......b..b......", ".....bb..bb.....", ".....bb..bb.....", "....222..222....", "................"])),
+            OS.pic(UP.concat(["......bb.bb.....", ".....bb...bb....", "....bb.....b2...", "...222.....22...", "................"])),
+            OS.pic(UP.concat(["......bbbb......", ".......bb.......", "......bbb.......", "......222.......", "................"])),
+            OS.pic(UP.concat(["......bb.bb.....", "......bb..bb....", ".....2bb...bb...", ".....22...222...", "................"])),
+            OS.pic(UP.concat([".....bbbbbb.....", "....b......b....", "....2......2....", ".....222222.....", "................"]))
+        ]
+        pL = []
+        for (const im of pR) pL.push(OS.flipped(im))
+        const b0 = OS.pic([
+            ".....bbbb.....",
+            "...bbbbbbbb...",
+            "..bbb8bbbbbb..",
+            ".bbbbbbb8bbbb.",
+            ".bb8bbbbbbbbb.",
+            "bbbbbbeebbb8bb",
+            "bbbbbe11ebbbbb",
+            "bb8bbeeebbbbbb",
+            "bbbbbbbbbb8bbb",
+            ".bbbbb8bbbbbb.",
+            ".bbbbbbbbbbbb.",
+            "..bbbb222bbb..",
+            "...bbbbbbbb...",
+            ".....bbbb....."])
+        ballImg = [b0]
+        const b1 = b0.clone(); b1.flipX(); ballImg.push(b1)
+        const b2 = b0.clone(); b2.flipX(); b2.flipY(); ballImg.push(b2)
+        const b3 = b0.clone(); b3.flipY(); ballImg.push(b3)
+        crawlImg = OS.pic([
+            "....cccccc....",
+            "..cccc1ccccc..",
+            ".cc1ccccc1ccc.",
+            "cccccccc22cc1c",
+            "cccccccccccccc",
+            ".eeeeeeeeeeee.",
+            "..ee..ee..ee..",
+            "..ff..ff..ff.."])
+        flyImg = [OS.pic([
+            "..11....11..",
+            ".1111..1111.",
+            "...cccccc...",
+            "..c4c4c4cc..",
+            ".cc4c4c4c22.",
+            "..cccccccc..",
+            "...c.cc.c...",
+            "......e....."]), OS.pic([
+            "............",
+            "1111....1111",
+            ".11cccccc11.",
+            "..c4c4c4cc..",
+            ".cc4c4c4c22.",
+            "..cccccccc..",
+            "...c.cc.c...",
+            "......e....."])]
+        boxImg = OS.pic([
+            "eeeeeeeeeeee",
+            "e1ffffffff1e",
+            "effffffffffe",
+            "effffffffffe",
+            "effffffffffe",
+            "effffffffffe",
+            "effffffffffe",
+            "e1ffffffff1e",
+            "eeeeeeeeeeee",
+            ".ee......ee.",
+            ".ee......ee."])
+        bossImg = OS.pic([
+            "........1111111.........",
+            "......11666666611.......",
+            ".....1666655556661......",
+            ".....16665dd5566610.....",
+            "......16666666661.......",
+            "..eeeeeeeeeeeeeeeeeeee..",
+            ".ee2eeeeeeeeeeeeeeee2ee.",
+            "eeeeeee444eeee444eeeeeee",
+            "ecccccccccccccccccccccce",
+            ".ecccccccccccccccccccce.",
+            "..eeeeeeeeeeeeeeeeeeee..",
+            ".....ee..........ee.....",
+            "....eee..........eee....",
+            "....4.4..........4.4...."])
+        buildZoneArt()
+    }
+
+    function buildZoneArt() {
+        far = image.create(160, 40)
+        near = image.create(160, 50)
+        if (zone == 0 || zone == 3) {
+            for (let k = 0; k < 6; k++) {
+                const cx = k * 29 + 6
+                const cy = 8 + (k * 13) % 22
+                far.fillCircle(cx, cy, 5, 1); far.fillCircle(cx + 6, cy - 2, 6, 1); far.fillCircle(cx + 12, cy, 4, 1)
+            }
+        } else if (zone == 1) {
+            far.fillCircle(118, 22, 12, 4); far.fillCircle(118, 22, 8, 3)
+            for (let k = 0; k < 5; k++) { far.drawLine(20 + k * 22, 10 + k % 2 * 4, 23 + k * 22, 8 + k % 2 * 4, 6); far.drawLine(23 + k * 22, 8 + k % 2 * 4, 26 + k * 22, 10 + k % 2 * 4, 6) }
+        } else {
+            for (let k = 0; k < 40; k++) far.setPixel((k * 41 + 7) % 160, (k * 17) % 40, k % 3 == 0 ? 7 : 1)
+        }
+        for (let i = 0; i < 160; i++) {
+            const a = i * 6.2832 / 160
+            let hh = Math.floor(26 + 10 * Math.sin(a * 2) + 6 * Math.sin(a * 5 + 1))
+            if (zone == 1) hh = hh > 30 ? 36 : 18                                        // mesas
+            if (zone == 2) hh = 16 + ((Math.idiv(i, 10) * 29) % 26)                      // skyline
+            if (zone == 3) hh = Math.floor(18 + 22 * Math.abs(Math.sin(a * 3)))          // peaks
+            near.fillRect(i, 50 - hh, 1, hh, 8)
+            if (zone == 0 && (i >> 3) % 2 == 0) near.setPixel(i, 50 - hh + 4, 7)
+            if (zone == 3 && hh > 30) near.fillRect(i, 50 - hh, 1, 3, 1)
+            if (zone == 2 && i % 10 == 4) for (let w = 50 - hh + 3; w < 48; w += 5) near.setPixel(i, w, (i + w) % 3 == 0 ? 3 : 7)
+        }
+    }
+
+    // ---------- player ----------
+    function pop(s: string, px: number, py: number) { popS = s; popX = px; popY = py; popT = 0.8 }
+
+    function hurt(fromX: number) {
+        if (inv > 0 || dead || clearT > 0) return
+        if (shield) {
+            shield = false
+            inv = 1.2
+            vx = (x < fromX ? -1 : 1) * 110; vy = -200
+            onGround = false; onPlat = -1; rolling = false
+            OS.blip(300, 80)
+            return
+        }
+        if (sparks <= 0) { die(); return }
+        const n = Math.min(sparks, 12)
+        for (let k = 0; k < n; k++) {
+            const s = new Thing(K_LOST, x, y - 10)
+            const a = -Math.PI / 2 + (k - n / 2) * 0.35
+            s.vx = Math.cos(a) * 140
+            s.vy = Math.sin(a) * 160 - 40
+            things.push(s)
+        }
+        sparks = 0
+        inv = 2
+        onGround = false
+        onPlat = -1
+        rolling = false
+        vx = (x < fromX ? -1 : 1) * 110
+        vy = -220
+        music.zapped.play()
+    }
+    function die() {
+        dead = true
+        deadT = 0
+        vy = -300
+        shield = false
+        music.wawawawaa.play()
+    }
+    function respawn() {
+        lives--
+        if (lives < 0) {
+            over = true
+            isNew = OS.submitScore(11, score)
+            best = OS.hiScore(11)
+            return
+        }
+        dead = false
+        x = checkX
+        y = surf(x)
+        gs = 0; vx = 0; vy = 0
+        onGround = true; onPlat = -1; rolling = false; crouch = false
+        inv = 1.5
+        sparks = 0
+        for (let i = things.length - 1; i >= 0; i--) if (things[i].kind == K_LOST || things[i].kind == K_BOMB) things.removeAt(i)
+        if (boss && boss.alive) boss.a = 6
+    }
+
+    function land() {
+        const a = angleAt(x)
+        gs = vx * Math.cos(a) + vy * Math.sin(a)
+        y = surf(x)
+        ang = a
+        onGround = true
+        onPlat = -1
+        chain = 0
+        if (!controller.down.isPressed()) rolling = false
+    }
+
+    function updatePlayer(dt: number) {
+        if (dead) {
+            deadT += dt
+            vy += GRAV * dt
+            y += vy * dt
+            if (deadT > 1.6) respawn()
+            return
+        }
+        const l = controller.left.isPressed()
+        const r = controller.right.isPressed()
+        const dn = controller.down.isPressed()
+        const jumpDown = controller.A.isPressed()
+        const h = (r ? 1 : 0) - (l ? 1 : 0)
+        const ice = zone == 3
+        const runMax = shoesT > 0 ? 300 : 215
+        const acc = shoesT > 0 ? ACC * 1.5 : ACC
+        const dec = ice ? 420 : 950
+        const fric = ice ? 70 : 260
+
+        if (onGround) {
+            crouch = dn && Math.abs(gs) < 25 && !rolling
+            if (dn && Math.abs(gs) >= 60) rolling = true
+            if (!dn && charge > 0) {
+                gs = face * (240 + charge * 26)
+                rolling = true
+                charge = 0
+                OS.blip(900, 80)
+            }
+            if (!rolling && !crouch) {
+                if (h != 0) {
+                    if (gs * h < 0) gs += h * dec * dt
+                    else if (Math.abs(gs) < runMax) gs += h * acc * dt
+                    face = h
+                } else gs -= OS.sgn(gs) * Math.min(Math.abs(gs), fric * dt)
+            } else if (rolling) {
+                gs -= OS.sgn(gs) * Math.min(Math.abs(gs), (ice ? 30 : 70) * dt)
+                if (Math.abs(gs) < 30) rolling = false
+            } else gs -= OS.sgn(gs) * Math.min(Math.abs(gs), fric * 2 * dt)
+            if (onPlat < 0) {
+                ang = angleAt(x)
+                gs += SLOPE * Math.sin(ang) * dt * (rolling ? 1.4 : 1)
+            } else ang = 0
+            gs = Math.max(-MAX, Math.min(MAX, gs))
+            if (gs != 0) face = gs > 0 ? 1 : -1
+            let nx = x + gs * Math.cos(ang) * dt
+            if (boss && boss.alive && x > arenaL && nx < arenaL) nx = arenaL
+            if (nx < 4) { gs = 0 } else if (onPlat >= 0) {
+                const p = onPlat * 4
+                x = nx + platDX
+                const px0 = platX(p)
+                if (x < px0 || x > px0 + plats[p + 2]) { onGround = false; onPlat = -1; vx = gs; vy = 0 }
+            } else {
+                const ny = surf(nx)
+                if (ny == PIT || ny - y > 8 + Math.abs(gs * dt)) {
+                    onGround = false
+                    vx = gs * Math.cos(ang)
+                    vy = gs * Math.sin(ang)
+                    x = nx
+                } else if (y - ny > 10 + Math.abs(gs * dt) * 1.5) {
+                    gs = 0
+                } else { x = nx; y = ny }
+            }
+            runT += Math.abs(gs) * dt / 30
+        } else {
+            if (h != 0) { vx += h * AIR_ACC * dt; face = h }
+            vx = Math.max(-MAX, Math.min(MAX, vx))
+            if (!jumpDown && jumpHeld && vy < -150) vy = -150
+            vy = Math.min(420, vy + GRAV * dt)
+            const oy = y
+            x += vx * dt
+            y += vy * dt
+            if (x < 4) { x = 4; vx = 0 }
+            if (boss && boss.alive && x < arenaL && camX >= arenaL - 6) { x = arenaL; vx = 0 }
+            spinA += dt * 18
+            if (vy >= 0) {
+                for (let p = 0; p < plats.length; p += 4) {
+                    const px0 = platX(p)
+                    if (x >= px0 && x <= px0 + plats[p + 2] && oy <= plats[p + 1] && y >= plats[p + 1]) {
+                        y = plats[p + 1]; onGround = true; onPlat = p / 4; gs = vx; ang = 0; chain = 0
+                        if (!dn) rolling = false
+                        break
+                    }
+                }
+                const s = surf(x)
+                if (!onGround && s != PIT && y >= s) land()
+            }
+            if (y > 270) die()
+        }
+        if (jumpDown && !jumpHeld) {
+            if (crouch) { charge = Math.min(8, charge + 1); OS.blip(300 + charge * 60, 30) }
+            else if (onGround) {
+                vx = gs * Math.cos(ang) + JUMP * Math.sin(ang)
+                vy = gs * Math.sin(ang) - JUMP * Math.cos(ang)
+                onGround = false
+                onPlat = -1
+                rolling = true
+                OS.blip(600, 40)
+            }
+        }
+        jumpHeld = jumpDown
+        if (inv > 0) inv -= dt
+        if (shoesT > 0) shoesT -= dt
+    }
+
+    function attacking(): boolean { return rolling || !onGround }
+
+    function smash(t: Thing) {
+        t.alive = false
+        const pts = Math.min(1600, 100 << chain)
+        if (!onGround) chain++
+        score += pts
+        pop("" + pts, t.x, t.y - 14)
+        if (!onGround) vy = Math.min(vy, -240)
+        OS.blip(200 + chain * 80, 60)
+    }
+
+    function updateThings(dt: number) {
+        const left = camX - 40
+        const right = camX + 200
+        // moving platforms carry the player
+        platDX = 0
+        if (onPlat >= 0) {
+            const p = onPlat * 4
+            platDX = plats[p + 3] * (Math.sin((time + dt) * 1.4 + p) - Math.sin(time * 1.4 + p))
+        }
+        for (let i = things.length - 1; i >= 0; i--) {
+            const t = things[i]
+            if (!t.alive) { things.removeAt(i); continue }
+            if ((t.x < left || t.x > right) && t.kind != K_BOSS) { if (t.kind == K_LOST || t.kind == K_BOMB) things.removeAt(i); continue }
+            t.t += dt
+            const dx = t.x - x
+            const dy = t.y - (y - 6)
+            const nearP = Math.abs(dx) < 9 && Math.abs(dy) < 12
+            const k = t.kind
+            if (k == K_SPARK || k == K_LOST) {
+                if (k == K_LOST) {
+                    t.vy += 300 * dt
+                    t.x += t.vx * dt
+                    t.y += t.vy * dt
+                    const s = surf(t.x)
+                    if (s != PIT && t.y > s - 3) { t.y = s - 3; t.vy = -Math.abs(t.vy) * 0.6 }
+                    if (t.t > 4) { t.alive = false; continue }
+                }
+                if (nearP && !dead && (k == K_SPARK || t.t > 0.6)) {
+                    t.alive = false
+                    sparks++
+                    score += 10
+                    if (sparks % 100 == 0) { lives++; music.powerUp.play() }
+                    else OS.blip(1500 + (sparks % 4) * 120, 25)
+                }
+            } else if (k == K_SPRING) {
+                if (nearP && vy >= 0 && !dead) { vy = -470; onGround = false; onPlat = -1; t.t = 0; rolling = false; OS.blip(800, 60) }
+            } else if (k == K_PAD) {
+                if (nearP && onGround && !dead) { gs = Math.max(Math.abs(gs), 340) * (face > 0 ? 1 : -1); rolling = false; OS.blip(1000, 50) }
+            } else if (k == K_SPIKES) {
+                if (Math.abs(dx) < 9 && y > t.y - 6 && y <= t.y + 2) hurt(t.x)
+            } else if (k == K_ZAP) {
+                const on = Math.floor(t.t / 1.2) % 2 == 0
+                if (on && Math.abs(dx) < 5 && y > t.y - 26) hurt(t.x)
+            } else if (k == K_BOX) {
+                if (Math.abs(dx) < 9 && Math.abs(t.y - 6 - (y - 6)) < 11 && !dead) {
+                    if (attacking()) {
+                        t.alive = false
+                        const r = randint(0, 9)
+                        if (r < 4) { sparks += 10; pop("+10", t.x, t.y - 16) }
+                        else if (r < 7) { shield = true; pop("SHIELD", t.x, t.y - 16) }
+                        else if (r < 9) { shoesT = 10; pop("SPEED UP", t.x, t.y - 16) }
+                        else { lives++; pop("1-UP", t.x, t.y - 16) }
+                        if (!onGround) vy = Math.min(vy, -200)
+                        music.baDing.play()
+                    } else if (onGround && Math.abs(dx) < 10) { gs = 0; x = t.x - OS.sgn(dx) * 10 }
+                }
+            } else if (k == K_CRAWL || k == K_FLY || k == K_ROLLER) {
+                if (k == K_CRAWL || k == K_ROLLER) {
+                    const sp = k == K_ROLLER ? 70 : 25
+                    if (t.vx == 0) t.vx = -sp
+                    t.x += t.vx * dt
+                    const s = surf(t.x)
+                    if (s == PIT || Math.abs(s - t.y) > 10) { t.vx = -t.vx; t.x += t.vx * dt * 2 } else t.y = s
+                    if (k == K_ROLLER) t.a += t.vx * dt * 0.2
+                } else t.y = t.a + Math.sin(t.t * 3) * 10
+                if (Math.abs(dx) < 10 && Math.abs(dy) < 11 && !dead) {
+                    if (k == K_ROLLER && !(!onGround && vy > 0)) hurt(t.x)        // spikes: only a stomp from above works
+                    else if (attacking()) smash(t)
+                    else hurt(t.x)
+                }
+            } else if (k == K_CHECK) {
+                if (x > t.x && checkX < t.x) { checkX = t.x; OS.blip(1100, 100) }
+            } else if (k == K_GOAL) {
+                if (x > t.x && clearT <= 0 && !(boss && boss.alive)) {
+                    clearT = 3
+                    const tb = time < 60 ? 5000 : (time < 90 ? 3000 : (time < 150 ? 1000 : 0))
+                    score += tb + sparks * 100
+                    music.powerUp.play()
+                }
+            } else if (k == K_BOSS) {
+                if (camX < arenaL - 6) continue
+                t.x += t.vx * dt
+                if (t.x < arenaL + 20 || t.x > arenaL + 140) t.vx = -t.vx
+                t.y = t.a > 0 ? surf(t.x) - 50 + Math.sin(t.t * 2) * 6 : t.y + 60 * dt
+                if (t.a > 0 && Math.floor(t.t * 10) % 16 == 0 && t.vy <= 0) {
+                    t.vy = 0.3
+                    const b = new Thing(K_BOMB, t.x, t.y + 10)
+                    things.push(b)
+                }
+                if (t.vy > 0) t.vy -= dt
+                if (Math.abs(dx) < 14 && Math.abs(t.y - (y - 6)) < 12 && !dead && t.a > 0) {
+                    if (!onGround && vy > -50 && y < t.y + 4) {
+                        t.a--
+                        vy = -330
+                        chain = 0
+                        score += 500
+                        pop(t.a > 0 ? "HIT!" : "BOOM!", t.x, t.y - 16)
+                        OS.blip(150, 120)
+                        if (t.a <= 0) { music.bigCrash.play(); score += 5000 }
+                    } else hurt(t.x)
+                }
+                if (t.a <= 0 && t.y > surf(t.x)) t.alive = false
+            } else if (k == K_BOMB) {
+                t.vy += 400 * dt
+                t.y += t.vy * dt
+                if (t.y > surf(t.x) - 3) { t.alive = false; continue }
+                if (Math.abs(dx) < 6 && Math.abs(dy) < 8) { t.alive = false; hurt(t.x) }
+            }
+        }
+    }
+
+    function update() {
+        const dt = clock.tick(0.033)
+        if (over) return
+        if (clearT > 0) {
+            clearT -= dt
+            gs *= 0.97
+            x += gs * dt
+            y = surf(x)
+            if (clearT <= 0) {
+                OS.submitScore(11, score)
+                stage++
+                newStage()
+                OS.saveLabel = "STAGE " + stage
+                OS.save(true)
+            }
+        } else {
+            time += dt
+            updatePlayer(dt)
+        }
+        updateThings(dt)
+        if (popT > 0) popT -= dt
+        const lead = Math.max(-40, Math.min(40, (onGround ? gs : vx) * 0.25))
+        camX += (x - 80 + lead - camX) * Math.min(1, dt * 6)
+        camY += (y - 72 - camY) * Math.min(1, dt * 4)
+        // boss arena: the camera locks on one screen until the boss is beaten
+        if (boss && boss.alive && x > arenaL) {
+            camX = arenaL - 5
+            if (x > arenaL + 150) { x = arenaL + 150; gs = Math.min(gs, 0); vx = Math.min(vx, 0) }
+        }
+        camX = Math.max(0, Math.min(LW - 160, camX))
+        camY = Math.max(0, Math.min(130, camY))
+    }
+
+    // ---------- drawing ----------
+    function drawZip(t: Image, px: number, py: number) {
+        if (crouch && charge > 0) { t.drawTransparentImage(ballImg[Math.floor(control.millis() / 40) % 4], px - 7, py - 13); return }
+        if (attacking() && !dead) {
+            const fr = Math.floor(spinA + x * 0.08) % 4
+            t.drawTransparentImage(ballImg[fr < 0 ? 0 : fr], px - 7, py - 14)
+            return
+        }
+        let fr = 0
+        if (dead) fr = 2
+        else if (Math.abs(gs) > 250) fr = 4
+        else if (Math.abs(gs) > 8) fr = 1 + Math.floor(runT) % 3
+        const im = face > 0 ? pR[fr] : pL[fr]
+        if (crouch) { t.drawTransparentImage(im, px - 8, py - 13); return }
+        t.drawTransparentImage(im, px - 8, py - 16)
+    }
+
+    function render(t: Image) {
+        const cx = Math.floor(camX)
+        const cy = Math.floor(camY)
+        t.fillRect(0, 0, 160, 26, 6)
+        t.fillRect(0, 26, 160, 24, 5)
+        t.fillRect(0, 50, 160, 70, 5)
+        const co = Math.floor(cx * 0.1) % 160
+        t.drawTransparentImage(far, -co, 6 - Math.floor(cy * 0.05))
+        t.drawTransparentImage(far, 160 - co, 6 - Math.floor(cy * 0.05))
+        const ho = Math.floor(cx * 0.35) % 160
+        const hy = 70 - Math.floor(cy * 0.2)
+        t.drawTransparentImage(near, -ho, hy)
+        t.drawTransparentImage(near, 160 - ho, hy)
+        t.fillRect(0, hy + 50, 160, 120, 8)
+        // terrain: 2 px top strip, body in 16 px pattern blocks per 4 px column
+        for (let sx = 0; sx < 160; sx += 4) {
+            const wx = cx + sx
+            const h0 = surf(wx)
+            const h1 = surf(wx + 2)
+            for (let k = 0; k < 2; k++) {
+                const hk = k == 0 ? h0 : h1
+                if (hk == PIT) continue
+                const tp = hk - cy
+                if (tp >= 120) continue
+                t.fillRect(sx + k * 2, tp, 2, 4, 7)
+                if (zone == 0 && (((wx >> 1) + k) & 3) == 0) t.fillRect(sx + k * 2, tp - 1, 1, 1, 7)
+                t.fillRect(sx + k * 2, tp + 3, 2, 1, 8)
+            }
+            if (h0 == PIT && h1 == PIT) continue
+            const hgt = h0 == PIT ? h1 : (h1 == PIT ? h0 : Math.max(h0, h1))
+            const top = hgt - cy
+            if (top >= 120) continue
+            const bx = h0 == PIT ? sx + 2 : sx
+            const bw = h0 == PIT || h1 == PIT ? 2 : 4
+            // the higher neighbour's dirt fills the step between the two halves
+            if (h0 != PIT && h1 != PIT && h0 != h1) {
+                const up = Math.min(h0, h1)
+                t.fillRect(h0 < h1 ? sx : sx + 2, up + 4 - cy, 2, Math.abs(h0 - h1), 9)
+            }
+            let wy = (hgt + 4) & ~15
+            while (wy - cy < 120) {
+                const y0 = Math.max(top + 4, wy - cy)
+                const y1 = wy + 16 - cy
+                let c = 9
+                if (zone == 0) c = (((wx >> 4) + (wy >> 4)) & 1) == 0 ? 9 : 10
+                else if (zone == 1) c = (((wy + ((wx >> 5) & 3) * 4) >> 4) & 1) == 0 ? 9 : 10
+                else if (zone == 2) c = ((wx & 15) < 4 || (wy >> 4) % 3 == 0) ? 10 : 9
+                else c = ((wy >> 4) & 1) == 0 ? 9 : 10
+                if (y1 > y0) t.fillRect(bx, y0, bw, y1 - y0, c)
+                if (zone == 2 && y0 == wy - cy) t.fillRect(bx, y0, bw, 1, 8)
+                wy += 16
+            }
+        }
+        for (let p = 0; p < plats.length; p += 4) {
+            const px = Math.floor(platX(p)) - cx
+            if (px > 160 || px + plats[p + 2] < 0) continue
+            const py = plats[p + 1] - cy
+            t.fillRect(px, py, plats[p + 2], 8, 9)
+            t.fillRect(px, py, plats[p + 2], 3, 7)
+            t.fillRect(px, py + 7, plats[p + 2], 1, 10)
+            if (plats[p + 3] != 0) { t.fillRect(px + 2, py + 3, 3, 3, 14); t.fillRect(px + plats[p + 2] - 5, py + 3, 3, 3, 14) }
+        }
+        const blink = Math.floor(control.millis() / 120) % 2
+        for (const th of things) {
+            const tx = Math.floor(th.x) - cx
+            if (tx < -24 || tx > 184) continue
+            const ty = Math.floor(th.y) - cy
+            const k = th.kind
+            if (k == K_SPARK || k == K_LOST) {
+                if (k == K_LOST && th.t > 3 && blink) continue
+                if (blink) { t.fillCircle(tx, ty, 2, 3); t.setPixel(tx - 1, ty - 1, 1) } else { t.fillRect(tx - 1, ty - 2, 2, 5, 3); t.setPixel(tx - 1, ty - 1, 1) }
+            } else if (k == K_SPRING) {
+                const sq = th.t < 0.2 ? 2 : 0
+                t.fillRect(tx - 5, ty - 6 + sq, 10, 3, 2)
+                t.fillRect(tx - 5, ty - 6 + sq, 10, 1, 1)
+                t.fillRect(tx - 3, ty - 3 + sq, 6, 3 - sq, 14)
+            } else if (k == K_PAD) {
+                t.fillRect(tx - 6, ty - 2, 12, 2, 14)
+                for (let j = 0; j < 2; j++) { t.drawLine(tx - 4 + j * 5, ty - 5, tx - 2 + j * 5, ty - 3, 4); t.drawLine(tx - 2 + j * 5, ty - 3, tx - 4 + j * 5, ty - 1, 4) }
+            } else if (k == K_SPIKES) {
+                for (let j = 0; j < 4; j++) { t.drawLine(tx - 8 + j * 4, ty, tx - 6 + j * 4, ty - 6, 14); t.drawLine(tx - 6 + j * 4, ty - 6, tx - 4 + j * 4, ty, 14); t.setPixel(tx - 6 + j * 4, ty - 6, 1) }
+            } else if (k == K_ZAP) {
+                t.fillRect(tx - 1, ty - 28, 3, 28, 14)
+                t.fillRect(tx - 2, ty - 30, 5, 3, 14)
+                if (Math.floor(th.t / 1.2) % 2 == 0)
+                    for (let j = 0; j < 6; j++) t.setPixel(tx + randint(-3, 3), ty - 4 - j * 4, j % 2 ? 7 : 1)
+            } else if (k == K_CRAWL) {
+                const im = th.vx > 0 ? crawlImg : crawlImg
+                t.drawTransparentImage(im, tx - 7, ty - 8)
+            } else if (k == K_FLY) {
+                t.drawTransparentImage(flyImg[blink], tx - 6, ty - 4)
+            } else if (k == K_ROLLER) {
+                t.fillCircle(tx, ty - 6, 5, 14)
+                t.fillCircle(tx - 1, ty - 7, 2, 1)
+                for (let j = 0; j < 6; j++) {
+                    const a = th.a + j * 1.047
+                    t.drawLine(tx + Math.round(Math.cos(a) * 5), ty - 6 + Math.round(Math.sin(a) * 5), tx + Math.round(Math.cos(a) * 8), ty - 6 + Math.round(Math.sin(a) * 8), 12)
+                }
+            } else if (k == K_BOX) {
+                t.drawTransparentImage(boxImg, tx - 6, ty - 11)
+                t.fillCircle(tx, ty - 7, 2, blink ? 3 : 1)
+            } else if (k == K_CHECK) {
+                t.fillRect(tx, ty - 24, 2, 24, 14)
+                t.fillCircle(tx + 1, ty - 26, 3, checkX >= th.x ? 2 : 6)
+            } else if (k == K_GOAL) {
+                t.fillRect(tx, ty - 30, 2, 30, 14)
+                const w = Math.abs(Math.floor(Math.cos(th.t * (clearT > 0 ? 12 : 2)) * 10)) + 1
+                t.fillRect(tx + 1 - w, ty - 44, w * 2, 14, boss && boss.alive ? 14 : 3)
+                t.drawRect(tx + 1 - w, ty - 44, w * 2, 14, 1)
+            } else if (k == K_BOSS) {
+                if (th.a > 0 || blink) t.drawTransparentImage(bossImg, tx - 12, ty - 8)
+                if (th.a > 0 && camX >= arenaL - 6) {
+                    for (let j = 0; j < 6; j++) t.fillRect(56 + j * 8, 30, 6, 3, j < th.a ? 2 : 14)
+                }
+            } else if (k == K_BOMB) {
+                t.fillCircle(tx, ty, 3, 15)
+                t.setPixel(tx + 1, ty - 4, blink ? 4 : 2)
+            }
+        }
+        const zx = Math.floor(x) - cx
+        const zy = Math.floor(y) - cy
+        if (!(inv > 0 && blink) && !over) drawZip(t, zx, zy)
+        if (shield && !dead) t.drawCircle(zx, zy - 7, 10, blink ? 5 : 1)
+        if (onGround && Math.abs(gs) > 300 && !dead) {
+            for (let j = 0; j < 3; j++) t.drawLine(zx - face * (10 + j * 6), zy - 4 - j * 3, zx - face * (18 + j * 6), zy - 4 - j * 3, shoesT > 0 ? 3 : 1)
+        }
+        if (charge > 0) t.fillRect(zx - 8, zy + 2, charge * 2, 2, 4)
+        if (popT > 0) OS.shadow(t, popS, Math.floor(popX) - cx - popS.length * 3, Math.floor(popY) - cy - Math.floor((0.8 - popT) * 20), 1, 15, image.font5)
+        // HUD
+        OS.shadow(t, "SCORE", 3, 3, 3, 15, image.font5); OS.shadow(t, "" + score, 36, 3, 1, 15, image.font5)
+        const sec = Math.floor(time)
+        OS.shadow(t, "TIME", 3, 11, 3, 15, image.font5)
+        OS.shadow(t, Math.idiv(sec, 60) + ":" + (sec % 60 < 10 ? "0" : "") + (sec % 60), 36, 11, 1, 15, image.font5)
+        OS.shadow(t, "SPARKS", 3, 19, sparks == 0 && blink ? 2 : 3, 15, image.font5); OS.shadow(t, "" + sparks, 42, 19, 1, 15, image.font5)
+        t.drawTransparentImage(ballImg[0], 128, 2)
+        OS.shadow(t, "x" + Math.max(0, lives), 144, 6, 1, 15, image.font5)
+        if (shoesT > 0) OS.shadow(t, "FAST", 128, 18, blink ? 3 : 4, 15, image.font5)
+        if (time < 2.5 && clearT <= 0) {
+            t.fillRect(30, 40, 100, 26, 15)
+            t.drawRect(30, 40, 100, 26, 3)
+            OS.center(t, ZNAME[zone], 44, 3, image.font8)
+            OS.center(t, "STAGE " + stage + (bossOn ? "  BOSS!" : ""), 56, 1, image.font5)
+        }
+        if (clearT > 0) {
+            t.fillRect(20, 40, 120, 30, 15)
+            OS.center(t, "STAGE " + stage + " CLEAR!", 44, 3, image.font8)
+            OS.center(t, "SPARK BONUS " + sparks * 100, 58, 1, image.font5)
+        }
+        if (over) OS.endCard(t, "GAME OVER", score, best, isNew, 15, 1, 3)
+    }
+
+    function newStage() {
+        generate()
+        OS.palette(PALS[zone])
+        buildZoneArt()
+        x = 40
+        y = surf(x)
+        gs = 0; vx = 0; vy = 0
+        onGround = true; onPlat = -1; rolling = false; crouch = false; charge = 0
+        checkX = 40
+        time = 0
+        clearT = 0
+        camX = 0
+        camY = y - 72
+    }
+
+    function newGame(st: number[]) {
+        stage = st ? st[0] : 1
+        lives = st ? st[1] : 3
+        sparks = 0
+        score = st ? st[2] : 0
+        shield = false
+        shoesT = 0
+        over = false
+        dead = false
+        isNew = false
+        best = OS.hiScore(11)
+        newStage()
+    }
+
+    export function start() {
+        scene.setBackgroundColor(5)
+        buildArt()
+        newGame(OS.loadState())
+        OS.onSave(function () {
+            OS.saveLabel = "STAGE " + stage
+            return [stage, Math.max(0, lives), score]
+        })
+        clock = new OS.Clock()
+        controller.A.onEvent(ControllerButtonEvent.Pressed, function () { if (over) newGame(null) })
+        controller.B.onEvent(ControllerButtonEvent.Pressed, function () { if (over) OS.toMenu() })
+        game.onUpdate(update)
+        scene.createRenderable(0, function (t: Image, c: scene.Camera) { render(t) })
+    }
+
+    export function icon(): Image {
+        const m = image.create(24, 24)
+        m.fill(9)
+        m.fillRect(0, 15, 24, 9, 14)
+        for (let k = 0; k < 24; k += 8) m.fillRect(k, 17, 4, 7, 4)
+        m.fillRect(0, 14, 24, 2, 7)
+        m.fillCircle(12, 9, 5, 7); m.drawLine(8, 7, 16, 11, 6)
+        m.fillRect(13, 7, 3, 2, 1)
+        for (let k = 0; k < 3; k++) m.drawLine(1, 6 + k * 3, 5, 6 + k * 3, 1)
+        m.fillCircle(20, 5, 2, 5); m.setPixel(19, 4, 1)
+        return m
+    }
+
+    OS.register(11, "DASH RUSH", "High-speed runner, 4 zones", "SPEED", start, icon,
+        "LEFT/RT=RUN;A=JUMP (HOLD HIGH);DOWN+RUN=ROLL ATTACK;STILL+DN=CROUCH;CROUCH+A=REV SPIN DASH;RELEASE=LAUNCH DASH;SPIN=SMASH ROBOTS;CHAIN=DOUBLE POINTS;BOXES=SHIELD, SHOES;ROLLERS=STOMP ONLY;BOSS=BOUNCE ON TOP;SPARKS=100 = 1-UP")
 }
 
 // ============================================================
@@ -834,10 +3757,13 @@ namespace Blocks {
 //   Crouch + A low punch, Crouch + B sweep (knockdown), air A/B
 //   KI BLAST      Down, Down-Forward, Forward + A
 //   RISING STRIKE Forward, Down, Down-Forward + A  (anti-air, invincible start)
-//   Best of 3 rounds, beat 4 rivals to become champion.
+//   SUPER (meter full) Down, Down-Forward, Forward + B
+//   Pick 1 of 6 fighters and a stage (or AUTO = each rival's home),
+//   best of 3 rounds, beat 5 rivals to become champion.
 //
-//  Tech: fighters are drawn from ~12 rectangles per pose (no sprite
-//  sheets), so palettes are free and memory stays tiny; frame data
+//  Tech: fighters are drawn from ~14 rectangles per pose in two passes
+//  (black outline, then colour), so any palette works and memory stays
+//  tiny; each stage is pre-rendered once into one image; frame data
 //  (startup/active/recovery, hit/hurt boxes) lives in flat tables;
 //  motion inputs are read from a short timestamped direction buffer.
 // ============================================================
@@ -853,43 +3779,49 @@ namespace Fist {
     const ST_KO = 6
     const ST_WIN = 7
     // moves: 0 jab, 1 kick, 2 low punch, 3 sweep, 4 air kick, 5 air punch, 6 ki blast, 7 rising strike
-    const MV_START = hex`320064003200780032003c00c8001400`
-    const MV_ACTIVE = hex`50006400500078009001900132001801`
-    const MV_REC = hex`7800dc0078002c01000000005e01c201`
-    const MV_DMG = hex`06000a0005000900090007000c000e00`
-    const MV_X0 = hex`08000800080006000400040000000200`
-    const MV_X1 = hex`16001b0015001a001400130000000e00`
-    const MV_Y0 = hex`e1ffe8fff2fffaffeeffe8ff0000d2ff`
-    const MV_Y1 = hex`e7fff1fff9fffffffafff4ff0000f6ff`
-    const MV_LOW = hex`00000000010001000000000000000000`
-    const MV_AIR = hex`00000000000000000100010000000000`
-    const MV_KD = hex`00000000000001000000000000000100`
-    const MV_STUN = hex`dc004001dc00f4014001180190015802`
-    const MV_PUSH = hex`3200500028003c003c0032005a002800`
-    // roster: name, gi, belt, skin, hair, hp, skill
-    const NAMES = ["KAI", "RAZA", "TORA", "VEX", "KAGE"]
-    const GI = hex`0100020006000a000f00`
-    const BELT = hex`0f000f0005000f000200`
-    const SKIN = hex`0d000e000d000d000d00`
-    const HAIR = hex`0f000f00040001000c00`
-    const MAXHP = hex`6400640069006e008200`
+    const MV_START = hex`320064003200780032003c00c8001400fa00`
+    const MV_ACTIVE = hex`500064005000780090019001320018019001`
+    const MV_REC = hex`7800dc0078002c01000000005e01c201c201`
+    const MV_DMG = hex`06000a0005000900090007000c000e001600`
+    const MV_X0 = hex`080008000800060004000400000002000000`
+    const MV_X1 = hex`16001b0015001a001400130000000e000000`
+    const MV_Y0 = hex`e1ffe8fff2fffaffeeffe8ff0000d2ff0000`
+    const MV_Y1 = hex`e7fff1fff9fffffffafff4ff0000f6ff0000`
+    const MV_LOW = hex`000000000100010000000000000000000000`
+    const MV_AIR = hex`000000000000000001000100000000000000`
+    const MV_KD = hex`000000000000010000000000000001000100`
+    const MV_STUN = hex`dc004001dc00f40140011801900158025802`
+    const MV_PUSH = hex`3200500028003c003c0032005a0028005a00`
+    // roster: name, gi, belt, skin, hair, hair style, hp, power %, speed %, ki colour, home stage
+    const NAMES = ["KAI", "RAZA", "TORA", "LIN", "BRUNO", "KAGE"]
+    const GI = hex`010002000400060008000f00`
+    const BELT = hex`0f000f000500050005000200`
+    const SKIN = hex`0d000e000d000d000e000d00`
+    const HAIR = hex`0f000f00050003000e000f00`
+    const STYLE = hex`000001000100020003000400`       // 0 short, 1 spiky, 2 ponytail, 3 bald, 4 ninja mask
+    const MAXHP = hex`6400640069005a007d007800`
+    const POW = hex`64006e0069005a007d007300`
+    const SPD = hex`64005f006900780050006e00`
+    const KI = hex`090004000500060002000a00`
+    const HOME = hex`000001000200030001000200`
+    const SNAMES = ["ROOFTOP", "DOJO", "TEMPLE", "HARBOR", "AUTO"]
 
     class Fighter {
         def: number; x: number; y: number; vx: number; vy: number; face: number
         hp: number; disp: number; state: number; t: number; move: number; hit: boolean; stun: number
         crouch: boolean; back: boolean; cpu: boolean; wins: number; flash: number; projCd: number; walkT: number
-        inDir: number; aiT: number; aiHold: number
+        inDir: number; aiT: number; aiHold: number; meter: number
         constructor(def: number, cpu: boolean) {
             this.def = def; this.cpu = cpu; this.wins = 0
             this.x = 0; this.y = FLOOR; this.vx = 0; this.vy = 0; this.face = 1
             this.hp = OS.rd(MAXHP, def); this.disp = this.hp; this.state = ST_IDLE; this.t = 0; this.move = -1
             this.hit = false; this.stun = 0; this.crouch = false; this.back = false; this.flash = 0
-            this.projCd = 0; this.walkT = 0; this.inDir = 0; this.aiT = 0; this.aiHold = 0
+            this.projCd = 0; this.walkT = 0; this.inDir = 0; this.aiT = 0; this.aiHold = 0; this.meter = 0
         }
     }
     class Ball {
-        x: number; y: number; vx: number; owner: Fighter; alive: boolean
-        constructor() { this.x = 0; this.y = 0; this.vx = 0; this.owner = null; this.alive = false }
+        x: number; y: number; vx: number; owner: Fighter; alive: boolean; big: boolean
+        constructor() { this.x = 0; this.y = 0; this.vx = 0; this.owner = null; this.alive = false; this.big = false }
     }
 
     let bg: Image = null
@@ -899,7 +3831,13 @@ namespace Fist {
     let clock: OS.Clock = null
     let ladder = 1
     let round = 1
-    let rstate = 0          // 0 intro, 1 fight, 2 ko, 3 match result, 4 game over / champion
+    let rstate = 0          // 0 intro, 1 fight, 2 ko, 3 match result, 4 game over / champion, 5 select fighter, 6 select stage
+    let pick = 0
+    let stagePick = 4
+    let stage = 0
+    let order: number[] = []
+    let flashT = 0
+    let petals = 0
     let rT = 0
     let timer = 60
     let score = 0
@@ -919,29 +3857,93 @@ namespace Fist {
     const hTime: number[] = [0, 0, 0, 0, 0, 0, 0, 0]
     let lastDir = 5
 
-    // ---------- stage ----------
-    function buildStage() {
-        bg = image.create(160, 120)
-        const bands = [12, 12, 10, 10, 3, 3, 4]
-        for (let i = 0; i < bands.length; i++) bg.fillRect(0, i * 11, 160, 11, bands[i])
-        bg.fillCircle(118, 70, 12, 5)
-        bg.fillRect(0, 74, 160, 26, 4)
-        // skyline
+    // ---------- stages (pre-rendered once per match) ----------
+    function skyline(c: number, win: number) {
         let x = 0
-        let s = 7
+        let sd = 7
         while (x < 160) {
-            s = (s * 37 + 11) % 101
-            const w = 10 + s % 14
-            const h = 18 + (s * 3) % 30
-            bg.fillRect(x, 96 - h, w, h, 15)
+            sd = (sd * 37 + 11) % 101
+            const w = 10 + sd % 14
+            const h = 18 + (sd * 3) % 30
+            bg.fillRect(x, 96 - h, w, h, c)
             for (let wy = 96 - h + 3; wy < 92; wy += 5)
                 for (let wx = x + 2; wx < x + w - 2; wx += 4)
-                    if ((wx * 7 + wy * 3 + s) % 5 == 0) bg.fillRect(wx, wy, 2, 2, 5)
+                    if ((wx * 7 + wy * 3 + sd) % 5 == 0) bg.fillRect(wx, wy, 2, 2, win)
             x += w + 1
         }
-        bg.fillRect(0, 96, 160, 24, 14)
-        for (let y = 98; y < 120; y += 4) bg.drawLine(0, y, 159, y, 13)
-        for (let k = 0; k < 9; k++) bg.drawLine(80 + (k - 4) * 12, 96, 80 + (k - 4) * 40, 119, 13)
+    }
+
+    function buildStage(n: number) {
+        stage = n
+        bg = image.create(160, 120)
+        if (n == 0) {                          // city rooftop at sunset
+            const bands = [12, 12, 10, 10, 3, 3, 4]
+            for (let i = 0; i < bands.length; i++) bg.fillRect(0, i * 11, 160, 11, bands[i])
+            bg.fillCircle(118, 70, 12, 5)
+            bg.fillRect(0, 74, 160, 26, 4)
+            skyline(15, 5)
+            bg.fillRect(0, 96, 160, 24, 14)
+            for (let y = 98; y < 120; y += 4) bg.drawLine(0, y, 159, y, 13)
+            for (let k = 0; k < 9; k++) bg.drawLine(80 + (k - 4) * 12, 96, 80 + (k - 4) * 40, 119, 13)
+            bg.fillRect(0, 92, 160, 4, 11); bg.fillRect(0, 92, 160, 1, 1)
+        } else if (n == 1) {                   // dojo: paper walls, beams, lanterns, wooden floor
+            bg.fill(14)
+            for (let x = 0; x < 160; x += 40) {
+                bg.fillRect(x + 4, 14, 32, 70, 13)
+                for (let gx = x + 4; gx < x + 36; gx += 8) bg.drawLine(gx, 14, gx, 83, 11)
+                for (let gy = 14; gy < 84; gy += 10) bg.drawLine(x + 4, gy, x + 35, gy, 11)
+                bg.fillRect(x, 0, 4, 96, 15)
+            }
+            bg.fillRect(0, 0, 160, 14, 15); bg.fillRect(0, 10, 160, 2, 14)
+            for (let k = 0; k < 3; k++) { const lx = 30 + k * 50; bg.drawLine(lx, 12, lx, 20, 15); bg.fillCircle(lx, 26, 6, 2); bg.fillRect(lx - 6, 25, 13, 1, 4); bg.fillRect(lx - 2, 32, 5, 2, 15) }
+            // hanging scroll with brush strokes
+            bg.fillRect(70, 30, 20, 46, 1); bg.fillRect(68, 28, 24, 3, 14); bg.fillRect(68, 75, 24, 3, 14)
+            bg.fillRect(78, 36, 3, 10, 15); bg.fillRect(74, 40, 11, 2, 15); bg.fillRect(76, 52, 8, 2, 15)
+            bg.fillRect(79, 54, 2, 12, 15); bg.fillRect(75, 62, 3, 6, 15); bg.fillRect(84, 66, 2, 2, 2)
+            bg.fillRect(0, 84, 160, 12, 4)
+            bg.fillRect(0, 96, 160, 24, 14)
+            for (let y = 99; y < 120; y += 5) bg.drawLine(0, y, 159, y, 4)
+            for (let k = 0; k < 11; k++) bg.drawLine(80 + (k - 5) * 16, 96, 80 + (k - 5) * 34, 119, 15)
+        } else if (n == 2) {                   // temple courtyard at night, cherry trees
+            const bands = [15, 15, 12, 12, 12, 10, 10]
+            for (let i = 0; i < bands.length; i++) bg.fillRect(0, i * 13, 160, 13, bands[i])
+            for (let k = 0; k < 24; k++) bg.setPixel((k * 53 + 9) % 160, (k * 29) % 50, 1)
+            bg.fillCircle(30, 22, 10, 13); bg.fillCircle(33, 20, 9, 1)
+            // pagoda
+            for (let k = 0; k < 4; k++) {
+                const w = 60 - k * 12
+                const y = 80 - k * 16
+                bg.fillRect(110 - w / 2, y, w, 4, 15)
+                bg.fillRect(110 - w / 2 + 6, y + 4, w - 12, 12, 12)
+                bg.fillRect(110 - 3, y + 7, 6, 9, 2)
+            }
+            bg.fillRect(108, 6, 4, 12, 15)
+            for (let k = 0; k < 2; k++) {
+                const tx = k == 0 ? 10 : 150
+                bg.fillRect(tx - 2, 50, 4, 46, 14)
+                for (let j = 0; j < 9; j++) bg.fillCircle(tx + ((j * 7) % 22) - 11, 40 + ((j * 5) % 18), 6, j % 2 ? 3 : 11)
+            }
+            bg.fillRect(0, 96, 160, 24, 11)
+            for (let y = 100; y < 120; y += 6) bg.drawLine(0, y, 159, y, 12)
+            for (let k = 0; k < 9; k++) bg.drawLine(80 + (k - 4) * 14, 96, 80 + (k - 4) * 36, 119, 12)
+        } else {                               // harbour by day
+            bg.fillRect(0, 0, 160, 50, 9)
+            bg.fillRect(0, 30, 160, 20, 1)
+            bg.fillCircle(130, 14, 8, 5)
+            bg.fillRect(0, 50, 160, 46, 8)
+            for (let y = 54; y < 96; y += 5) for (let x = (y * 7) % 12; x < 160; x += 12) bg.fillRect(x, y, 5, 1, 9)
+            // ship
+            bg.fillRect(20, 58, 60, 10, 2); bg.fillRect(24, 68, 52, 4, 3); bg.fillRect(34, 48, 26, 10, 1)
+            bg.fillRect(40, 38, 6, 10, 15); bg.fillRect(52, 40, 4, 8, 15)
+            for (let k = 0; k < 5; k++) bg.fillRect(36 + k * 5, 51, 2, 2, 8)
+            // crates + crane
+            bg.fillRect(120, 70, 18, 16, 14); bg.drawRect(120, 70, 18, 16, 15); bg.drawLine(120, 70, 137, 85, 15)
+            bg.fillRect(146, 30, 3, 66, 4); bg.fillRect(110, 30, 40, 3, 4); bg.drawLine(114, 33, 114, 60, 15)
+            bg.fillRect(0, 86, 160, 10, 14)
+            bg.fillRect(0, 96, 160, 24, 14)
+            for (let y = 96; y < 120; y += 4) bg.drawLine(0, y, 159, y, 15)
+            for (let x = 0; x < 160; x += 20) bg.fillRect(x, 86, 3, 34, 15)
+        }
     }
 
     // ---------- round flow ----------
@@ -957,19 +3959,33 @@ namespace Fist {
         rT = 2.2
     }
     function newMatch() {
-        p2 = new Fighter(ladder, true)
+        p2 = new Fighter(order[ladder - 1], true)
         p1.wins = 0
+        p1.meter = 0
         round = 1
+        buildStage(stagePick == 4 ? OS.rd(HOME, p2.def) : stagePick)
         resetRound()
     }
+    function buildOrder() {
+        // everyone but you, KAGE (or BRUNO if you are KAGE) saved for last
+        order = []
+        const boss = pick == 5 ? 4 : 5
+        for (let i = 0; i < 6; i++) if (i != pick && i != boss) order.push(i)
+        order.push(boss)
+    }
+    function beginRun() {
+        p1 = new Fighter(pick, false)
+        buildOrder()
+        newMatch()
+    }
     function newGame() {
-        p1 = new Fighter(0, false)
         ladder = 1
         score = 0
         isNew = false
         champion = false
         best = OS.hiScore(7)
-        newMatch()
+        rstate = 5
+        buildStage(0)
     }
     function endRound(winner: Fighter) {
         rstate = 2
@@ -990,8 +4006,12 @@ namespace Fist {
     function afterRound() {
         if (p1.wins >= 2) {
             ladder++
-            if (ladder >= NAMES.length) { champion = true; finish() }
-            else newMatch()
+            if (ladder > order.length) { champion = true; finish(); OS.clearSave() }
+            else {
+                newMatch()
+                OS.saveLabel = NAMES[pick] + " " + ladder + "/5"
+                OS.save(true)
+            }
         } else if (p2.wins >= 2 || round >= 5) finish()
         else { round++; resetRound() }
     }
@@ -1005,6 +4025,7 @@ namespace Fist {
     // ---------- moves ----------
     function startMove(f: Fighter, m: number) {
         if (m == 6 && f.projCd > 0) m = 0
+        if (m == 8) { f.meter = 0; flashT = 0.5; music.powerUp.play() }
         f.state = ST_ATTACK
         f.move = m
         f.t = 0
@@ -1031,10 +4052,14 @@ namespace Fist {
             tgt.state = ST_BLOCK
             tgt.stun = 0.18
             tgt.vx = -tgt.face * push * 0.6
-            if (m == 6) tgt.hp = Math.max(1, tgt.hp - 2)
+            if (m == 6 || m == 8) tgt.hp = Math.max(1, tgt.hp - (m == 8 ? 5 : 2))
+            tgt.meter = Math.min(100, tgt.meter + 3)
             OS.blip(400, 20)
         } else {
-            const scaled = tgt.state == ST_HIT ? Math.ceil(OS.rd(MV_DMG, m) * 0.8) : OS.rd(MV_DMG, m)
+            const base = Math.ceil(OS.rd(MV_DMG, m) * OS.rd(POW, att.def) / 100)
+            const scaled = tgt.state == ST_HIT ? Math.ceil(base * 0.8) : base
+            att.meter = Math.min(100, att.meter + 9)
+            tgt.meter = Math.min(100, tgt.meter + 6)
             tgt.hp = Math.max(0, tgt.hp - scaled)
             tgt.flash = 0.1
             tgt.stun = OS.rdf(MV_STUN, m)
@@ -1051,7 +4076,7 @@ namespace Fist {
     }
 
     function checkHit(f: Fighter, o: Fighter) {
-        if (f.state != ST_ATTACK || f.hit || f.move == 6) return
+        if (f.state != ST_ATTACK || f.hit || f.move == 6 || f.move == 8) return
         const m = f.move
         const st = OS.rdf(MV_START, m)
         if (f.t < st || (OS.rdf(MV_ACTIVE, m) > 0 && f.t > st + OS.rdf(MV_ACTIVE, m) && !OS.rd(MV_AIR, m))) return
@@ -1074,7 +4099,7 @@ namespace Fist {
         const onGround = f.y >= FLOOR - 0.5
         if (f.state == ST_IDLE && onGround) {
             f.face = o.x > f.x ? 1 : -1
-            const sp = f.inDir > 0 ? 52 : 42
+            const sp = (f.inDir > 0 ? 52 : 42) * OS.rd(SPD, f.def) / 100
             f.vx = f.crouch ? 0 : f.inDir * f.face * sp
             if (f.inDir != 0 && !f.crouch) f.walkT += dt
         } else if (f.state == ST_HIT || f.state == ST_BLOCK) {
@@ -1088,9 +4113,9 @@ namespace Fist {
         } else if (f.state == ST_ATTACK) {
             f.t += dt
             const m = f.move
-            if (m == 6 && f.t >= OS.rdf(MV_START, 6) && f.projCd <= 0) {
+            if ((m == 6 || m == 8) && f.t >= OS.rdf(MV_START, m) && f.projCd <= 0) {
                 for (const b of balls) if (!b.alive) {
-                    b.alive = true; b.owner = f; b.x = f.x + f.face * 14; b.y = f.y - 26; b.vx = f.face * 95
+                    b.alive = true; b.owner = f; b.x = f.x + f.face * 14; b.y = f.y - 26; b.vx = f.face * (m == 8 ? 120 : 95); b.big = m == 8
                     f.projCd = 1.2
                     break
                 }
@@ -1160,7 +4185,10 @@ namespace Fist {
                 if (!air && hasSeq(6, 2, 3)) startMove(p1, 7)
                 else if (!air && hasSeq(2, 3, 6)) startMove(p1, 6)
                 else startMove(p1, air ? 5 : (p1.crouch ? 2 : 0))
-            } else if (bEdge) startMove(p1, air ? 4 : (p1.crouch ? 3 : 1))
+            } else if (bEdge) {
+                if (!air && p1.meter >= 100 && hasSeq(2, 3, 6)) startMove(p1, 8)
+                else startMove(p1, air ? 4 : (p1.crouch ? 3 : 1))
+            }
             else if (upEdge && !air && p1.state == ST_IDLE) {
                 p1.state = ST_JUMP
                 p1.vy = -270
@@ -1174,7 +4202,7 @@ namespace Fist {
     function cpuThink(dt: number) {
         const f = p2
         const o = p1
-        const lv = ladder
+        const lv = Math.min(4, ladder)
         f.aiT -= dt
         if (f.aiHold > 0) f.aiHold -= dt
         else { f.back = false; f.crouch = false }
@@ -1194,6 +4222,7 @@ namespace Fist {
         const r = Math.random()
         f.inDir = 0
         if (o.state == ST_JUMP && dx < 42 && r < 0.2 + lv * 0.1) { startMove(f, 7); return }
+        if (f.meter >= 100 && dx > 40 && r < 0.4) { startMove(f, 8); return }
         if (dx > 70) {
             if (r < 0.2 + lv * 0.06 && f.projCd <= 0) startMove(f, 6)
             else f.inDir = 1
@@ -1214,6 +4243,8 @@ namespace Fist {
     // ---------- update ----------
     function update() {
         let dt = clock.tick(0.05)
+        if (rstate >= 5) return
+        if (flashT > 0) { flashT -= dt; dt *= 0.25 }               // super flash: the world slows
         if (rstate == 2) dt *= rT > 1.6 ? 0.3 : 1         // slow-motion on the deciding hit
         if (shake > 0) shake -= dt
         if (sparkT > 0) sparkT -= dt
@@ -1244,22 +4275,29 @@ namespace Fist {
             b.x += b.vx * dt
             if (b.x < -8 || b.x > 168) { b.alive = false; continue }
             for (const o of balls) {
-                if (o != b && o.alive && o.owner != b.owner && Math.abs(o.x - b.x) < 8) { o.alive = false; b.alive = false; sparkX = b.x; sparkY = b.y; sparkT = 0.15 }
+                if (o != b && o.alive && o.owner != b.owner && Math.abs(o.x - b.x) < 8) {
+                    o.alive = o.big && !b.big
+                    b.alive = b.big && !o.big
+                    sparkX = b.x; sparkY = b.y; sparkT = 0.15
+                }
             }
             if (!b.alive) continue
             const t = b.owner == p1 ? p2 : p1
-            if (rstate == 1 && !invincible(t) && Math.abs(t.x - b.x) < 10 && b.y > t.y - (t.crouch ? 20 : 36)) {
+            if (rstate == 1 && !invincible(t) && Math.abs(t.x - b.x) < (b.big ? 14 : 10) && (b.big || b.y > t.y - (t.crouch ? 20 : 36))) {
                 b.alive = false
-                applyHit(b.owner, t, 6, b.x, b.y)
+                applyHit(b.owner, t, b.big ? 8 : 6, b.x, b.y)
             }
         }
     }
 
     // ---------- drawing ----------
     let sx = 0
+    let pass = 0
     function R(t: Image, f: Fighter, dx: number, dy: number, w: number, h: number, c: number) {
-        const x = f.face > 0 ? f.x + dx : f.x - dx - w
-        t.fillRect(Math.floor(x) + sx, Math.floor(f.y + dy), w, h, c)
+        const x = Math.floor(f.face > 0 ? f.x + dx : f.x - dx - w) + sx
+        const y = Math.floor(f.y + dy)
+        if (pass == 0) t.fillRect(x - 1, y - 1, w + 2, h + 2, 15)      // outline pass
+        else t.fillRect(x, y, w, h, c)
     }
 
     function drawFighter(t: Image, f: Fighter) {
@@ -1267,9 +4305,11 @@ namespace Fist {
         const belt = OS.rd(BELT, f.def)
         const skin = f.flash > 0 ? 1 : OS.rd(SKIN, f.def)
         const hair = OS.rd(HAIR, f.def)
-        const pants = gi == 15 ? 12 : gi
+        const style = OS.rd(STYLE, f.def)
+        const pants = gi == 15 ? 12 : (f.def == 4 ? 8 : gi)
+        const wide = f.def == 4 ? 2 : 0
         // shadow
-        t.fillRect(Math.floor(f.x) - 9 + sx, FLOOR, 18, 2, 15)
+        if (pass == 0) t.fillRect(Math.floor(f.x) - 9 + sx, FLOOR, 18, 2, 15)
         if (f.state == ST_KO || (f.state == ST_DOWN && f.y >= FLOOR - 2 && f.vy == 0)) {
             R(t, f, -16, -6, 24, 5, gi); R(t, f, 6, -5, 14, 4, pants); R(t, f, -23, -7, 7, 7, skin); R(t, f, -24, -7, 3, 7, hair)
             return
@@ -1299,12 +4339,19 @@ namespace Fist {
         }
         // torso, belt, head
         const ty = -28 + top + bob
-        R(t, f, -6 + lean, ty, 12, 14, gi)
-        R(t, f, -6 + lean, ty + 12, 12, 2, belt)
+        R(t, f, -6 + lean - wide, ty, 12 + wide * 2, 14, f.def == 4 ? skin : gi)
+        if (f.def == 4) R(t, f, -6 + lean - wide, ty + 8, 12 + wide * 2, 6, gi)        // wrestler: bare chest
+        else if (f.def != 5) R(t, f, -1 + lean, ty, 4, 6, skin)                       // open gi collar
+        if (f.def == 2 && pass == 1) { R(t, f, -5 + lean, ty + 3, 2, 1, 15); R(t, f, 2 + lean, ty + 6, 2, 1, 15); R(t, f, -3 + lean, ty + 9, 2, 1, 15) }   // tiger stripes
+        R(t, f, -6 + lean - wide, ty + 12, 12 + wide * 2, 2, belt)
         R(t, f, -3 + lean * 2, ty - 8, 7, 8, skin)
-        R(t, f, -4 + lean * 2, ty - 9, 8, 3, hair)
-        R(t, f, -4 + lean * 2, ty - 9, 2, 6, hair)
-        R(t, f, 2 + lean * 2, ty - 5, 1, 1, 15)
+        const hx = lean * 2
+        if (style == 0) { R(t, f, -4 + hx, ty - 9, 8, 3, hair); R(t, f, -4 + hx, ty - 9, 2, 6, hair) }
+        else if (style == 1) { R(t, f, -5 + hx, ty - 10, 9, 3, hair); R(t, f, -4 + hx, ty - 12, 2, 2, hair); R(t, f, 0 + hx, ty - 12, 2, 2, hair); R(t, f, -5 + hx, ty - 8, 2, 5, hair) }
+        else if (style == 2) { R(t, f, -4 + hx, ty - 9, 8, 3, hair); R(t, f, -7 + hx, ty - 8, 4, 3, hair); R(t, f, -9 + hx, ty - 6, 3, 8, hair) }
+        else if (style == 4) { R(t, f, -4 + hx, ty - 9, 8, 4, 15); R(t, f, -4 + hx, ty - 4, 8, 4, 12) }
+        if (style != 4 && f.def != 4 && pass == 1) { R(t, f, -4 + hx, ty - 7, 8, 1, belt == 15 ? 2 : belt); R(t, f, -6 + hx - (Math.floor(control.millis() / 200) % 2), ty - 7, 2, 1, belt == 15 ? 2 : belt) }   // headband
+        if (pass == 1) R(t, f, 2 + hx, ty - 5, 1, 1, style == 4 ? 1 : 15)
         // arms
         if (f.state == ST_BLOCK || (f.back && f.state == ST_IDLE && f.stun > 0)) {
             R(t, f, 4, ty + 1, 4, 3, gi); R(t, f, 6, ty - 3, 3, 12, skin)
@@ -1333,27 +4380,46 @@ namespace Fist {
         const max = OS.rd(MAXHP, f.def)
         const hpW = Math.floor(w * f.hp / max)
         const dW = Math.floor(w * f.disp / max)
-        t.fillRect(x - 1, 3, w + 2, 7, 1)
-        t.fillRect(x, 4, w, 5, 15)
-        if (right) { t.fillRect(x + w - dW, 4, dW, 5, 2); t.fillRect(x + w - hpW, 4, hpW, 5, 5) }
-        else { t.fillRect(x, 4, dW, 5, 2); t.fillRect(x, 4, hpW, 5, 5) }
+        t.fillRect(x - 1, 3, w + 2, 8, 1)
+        t.fillRect(x, 4, w, 6, 15)
+        const hc = f.hp < max * 0.25 && Math.floor(control.millis() / 150) % 2 == 0 ? 4 : 5
+        if (right) { t.fillRect(x + w - dW, 4, dW, 6, 2); t.fillRect(x + w - hpW, 4, hpW, 6, hc); t.fillRect(x + w - hpW, 4, hpW, 1, 1) }
+        else { t.fillRect(x, 4, dW, 6, 2); t.fillRect(x, 4, hpW, 6, hc); t.fillRect(x, 4, hpW, 1, 1) }
         const nm = NAMES[f.def]
-        t.print(nm, right ? x + w - nm.length * 6 : x, 12, 1, image.font5)
-        for (let i = 0; i < f.wins; i++) t.fillRect(right ? x + w - 6 - i * 6 - nm.length * 6 - 2 : x + nm.length * 6 + 3 + i * 6, 12, 4, 4, 5)
+        OS.shadow(t, nm, right ? x + w - nm.length * 6 : x, 13, 1, 15, image.font5)
+        for (let i = 0; i < f.wins; i++) t.fillRect(right ? x + w - 6 - i * 6 - nm.length * 6 - 2 : x + nm.length * 6 + 3 + i * 6, 13, 4, 4, 5)
+        // super meter
+        const mw = Math.floor(40 * f.meter / 100)
+        const my = 113
+        const mx = right ? 116 : 4
+        t.fillRect(mx - 1, my - 1, 42, 5, 15)
+        const full = f.meter >= 100
+        const mc = full ? (Math.floor(control.millis() / 120) % 2 == 0 ? 9 : 1) : 8
+        if (right) t.fillRect(mx + 40 - mw, my, mw, 3, mc); else t.fillRect(mx, my, mw, 3, mc)
+        if (full) t.print("SUPER", right ? mx - 32 : mx + 44, my - 1, 9, image.font5)
     }
 
     function render(t: Image) {
+        if (rstate == 5) { renderPick(t); return }
+        if (rstate == 6) { renderStagePick(t); return }
         sx = shake > 0 ? randint(-2, 2) : 0
         t.drawImage(bg, sx, 0)
         if (sx != 0) t.fillRect(sx > 0 ? 0 : 158, 0, 2, 120, 15)
-        drawFighter(t, p2)
-        drawFighter(t, p1)
+        if (stage == 2) {                     // falling cherry blossoms
+            const ms = control.millis()
+            for (let k = 0; k < 10; k++) t.setPixel((k * 37 + Math.idiv(ms, 40 + k * 3)) % 160, (k * 23 + Math.idiv(ms, 25 + k)) % 100, 3)
+        }
+        if (flashT > 0) t.fillRect(0, 20, 160, 76, Math.floor(flashT * 20) % 2 == 0 ? 12 : 15)
+        for (pass = 0; pass < 2; pass++) { drawFighter(t, p2); drawFighter(t, p1) }
         for (const b of balls) if (b.alive) {
             const x = Math.floor(b.x) + sx
             const y = Math.floor(b.y)
-            t.fillCircle(x - OS.sgn(b.vx) * 5, y, 2, 8)
-            t.fillCircle(x, y, 4, 9)
-            t.fillCircle(x, y, 2, 1)
+            const kc = OS.rd(KI, b.owner.def)
+            const r = b.big ? 8 : 4
+            t.fillCircle(x - OS.sgn(b.vx) * (r + 1), y, r >> 1, kc)
+            t.fillCircle(x - OS.sgn(b.vx) * (r + 4), y, r >> 2, kc)
+            t.fillCircle(x, y, r, kc)
+            t.fillCircle(x, y, r >> 1, 1)
         }
         if (sparkT > 0) {
             const x = Math.floor(sparkX) + sx
@@ -1372,24 +4438,118 @@ namespace Fist {
             OS.center(t, banner, 47, banner == "FIGHT!" ? 2 : 5, image.font8)
         }
         if (rstate == 0 && round == 1) {
-            OS.center(t, "VS " + NAMES[p2.def] + "  (" + ladder + "/" + (NAMES.length - 1) + ")", 62, 1, image.font5)
-            if (ladder == 1) {
-                OS.center(t, "D,DF,F+A KI BLAST", 72, 1, image.font5)
-                OS.center(t, "F,D,DF+A RISING STRIKE", 80, 1, image.font5)
-            }
+            OS.center(t, NAMES[p1.def] + " VS " + NAMES[p2.def] + "  (" + ladder + "/" + order.length + ")", 62, 1, image.font5)
+            OS.center(t, SNAMES[stage], 71, 5, image.font5)
+            if (ladder == 1) OS.center(t, "MENU: MOVE LIST", 80, 9, image.font5)
         }
         if (rstate == 4) OS.endCard(t, champion ? "CHAMPION!" : "DEFEATED", score, best, isNew, 15, 1, 5)
     }
 
+    // ---------- fighter / stage select ----------
+    function portrait(t: Image, d: number, x: number, y: number) {
+        const skin = OS.rd(SKIN, d)
+        const hair = OS.rd(HAIR, d)
+        const st = OS.rd(STYLE, d)
+        t.fillRect(x + 4, y + 4, 14, 14, skin)
+        t.fillRect(x + 2, y + 18, 18, 6, OS.rd(GI, d) == 15 ? 12 : OS.rd(GI, d))
+        if (st == 4) { t.fillRect(x + 4, y + 2, 14, 7, 15); t.fillRect(x + 4, y + 11, 14, 7, 12) }
+        else if (st != 3) {
+            t.fillRect(x + 3, y + 2, 16, 5, hair)
+            if (st == 1) { t.fillRect(x + 4, y, 3, 3, hair); t.fillRect(x + 10, y - 1, 3, 3, hair); t.fillRect(x + 15, y, 3, 3, hair) }
+            if (st == 2) t.fillRect(x + 1, y + 4, 3, 14, hair)
+        }
+        t.fillRect(x + 7, y + 10, 2, 2, st == 4 ? 1 : 15); t.fillRect(x + 13, y + 10, 2, 2, st == 4 ? 1 : 15)
+        if (st != 4) t.fillRect(x + 8, y + 15, 6, 1, 14)
+        if (st != 4 && d != 4) t.fillRect(x + 3, y + 6, 16, 2, OS.rd(BELT, d) == 15 ? 2 : OS.rd(BELT, d))
+    }
+
+    function renderPick(t: Image) {
+        t.drawImage(bg, 0, 0)
+        t.fillRect(0, 0, 160, 12, 15)
+        OS.center(t, "CHOOSE YOUR FIGHTER", 3, 5, image.font5)
+        for (let i = 0; i < 6; i++) {
+            const x = 8 + (i % 3) * 30
+            const y = 16 + Math.idiv(i, 3) * 32
+            const on = i == pick
+            t.fillRect(x - 2, y - 2, 28, 30, on ? 5 : 12)
+            t.fillRect(x, y, 24, 26, on ? 8 : 15)
+            portrait(t, i, x + 1, y + 2)
+        }
+        const px = 104
+        t.fillRect(px - 4, 14, 58, 60, 15)
+        OS.shadow(t, NAMES[pick], px, 18, 5, 12, image.font8)
+        t.print("POWER", px, 32, 1, image.font5); OS.bar(t, px, 39, 52, 4, (OS.rd(POW, pick) - 80) / 50, 2, 12, 11)
+        t.print("SPEED", px, 46, 1, image.font5); OS.bar(t, px, 53, 52, 4, (OS.rd(SPD, pick) - 70) / 60, 7, 12, 11)
+        t.print("HEALTH", px, 60, 1, image.font5); OS.bar(t, px, 67, 52, 4, (OS.rd(MAXHP, pick) - 80) / 50, 5, 12, 11)
+        t.fillCircle(px + 46, 22, 4, OS.rd(KI, pick)); t.fillCircle(px + 46, 22, 2, 1)
+        // the chosen fighter strikes a pose on the stage
+        const f = p1
+        if (f) {
+            f.def = pick; f.x = 130; f.y = 119; f.face = -1; f.state = ST_WIN; f.flash = 0
+            for (pass = 0; pass < 2; pass++) drawFighter(t, f)
+        }
+        t.fillRect(0, 84, 96, 36, 15)
+        t.print("D-PAD: CHOOSE", 4, 90, 1, image.font5)
+        t.print("A: NEXT", 4, 100, 5, image.font5)
+        t.print("B: BIT-OS", 4, 110, 11, image.font5)
+    }
+
+    function renderStagePick(t: Image) {
+        t.drawImage(bg, 0, 0)
+        t.fillRect(0, 0, 160, 12, 15)
+        OS.center(t, "CHOOSE A STAGE", 3, 5, image.font5)
+        t.fillRect(20, 40, 120, 40, 15)
+        t.drawRect(20, 40, 120, 40, 5)
+        OS.center(t, "< " + SNAMES[stagePick] + " >", 48, 1, image.font8)
+        OS.center(t, stagePick == 4 ? "RIVAL'S HOME STAGES" : "EVERY FIGHT HERE", 62, 9, image.font5)
+        if (Math.floor(control.millis() / 400) % 2 == 0) OS.center(t, "A: FIGHT!   B: BACK", 70, 5, image.font5)
+    }
+
+    function selKey(dx: number, dy: number) {
+        if (rstate == 5) {
+            const c = pick % 3
+            const r = Math.idiv(pick, 3)
+            pick = ((r + dy + 2) % 2) * 3 + (c + dx + 3) % 3
+            OS.blip(880, 20)
+        } else if (rstate == 6 && dx != 0) {
+            stagePick = (stagePick + dx + 5) % 5
+            buildStage(stagePick == 4 ? 0 : stagePick)
+            OS.blip(880, 20)
+        }
+    }
+
     export function start() {
         scene.setBackgroundColor(15)
-        buildStage()
         for (let i = 0; i < 4; i++) balls.push(new Ball())
+        p1 = new Fighter(0, false)
         newGame()
+        const st = OS.loadState()
+        if (st && st.length >= 4) {
+            pick = st[0]; stagePick = st[1]; ladder = st[2]; score = st[3]
+            beginRun()
+        }
+        OS.onSave(function () {
+            if (rstate >= 5) return null
+            OS.saveLabel = NAMES[pick] + " " + ladder + "/5"
+            return [pick, stagePick, ladder, score]
+        })
         clock = new OS.Clock()
-        controller.A.onEvent(ControllerButtonEvent.Pressed, function () { if (rstate == 4) newGame(); else aEdge = true })
-        controller.B.onEvent(ControllerButtonEvent.Pressed, function () { if (rstate == 4) OS.toMenu(); else bEdge = true })
-        controller.up.onEvent(ControllerButtonEvent.Pressed, function () { upEdge = true })
+        controller.A.onEvent(ControllerButtonEvent.Pressed, function () {
+            if (rstate == 4) newGame()
+            else if (rstate == 5) { rstate = 6; OS.blip(990, 40); buildStage(stagePick == 4 ? 0 : stagePick) }
+            else if (rstate == 6) { music.powerUp.play(); beginRun() }
+            else aEdge = true
+        })
+        controller.B.onEvent(ControllerButtonEvent.Pressed, function () {
+            if (rstate == 4) OS.toMenu()
+            else if (rstate == 5) OS.toMenu()
+            else if (rstate == 6) { rstate = 5; buildStage(0) }
+            else bEdge = true
+        })
+        controller.left.onEvent(ControllerButtonEvent.Pressed, function () { selKey(-1, 0) })
+        controller.right.onEvent(ControllerButtonEvent.Pressed, function () { selKey(1, 0) })
+        controller.down.onEvent(ControllerButtonEvent.Pressed, function () { selKey(0, 1) })
+        controller.up.onEvent(ControllerButtonEvent.Pressed, function () { if (rstate >= 5) selKey(0, -1); else upEdge = true })
         game.onUpdate(update)
         scene.createRenderable(0, function (t: Image, c: scene.Camera) { render(t) })
     }
@@ -1408,2895 +4568,10 @@ namespace Fist {
         return m
     }
 
-    OS.register(7, "FIST CLASH", "1-on-1 fighter", "FIGHT", start, icon)
+    OS.register(7, "FIST CLASH", "6 fighters, 4 stages", "FIGHT", start, icon,
+        "LEFT/RT=WALK;AWAY=BLOCK;UP=JUMP;DOWN=CROUCH;A=PUNCH;B=KICK;DOWN+A=LOW PUNCH;DOWN+B=SWEEP;AIR A/B=JUMP ATTACKS;D,DF,F+A=KI BLAST;F,D,DF+A=RISING STRIKE;D,DF,F+B=SUPER (FULL);HITS=FILL SUPER")
 }
 
 // ============================================================
-//  GAME 9: IRON STORM - run-and-gun commando
-//   Left/Right run, B jump (Down+B drops through bridges)
-//   A shoot (hold to keep firing), aim with the D-pad:
-//   Up = up, Up+side = diagonal, Down = go prone (diagonal down in the air)
-//   Shoot the flying pods for weapons: M machine gun, S spread shot.
-//   One hit costs a life. Destroy the fortress core to clear the stage.
-//
-//  Tech: fixed pools for bullets/enemies/explosions (no allocation in
-//  play), enemies sleep until the camera reaches them, one-way bridges
-//  are a tile flag, the camera only scrolls forward so the level never
-//  needs to be re-simulated behind you.
-// ============================================================
-namespace Iron {
-    const PAL = hex`000000ffffffe83838902020ffe040ff9028e8b0883878e858a8482c68308a60385a3c209098a05058607848a0101018`
-    // 1 white | 2 red | 3 dark red | 4 yellow | 5 orange | 6 skin | 7 blue | 8 jungle | 9 dark green
-    // 10 brown | 11 dark brown | 12 metal | 13 dark metal | 14 dusk | 15 black
-    const TS = 8
-    const LH = 15
-    const T_GRASS = 1
-    const T_ROCK = 2
-    const T_BRIDGE = 3          // one-way: stand on it, jump up through it
-    const T_METAL = 4
-    const GRAV = 900
-    const E_RUNNER = 0
-    const E_RIFLE = 1
-    const E_TURRET = 2
-    const E_POD = 3
-    const E_PICK = 4
-    const E_CORE = 5
-    const E_GUN = 6
-    const NB = 16               // player bullets
-    const NEB = 24              // enemy bullets
-    const NX = 16               // explosions
-
-    class En {
-        kind: number; x: number; y: number; vx: number; vy: number; hp: number; t: number; cd: number
-        alive: boolean; awake: boolean; face: number; flash: number; sub: number
-        constructor(kind: number, x: number, y: number) {
-            this.kind = kind; this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.t = 0
-            this.cd = 1 + Math.random(); this.alive = true; this.awake = false; this.face = -1; this.flash = 0; this.sub = 0
-            this.hp = kind == E_TURRET ? 6 : (kind == E_CORE ? 30 : (kind == E_GUN ? 8 : 1))
-        }
-    }
-
-    let LW = 0
-    let tiles: Buffer = null
-    let tileImg: Image[] = []
-    let farImg: Image = null
-    let ens: En[] = []
-    let clock: OS.Clock = null
-    // bullet pools (struct of arrays: no objects created while playing)
-    const bx: number[] = []
-    const by: number[] = []
-    const bvx: number[] = []
-    const bvy: number[] = []
-    const bl: number[] = []
-    const ex: number[] = []
-    const ey: number[] = []
-    const evx: number[] = []
-    const evy: number[] = []
-    const el: number[] = []
-    const xx: number[] = []
-    const xy: number[] = []
-    const xt: number[] = []
-    const xr: number[] = []
-
-    // player
-    let px = 0
-    let py = 0
-    let vx = 0
-    let vy = 0
-    let face = 1
-    let onGround = false
-    let prone = false
-    let aimX = 1
-    let aimY = 0
-    let weapon = 0              // 0 rifle, 1 machine gun, 2 spread
-    let fireCd = 0
-    let inv = 0
-    let dead = false
-    let deadT = 0
-    let runT = 0
-    let spin = 0
-    let dropT = 0
-    // game
-    let camX = 0
-    let stage = 1
-    let lives = 3
-    let score = 0
-    let nextLife = 20000
-    let spawnT = 2
-    let podT = 6
-    let bossX = 0
-    let clearT = 0
-    let over = false
-    let best = 0
-    let isNew = false
-    let seed = 1
-
-    function rnd(): number {
-        seed = (seed * 1103515245 + 12345) & 0x7fffffff
-        return (seed >> 8) / 8388608
-    }
-    function rint(a: number, b: number): number { return a + Math.floor(rnd() * (b - a + 1)) }
-
-    // ---------- art ----------
-    function buildArt() {
-        tileImg = [null,
-            OS.pic(["88888888", "89888898", "a8aa8a8a", "aaaaaaaa", "abaaaaba", "aaaaaaaa", "aaabaaaa", "aaaaaaba"]),
-            OS.pic(["aaaaaaaa", "abaaaaba", "aaaaaaaa", "aaabaaaa", "aaaaaaaa", "baaaaaab", "aaaaaaaa", "aaabaaaa"]),
-            OS.pic(["cccccccc", "dcdddcdd", "d..d..d.", "........", "........", "........", "........", "........"]),
-            OS.pic(["cccccccc", "c1dddddd", "cdcccccd", "cdcddccd", "cdcddccd", "cdcccccd", "cddddddd", "dddddddd"])
-        ]
-        farImg = image.create(160, 50)
-        for (let i = 0; i < 160; i++) {
-            const a = i * 6.2832 / 160
-            const h = Math.floor(28 + 8 * Math.sin(a * 3) + 6 * Math.sin(a * 7 + 1) + 3 * Math.sin(a * 13))
-            farImg.fillRect(i, 50 - h, 1, h, 9)
-            if (i % 23 == 5) { farImg.fillRect(i, 50 - h - 10, 1, 10, 11); farImg.fillCircle(i, 50 - h - 11, 4, 9) }
-        }
-        for (let i = 0; i < NB; i++) { bx.push(0); by.push(0); bvx.push(0); bvy.push(0); bl.push(0) }
-        for (let i = 0; i < NEB; i++) { ex.push(0); ey.push(0); evx.push(0); evy.push(0); el.push(0) }
-        for (let i = 0; i < NX; i++) { xx.push(0); xy.push(0); xt.push(0); xr.push(0) }
-    }
-
-    // ---------- level ----------
-    function setT(tx: number, ty: number, v: number) {
-        if (tx >= 0 && ty >= 0 && tx < LW && ty < LH) tiles[ty * LW + tx] = v
-    }
-    function getT(tx: number, ty: number): number {
-        if (tx < 0 || tx >= LW) return T_METAL
-        if (ty < 0 || ty >= LH) return 0
-        return tiles[ty * LW + tx]
-    }
-    function groundTop(tx: number): number {
-        for (let ty = 0; ty < LH; ty++) { const t = getT(tx, ty); if (t == T_GRASS || t == T_METAL || t == T_BRIDGE) return ty }
-        return LH + 2
-    }
-
-    function generate() {
-        seed = stage * 9973 + 5
-        LW = Math.min(170 + stage * 25, 280)
-        tiles = Buffer.create(LW * LH)
-        ens = []
-        let tx = 0
-        let h = 3
-        while (tx < LW - 34) {
-            let len = rint(5, 10)
-            if (tx < 12) { len = 12; h = 3 }
-            else if (rnd() < 0.16) {
-                const g = rint(2, 3)
-                const bridge = rnd() < 0.55
-                for (let k = 0; k < g; k++) if (bridge) setT(tx + k, LH - h, T_BRIDGE)
-                tx += g
-                continue
-            } else h = Math.max(2, Math.min(6, h + rint(-1, 1) * rint(1, 2)))
-            for (let k = 0; k < len; k++)
-                for (let yy = LH - h; yy < LH; yy++) setT(tx + k, yy, yy == LH - h ? T_GRASS : T_ROCK)
-            const top = LH - h
-            if (tx > 14) {
-                if (len >= 6 && rnd() < 0.45 && top - 4 > 2) {
-                    const pl = rint(3, 5)
-                    const p0 = tx + rint(0, len - pl)
-                    for (let k = 0; k < pl; k++) setT(p0 + k, top - 4, T_BRIDGE)
-                    if (rnd() < 0.6) ens.push(new En(E_RIFLE, (p0 + 1) * TS + 4, (top - 4) * TS))
-                }
-                if (rnd() < 0.18 + stage * 0.04) {
-                    const b0 = tx + rint(1, len - 3)
-                    setT(b0, top - 1, T_METAL); setT(b0 + 1, top - 1, T_METAL)
-                    setT(b0, top - 2, T_METAL); setT(b0 + 1, top - 2, T_METAL)
-                    ens.push(new En(E_TURRET, b0 * TS + 8, (top - 2) * TS))
-                } else if (rnd() < 0.4) ens.push(new En(E_RIFLE, (tx + rint(2, len - 2)) * TS + 4, top * TS))
-            }
-            tx += len
-        }
-        // fortress: flat ground, then a metal wall with guns and a core
-        for (let k = tx; k < LW; k++) for (let yy = LH - 3; yy < LH; yy++) setT(k, yy, yy == LH - 3 ? T_GRASS : T_ROCK)
-        const wall = LW - 6
-        for (let k = wall; k < LW; k++) for (let yy = 0; yy < LH - 3; yy++) setT(k, yy, T_METAL)
-        bossX = wall * TS
-        const core = new En(E_CORE, bossX - 4, (LH - 3) * TS - 22)
-        core.hp = 26 + stage * 8
-        ens.push(core)
-        ens.push(new En(E_GUN, bossX - 4, (LH - 3) * TS - 58))
-        ens.push(new En(E_GUN, bossX - 4, (LH - 3) * TS - 84))
-    }
-
-    // ---------- collision ----------
-    function solidAt(x: number, y: number): boolean {
-        const t = getT(Math.floor(x / TS), Math.floor(y / TS))
-        return t == T_GRASS || t == T_ROCK || t == T_METAL
-    }
-    // floor for something falling: solid tiles, or a bridge top when coming from above
-    function landAt(x: number, yOld: number, yNew: number): number {
-        const tx = Math.floor(x / TS)
-        for (let ty = Math.floor(yOld / TS); ty <= Math.floor(yNew / TS); ty++) {
-            const t = getT(tx, ty)
-            if (t == T_GRASS || t == T_ROCK || t == T_METAL) return ty * TS
-            if (t == T_BRIDGE && yOld <= ty * TS + 0.5 && dropT <= 0) return ty * TS
-        }
-        return -1
-    }
-
-    // ---------- pools ----------
-    function fire(x: number, y: number, dx: number, dy: number) {
-        for (let i = 0; i < NB; i++) if (bl[i] <= 0) {
-            bx[i] = x; by[i] = y; bvx[i] = dx * 190; bvy[i] = dy * 190; bl[i] = 0.9
-            return
-        }
-    }
-    function enemyFire(x: number, y: number, tx: number, ty: number, sp: number, spread: number) {
-        const a = Math.atan2(ty - y, tx - x) + spread
-        for (let i = 0; i < NEB; i++) if (el[i] <= 0) {
-            ex[i] = x; ey[i] = y; evx[i] = Math.cos(a) * sp; evy[i] = Math.sin(a) * sp; el[i] = 4
-            return
-        }
-    }
-    function boom(x: number, y: number, r: number) {
-        let k = 0
-        for (let i = 1; i < NX; i++) if (xt[i] <= 0) { k = i; break } else if (xt[i] > xt[k]) k = i
-        xx[k] = x; xy[k] = y; xt[k] = 0.35; xr[k] = r
-    }
-    function addScore(n: number) {
-        score += n
-        if (score >= nextLife) { nextLife += 20000; lives++; music.powerUp.play() }
-    }
-
-    // ---------- player ----------
-    function killPlayer() {
-        if (dead || inv > 0 || clearT > 0) return
-        dead = true
-        deadT = 0
-        vy = -220
-        vx = -face * 60
-        music.wawawawaa.play()
-    }
-
-    function respawn() {
-        lives--
-        if (lives < 0) {
-            over = true
-            isNew = OS.submitScore(8, score)
-            best = OS.hiScore(8)
-            return
-        }
-        dead = false
-        px = camX + 24
-        py = 8
-        vx = 0
-        vy = 0
-        inv = 2.2
-        weapon = 0
-        for (let i = 0; i < NEB; i++) el[i] = 0
-    }
-
-    function updatePlayer(dt: number) {
-        if (dead) {
-            deadT += dt
-            vy += GRAV * dt
-            px += vx * dt
-            py += vy * dt
-            if (deadT > 1.3) respawn()
-            return
-        }
-        const l = controller.left.isPressed()
-        const r = controller.right.isPressed()
-        const u = controller.up.isPressed()
-        const d = controller.down.isPressed()
-        let h = (r ? 1 : 0) - (l ? 1 : 0)
-        if (h != 0) face = h
-        prone = onGround && d && h == 0
-        vx = prone ? 0 : h * 56
-        if (onGround && h != 0) runT += dt
-        // aim
-        if (u && h == 0) { aimX = 0; aimY = -1 }
-        else if (u) { aimX = face * 0.7071; aimY = -0.7071 }
-        else if (d && !onGround && h == 0) { aimX = 0; aimY = 1 }
-        else if (d && !onGround) { aimX = face * 0.7071; aimY = 0.7071 }
-        else { aimX = face; aimY = 0 }
-        if (dropT > 0) dropT -= dt
-        // move
-        const nx = px + vx * dt
-        if (!solidAt(nx + 3 * OS.sgn(vx), py - 4) && !solidAt(nx + 3 * OS.sgn(vx), py - 11)) px = nx
-        if (px < camX + 4) px = camX + 4
-        if (px > LW * TS - 4) px = LW * TS - 4
-        vy = Math.min(320, vy + GRAV * dt)
-        const ny = py + vy * dt
-        onGround = false
-        if (vy >= 0) {
-            const land = landAt(px, py, ny)
-            if (land >= 0) { py = land; vy = 0; onGround = true; spin = 0 }
-            else py = ny
-        } else {
-            if (solidAt(px, ny - 12)) { vy = 0 } else py = ny
-        }
-        if (!onGround) spin += dt * 14
-        if (py > LH * TS + 10) { inv = 0; killPlayer() }
-        // shoot
-        fireCd -= dt
-        if (controller.A.isPressed() && fireCd <= 0) {
-            let count = 0
-            for (let i = 0; i < NB; i++) if (bl[i] > 0) count++
-            const maxB = weapon == 1 ? 10 : (weapon == 2 ? 15 : 4)
-            if (count < maxB) {
-                const gx = px + aimX * 8
-                const gy = (prone ? py - 3 : py - 9) + aimY * 7
-                if (weapon == 2) {
-                    const a = Math.atan2(aimY, aimX)
-                    for (let k = -2; k <= 2; k++) fire(gx, gy, Math.cos(a + k * 0.18), Math.sin(a + k * 0.18))
-                    fireCd = 0.26
-                } else {
-                    fire(gx, gy, aimX, aimY)
-                    fireCd = weapon == 1 ? 0.08 : 0.16
-                }
-                OS.blip(weapon == 2 ? 330 : 900, 15)
-            }
-        }
-        if (inv > 0) inv -= dt
-    }
-
-    function onJump() {
-        if (dead || over || clearT > 0) return
-        if (!onGround) return
-        if (controller.down.isPressed() && getT(Math.floor(px / TS), Math.floor(py / TS)) == T_BRIDGE) {
-            dropT = 0.25
-            py += 2
-            onGround = false
-            return
-        }
-        vy = -310
-        onGround = false
-        OS.blip(500, 30)
-    }
-
-    // ---------- enemies ----------
-    function hitEnemy(e: En, dmg: number) {
-        e.hp -= dmg
-        e.flash = 0.06
-        if (e.hp > 0) { OS.blip(1400, 10); return }
-        e.alive = false
-        boom(e.x, e.y - 4, e.kind >= E_TURRET ? 10 : 6)
-        OS.blip(150, 60)
-        if (e.kind == E_RUNNER) addScore(100)
-        else if (e.kind == E_RIFLE) addScore(200)
-        else if (e.kind == E_TURRET) addScore(500)
-        else if (e.kind == E_GUN) addScore(1000)
-        else if (e.kind == E_POD) {
-            addScore(300)
-            const p = new En(E_PICK, e.x, e.y)
-            p.sub = Math.random() < 0.5 ? 1 : 2
-            p.vy = -120
-            p.awake = true
-            ens.push(p)
-        } else if (e.kind == E_CORE) {
-            addScore(5000)
-            clearT = 3
-            for (const o of ens) if (o.kind == E_GUN && o.alive) { o.alive = false; boom(o.x, o.y, 12) }
-            for (let k = 0; k < 6; k++) boom(bossX - 10 + Math.random() * 30, (LH - 3) * TS - Math.random() * 90, 12)
-            music.bigCrash.play()
-        }
-    }
-
-    function enemyBox(e: En): number {
-        // returns half width * 100 + height (packed to avoid allocating)
-        if (e.kind == E_RUNNER || e.kind == E_RIFLE) return 400 + 12
-        if (e.kind == E_TURRET) return 800 + 10
-        if (e.kind == E_CORE) return 800 + 16
-        if (e.kind == E_GUN) return 600 + 10
-        return 500 + 8
-    }
-
-    function updateEnemies(dt: number) {
-        const right = camX + 168
-        for (let i = ens.length - 1; i >= 0; i--) {
-            const e = ens[i]
-            if (!e.alive) { ens.removeAt(i); continue }
-            if (!e.awake) { if (e.x < right) e.awake = true; else continue }
-            if (e.x < camX - 24 && e.kind != E_PICK) { ens.removeAt(i); continue }
-            e.t += dt
-            if (e.flash > 0) e.flash -= dt
-            const dxp = px - e.x
-            const dyp = (py - 8) - e.y
-            if (e.kind == E_RUNNER || e.kind == E_PICK) {
-                if (e.kind == E_RUNNER) {
-                    // run, turn at walls, jump gaps
-                    const ahead = e.x + OS.sgn(e.vx) * 5
-                    if (solidAt(ahead, e.y - 6)) e.vx = -e.vx
-                    if (e.vy == 0 && groundTop(Math.floor(ahead / TS)) > LH && rnd() < 0.9) e.vy = -250
-                }
-                e.vy = Math.min(320, e.vy + GRAV * dt)
-                const ny = e.y + e.vy * dt
-                if (e.vy >= 0) {
-                    const land = landAt(e.x, e.y, ny)
-                    if (land >= 0) { e.y = land; e.vy = 0 } else e.y = ny
-                } else e.y = ny
-                e.x += e.vx * dt
-                if (e.y > LH * TS + 10) { e.alive = false; continue }
-            } else if (e.kind == E_RIFLE) {
-                e.face = dxp < 0 ? -1 : 1
-                e.cd -= dt
-                if (e.cd <= 0 && Math.abs(dxp) < 150 && !dead) { e.cd = Math.max(0.9, 2.1 - stage * 0.15) + Math.random(); enemyFire(e.x + e.face * 6, e.y - 8, px, py - 8, 80, 0) }
-            } else if (e.kind == E_TURRET || e.kind == E_GUN) {
-                // snap aim to 8 directions
-                const a = Math.round(Math.atan2(dyp, dxp) / (Math.PI / 4)) * (Math.PI / 4)
-                e.sub = a
-                e.cd -= dt
-                if (e.cd <= 0 && Math.abs(dxp) < 150 && !dead) {
-                    e.cd = e.kind == E_GUN ? 1.6 : Math.max(0.9, 1.6 - stage * 0.1)
-                    const ox = e.x + Math.cos(a) * 9
-                    const oy = e.y + Math.sin(a) * 9
-                    if (e.kind == E_GUN) { for (let k = -1; k <= 1; k++) enemyFire(ox, oy, px, py - 8, 75, k * 0.25) }
-                    else enemyFire(ox, oy, ox + Math.cos(a), oy + Math.sin(a), 85, 0)
-                }
-            } else if (e.kind == E_POD) {
-                e.x += 42 * dt
-                e.y = e.vy + Math.sin(e.t * 3) * 14
-                if (e.x > camX + 180) { e.alive = false; continue }
-            }
-            // touching the player
-            if (!dead && inv <= 0 && e.kind != E_CORE && e.kind != E_GUN && e.kind != E_TURRET) {
-                const box = enemyBox(e)
-                const hw = Math.idiv(box, 100)
-                const hh = box % 100
-                const ptop = prone ? py - 5 : py - 13
-                if (Math.abs(e.x - px) < hw + 3 && e.y - hh < py && e.y > ptop) {
-                    if (e.kind == E_PICK) {
-                        weapon = e.sub
-                        e.alive = false
-                        addScore(500)
-                        music.baDing.play()
-                    } else if (e.kind != E_POD) killPlayer()
-                }
-            }
-        }
-        // runners keep coming from ahead (and later from behind too)
-        spawnT -= dt
-        if (spawnT <= 0 && camX < bossX - 200) {
-            spawnT = Math.max(0.8, 2.6 - stage * 0.25) + Math.random()
-            const fromBack = stage > 1 && Math.random() < 0.25
-            const sxp = fromBack ? camX - 4 : camX + 164
-            const top = groundTop(Math.floor(sxp / TS))
-            if (top < LH) {
-                const e = new En(E_RUNNER, sxp, top * TS)
-                e.vx = fromBack ? 52 : -52
-                e.awake = true
-                ens.push(e)
-            }
-        }
-        podT -= dt
-        if (podT <= 0 && camX < bossX - 220) {
-            podT = 14 + Math.random() * 8
-            const pod = new En(E_POD, camX - 8, 0)
-            pod.vy = 24 + Math.random() * 20
-            pod.awake = true
-            ens.push(pod)
-        }
-    }
-
-    function updateBullets(dt: number) {
-        for (let i = 0; i < NB; i++) {
-            if (bl[i] <= 0) continue
-            bl[i] -= dt
-            bx[i] += bvx[i] * dt
-            by[i] += bvy[i] * dt
-            if (bx[i] < camX - 4 || bx[i] > camX + 164 || by[i] < -4 || by[i] > 124 || solidAt(bx[i], by[i])) {
-                // bullets stop on walls, except the fortress face where the core sits
-                if (!(bx[i] >= bossX - 2 && bx[i] < bossX + 6)) { bl[i] = 0; continue }
-            }
-            for (const e of ens) {
-                if (!e.alive || !e.awake || e.kind == E_PICK) continue
-                const box = enemyBox(e)
-                const hw = Math.idiv(box, 100)
-                const hh = box % 100
-                const cy = e.kind == E_TURRET || e.kind == E_GUN || e.kind == E_CORE || e.kind == E_POD ? e.y + hh : e.y   // top-anchored kinds
-                if (Math.abs(bx[i] - e.x) < hw && by[i] < cy && by[i] > cy - hh) {
-                    bl[i] = 0
-                    hitEnemy(e, 1)
-                    break
-                }
-            }
-        }
-        const ptop = prone ? py - 5 : py - 13
-        for (let i = 0; i < NEB; i++) {
-            if (el[i] <= 0) continue
-            el[i] -= dt
-            ex[i] += evx[i] * dt
-            ey[i] += evy[i] * dt
-            if (ex[i] < camX - 8 || ex[i] > camX + 168 || ey[i] > 124 || ey[i] < -8) { el[i] = 0; continue }
-            if (!dead && inv <= 0 && Math.abs(ex[i] - px) < 4 && ey[i] < py && ey[i] > ptop) { el[i] = 0; killPlayer() }
-        }
-        for (let i = 0; i < NX; i++) if (xt[i] > 0) xt[i] -= dt
-    }
-
-    function update() {
-        const dt = clock.tick(0.04)
-        if (over) return
-        updatePlayer(dt)
-        // camera only moves forward; it locks at the fortress
-        const target = Math.min(px - 64, LW * TS - 160)
-        if (target > camX) camX = target
-        updateEnemies(dt)
-        updateBullets(dt)
-        if (clearT > 0) {
-            clearT -= dt
-            if (Math.random() < 0.3) boom(bossX - 10 + Math.random() * 40, (LH - 3) * TS - Math.random() * 100, 10)
-            if (clearT <= 0) {
-                addScore(3000)
-                stage++
-                generate()
-                camX = 0
-                px = 24; py = 40; vx = 0; vy = 0; inv = 1.5
-                for (let i = 0; i < NEB; i++) el[i] = 0
-                for (let i = 0; i < NB; i++) bl[i] = 0
-                spawnT = 2; podT = 5
-            }
-        }
-    }
-
-    // ---------- drawing ----------
-    function drawSoldier(t: Image, x: number, y: number, f: number, legs: number, uniform: number, skin: number, head: number, flash: boolean) {
-        const c = flash ? 1 : uniform
-        t.fillRect(x - 2, y - 12, 4, 6, c)                      // torso
-        t.fillRect(x - 2, y - 15, 4, 3, flash ? 1 : skin)        // face
-        t.fillRect(x - 2, y - 16, 4, 2, head)                    // helmet / bandana
-        if (legs == 0) { t.fillRect(x - 2, y - 6, 2, 6, c); t.fillRect(x, y - 6, 2, 6, c) }
-        else if (legs == 1) { t.fillRect(x - 3, y - 6, 2, 6, c); t.fillRect(x + 1, y - 6, 2, 5, c) }
-        else { t.fillRect(x - 1, y - 6, 2, 6, c); t.fillRect(x - 3, y - 3, 2, 3, c) }
-    }
-
-    function render(t: Image) {
-        const cx = Math.floor(camX)
-        t.fillRect(0, 0, 160, 30, 14)
-        t.fillRect(0, 30, 160, 20, 3)
-        t.fillRect(0, 50, 160, 20, 5)
-        const f = Math.floor(cx * 0.3) % 160
-        t.drawTransparentImage(farImg, -f, 40)
-        t.drawTransparentImage(farImg, 160 - f, 40)
-        t.fillRect(0, 90, 160, 30, 9)
-        const tx0 = cx >> 3
-        const ox = cx & 7
-        for (let tx = 0; tx <= 20; tx++) {
-            const wx = tx0 + tx
-            if (wx >= LW) break
-            for (let ty = 0; ty < LH; ty++) {
-                const id = tiles[ty * LW + wx]
-                if (id) t.drawTransparentImage(tileImg[id], tx * TS - ox, ty * TS)
-            }
-        }
-        // enemies
-        for (const e of ens) {
-            if (!e.awake) continue
-            const x = Math.floor(e.x) - cx
-            const y = Math.floor(e.y)
-            if (x < -20 || x > 180) continue
-            const fl = e.flash > 0
-            if (e.kind == E_RUNNER) drawSoldier(t, x, y, OS.sgn(e.vx), 1 + Math.floor(e.t * 8) % 2, 10, 6, 11, fl)
-            else if (e.kind == E_RIFLE) {
-                drawSoldier(t, x, y, e.face, 0, 13, 6, 3, fl)
-                t.fillRect(e.face > 0 ? x + 2 : x - 7, y - 10, 5, 1, 15)
-            } else if (e.kind == E_TURRET || e.kind == E_GUN) {
-                t.fillRect(x - 6, y, 12, 9, fl ? 1 : 13)
-                t.fillCircle(x, y + 4, 4, fl ? 1 : 12)
-                t.drawLine(x, y + 4, x + Math.round(Math.cos(e.sub) * 9), y + 4 + Math.round(Math.sin(e.sub) * 9), 15)
-                t.setPixel(x, y + 4, 2)
-            } else if (e.kind == E_CORE) {
-                t.fillRect(x - 7, y, 14, 18, 13)
-                const pulse = Math.floor(e.t * 6) % 2
-                t.fillCircle(x, y + 9, 5, fl ? 1 : (pulse ? 2 : 3))
-                t.fillCircle(x, y + 9, 2, 4)
-            } else if (e.kind == E_POD) {
-                t.fillRect(x - 5, y + 2, 10, 5, 12)
-                t.fillRect(x - 7, y + 3, 2, 3, 1); t.fillRect(x + 5, y + 3, 2, 3, 1)
-                t.setPixel(x, y + 4, Math.floor(e.t * 8) % 2 ? 2 : 4)
-            } else if (e.kind == E_PICK) {
-                if (Math.floor(e.t * 6) % 2 == 0 || e.vy == 0) {
-                    t.fillRect(x - 4, y - 8, 9, 8, 15)
-                    t.drawRect(x - 4, y - 8, 9, 8, 4)
-                    t.print(e.sub == 1 ? "M" : "S", x - 2, y - 7, 4, image.font5)
-                }
-            }
-        }
-        // player
-        if (!(inv > 0 && Math.floor(inv * 16) % 2 == 0) && !over) {
-            const x = Math.floor(px) - cx
-            const y = Math.floor(py)
-            if (dead) {
-                t.fillRect(x - 6, y - 4, 12, 4, 7); t.fillRect(x - 8, y - 5, 3, 3, 6)
-            } else if (prone) {
-                t.fillRect(x - 6, y - 3, 8, 3, 7); t.fillRect(x + 2 * face - 1, y - 4, 4, 3, 6)
-                t.fillRect(x + (face > 0 ? 3 : -4) - 1, y - 5, 4, 1, 2)
-                t.fillRect(face > 0 ? x + 5 : x - 10, y - 3, 6, 1, 13)
-            } else if (!onGround) {
-                const a = spin
-                t.fillCircle(x, y - 7, 4, 7)
-                t.setPixel(x + Math.round(Math.cos(a) * 3), y - 7 + Math.round(Math.sin(a) * 3), 6)
-                t.setPixel(x - Math.round(Math.cos(a) * 3), y - 7 - Math.round(Math.sin(a) * 3), 2)
-            } else {
-                const legs = Math.abs(vx) > 1 ? 1 + Math.floor(runT * 9) % 2 : 0
-                drawSoldier(t, x, y, face, legs, 7, 6, 2, false)
-                t.fillRect(x - 2, y - 12, 4, 4, 6)                          // bare arms/chest
-                const gx = x + Math.round(aimX * 3)
-                const gy = y - 10 + Math.round(aimY * 3)
-                t.drawLine(gx, gy, gx + Math.round(aimX * 6), gy + Math.round(aimY * 6), 13)
-            }
-        }
-        for (let i = 0; i < NB; i++) if (bl[i] > 0) t.fillRect(Math.floor(bx[i]) - cx - 1, Math.floor(by[i]) - 1, 2, 2, weapon == 2 ? 2 : 1)
-        for (let i = 0; i < NEB; i++) if (el[i] > 0) { t.fillRect(Math.floor(ex[i]) - cx - 1, Math.floor(ey[i]) - 1, 3, 3, 5); t.setPixel(Math.floor(ex[i]) - cx, Math.floor(ey[i]), 1) }
-        for (let i = 0; i < NX; i++) if (xt[i] > 0) {
-            const k = 1 - xt[i] / 0.35
-            const r = Math.floor(xr[i] * (0.4 + k * 0.6))
-            t.fillCircle(Math.floor(xx[i]) - cx, Math.floor(xy[i]), r, k < 0.5 ? 4 : 5)
-            if (k > 0.3) t.fillCircle(Math.floor(xx[i]) - cx, Math.floor(xy[i]), Math.floor(r / 2), 2)
-        }
-        // HUD
-        for (let i = 0; i < Math.min(lives, 6); i++) { t.fillRect(3 + i * 6, 3, 4, 6, 7); t.fillRect(4 + i * 6, 2, 2, 2, 4) }
-        t.print("" + score, 156 - ("" + score).length * 6, 3, 1, image.font5)
-        t.print(weapon == 1 ? "M" : (weapon == 2 ? "S" : ""), 44, 3, 4, image.font5)
-        t.print("STAGE " + stage, 58, 3, 1, image.font5)
-        if (clearT > 0) OS.center(t, "FORTRESS DESTROYED", 40, Math.floor(clearT * 6) % 2 ? 4 : 1, image.font5)
-        if (camX >= LW * TS - 161 && clearT <= 0 && !over) OS.center(t, "SHOOT THE CORE!", 22, 2, image.font5)
-        if (over) OS.endCard(t, "GAME OVER", score, best, isNew, 15, 1, 4)
-    }
-
-    function newGame() {
-        stage = 1
-        lives = 3
-        score = 0
-        nextLife = 20000
-        over = false
-        isNew = false
-        weapon = 0
-        dead = false
-        best = OS.hiScore(8)
-        generate()
-        camX = 0
-        px = 24; py = 40; vx = 0; vy = 0; inv = 1.5
-        for (let i = 0; i < NB; i++) bl[i] = 0
-        for (let i = 0; i < NEB; i++) el[i] = 0
-        spawnT = 2; podT = 4
-        clearT = 0
-    }
-
-    export function start() {
-        image.setPalette(PAL)
-        scene.setBackgroundColor(14)
-        buildArt()
-        newGame()
-        clock = new OS.Clock()
-        controller.B.onEvent(ControllerButtonEvent.Pressed, function () { if (over) OS.toMenu(); else onJump() })
-        controller.A.onEvent(ControllerButtonEvent.Pressed, function () { if (over) newGame() })
-        game.onUpdate(update)
-        scene.createRenderable(0, function (t: Image, c: scene.Camera) { render(t) })
-    }
-
-    export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(3)
-        m.fillRect(0, 0, 24, 8, 12)
-        m.fillRect(0, 18, 24, 6, 7)
-        m.fillRect(0, 17, 24, 1, 7)
-        m.fillRect(4, 9, 4, 6, 9); m.fillRect(4, 6, 4, 3, 13); m.fillRect(4, 5, 4, 2, 2)
-        m.fillRect(4, 15, 2, 3, 8); m.fillRect(7, 15, 2, 3, 8)
-        m.fillRect(8, 10, 7, 2, 15)
-        for (let k = 0; k < 3; k++) m.fillRect(14 + k * 3, 9 + k, 2, 2, 5)
-        m.fillCircle(20, 13, 3, 4); m.fillCircle(20, 13, 1, 2)
-        return m
-    }
-
-    OS.register(8, "IRON STORM", "Run-and-gun commando", "SHOOTER", start, icon)
-}
-
-// ============================================================
-//  GAME 10: NIGHT HUNTER - gothic action platformer
-//   Left/Right walk, Down crouch, B jump (committed arc: choose
-//   your jump before you leave the ground), A crack the whip,
-//   Up + A throw your sub-weapon (dagger or axe, costs 1 heart).
-//   Whip candles for hearts and items, whip cracked walls for
-//   meat. Getting hit knocks you back - mind the pits.
-//   Defeat the Night Wyrm at the end of every stage.
-//
-//  Tech: enemies and candles sleep until on screen; one shared pool for
-//  enemy projectiles; the night sky is pre-rendered once and the
-//  pillars are 2 fillRects each for parallax; all actors are drawn
-//  from rectangles so no sprite sheets are stored.
-// ============================================================
-namespace Night {
-    const PAL = hex`000000f0f0e8d02828701818ffd848ff8020e8b8908a5a2a8a8a984a4a5a3a285822183af0e8a0d8d0c058a0480a0810`
-    // 1 white | 2 red | 3 dark red | 4 flame | 5 orange | 6 skin | 7 leather | 8 stone | 9 dark stone
-    // 10 night | 11 deep night | 12 moon | 13 bone | 14 zombie green | 15 black
-    const TS = 8
-    const LH = 15
-    const T_FLOOR = 1
-    const T_BRICK = 2
-    const T_BLOCK = 3
-    const T_CRACK = 4
-    const GRAV = 720
-    const M_ZOMBIE = 0
-    const M_BAT = 1
-    const M_SKEL = 2
-    const M_WISP = 3
-    const M_KNIGHT = 4
-    const M_BOSS = 5
-    const I_HEART = 0
-    const I_BIG = 1
-    const I_BAG = 2
-    const I_DAGGER = 3
-    const I_AXE = 4
-    const I_WHIP = 5
-    const I_MEAT = 6
-    const NP = 12
-
-    class Mob {
-        kind: number; x: number; y: number; vx: number; vy: number; hp: number; t: number; cd: number
-        alive: boolean; awake: boolean; face: number; flash: number; homeX: number; homeY: number; st: number
-        constructor(kind: number, x: number, y: number) {
-            this.kind = kind; this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.t = 0; this.cd = 1.5
-            this.alive = true; this.awake = false; this.face = -1; this.flash = 0; this.homeX = x; this.homeY = y; this.st = 0
-            this.hp = kind == M_SKEL ? 2 : (kind == M_KNIGHT ? 4 : 1)
-        }
-    }
-    class Item {
-        kind: number; x: number; y: number; vy: number; life: number
-        constructor(kind: number, x: number, y: number) { this.kind = kind; this.x = x; this.y = y; this.vy = -60; this.life = 8 }
-    }
-
-    let LW = 0
-    let tiles: Buffer = null
-    let tileImg: Image[] = []
-    let sky: Image = null
-    let mobs: Mob[] = []
-    let items: Item[] = []
-    let candles: number[] = []          // packed x*1000 + y, -1 when broken
-    let clock: OS.Clock = null
-    // projectile pool: kind 0 bone, 1 fireball, 2 dagger (player), 3 axe (player)
-    const qx: number[] = []
-    const qy: number[] = []
-    const qvx: number[] = []
-    const qvy: number[] = []
-    const ql: number[] = []
-    const qk: number[] = []
-
-    // player
-    let px = 0
-    let py = 0
-    let vx = 0
-    let vy = 0
-    let face = 1
-    let onGround = false
-    let crouch = false
-    let hp = 16
-    let hearts = 5
-    let sub = 0                 // 0 none, 1 dagger, 2 axe
-    let whipLong = false
-    let whipT = -1              // <0 idle, otherwise time into the attack
-    let whipHit = false
-    let hurtT = 0               // knockback (no control)
-    let inv = 0
-    let walkT = 0
-    let dead = false
-    let deadT = 0
-    // game
-    let camX = 0
-    let stage = 1
-    let lives = 3
-    let score = 0
-    let time = 300
-    let bossOn = false
-    let arenaX = 0
-    let boss: Mob = null
-    let clearT = 0
-    let spawnT = 3
-    let over = false
-    let best = 0
-    let isNew = false
-    let seed = 1
-
-    function rnd(): number {
-        seed = (seed * 1103515245 + 12345) & 0x7fffffff
-        return (seed >> 8) / 8388608
-    }
-    function rint(a: number, b: number): number { return a + Math.floor(rnd() * (b - a + 1)) }
-
-    // ---------- art ----------
-    function buildArt() {
-        tileImg = [null,
-            OS.pic(["88888888", "81111118", "89999998", "99999999", "89999899", "99999999", "99899999", "99999999"]),
-            OS.pic(["99999999", "9b999b99", "bbbbbbbb", "999b9999", "999b9999", "bbbbbbbb", "9b9999b9", "99999999"]),
-            OS.pic(["88888888", "81111189", "81888889", "81888889", "81888889", "81888889", "89999999", "99999999"]),
-            OS.pic(["88888888", "81111189", "818b8889", "818bb889", "8188b889", "81888b89", "89999999", "99999999"])
-        ]
-        sky = image.create(160, 120)
-        const bands = [11, 11, 11, 10, 10, 10]
-        for (let i = 0; i < bands.length; i++) sky.fillRect(0, i * 20, 160, 20, bands[i])
-        for (let i = 0; i < 40; i++) sky.setPixel((i * 53 + 7) % 160, (i * 29 + 3) % 70, i % 3 == 0 ? 12 : 1)
-        sky.fillCircle(124, 26, 12, 12)
-        sky.fillCircle(129, 22, 10, 11)                         // crescent
-        // distant castle
-        sky.fillRect(10, 70, 140, 50, 15)
-        const towers = [14, 38, 70, 102, 132]
-        for (let k = 0; k < towers.length; k++) {
-            const h = 30 + (k * 17) % 22
-            sky.fillRect(towers[k], 70 - h, 10, h, 15)
-            sky.fillRect(towers[k] - 1, 68 - h, 12, 3, 15)
-            sky.setPixel(towers[k] + 4, 76 - h, 4)
-        }
-        for (let i = 0; i < NP; i++) { qx.push(0); qy.push(0); qvx.push(0); qvy.push(0); ql.push(0); qk.push(0) }
-    }
-
-    // ---------- level ----------
-    function setT(tx: number, ty: number, v: number) {
-        if (tx >= 0 && ty >= 0 && tx < LW && ty < LH) tiles[ty * LW + tx] = v
-    }
-    function getT(tx: number, ty: number): number {
-        if (tx < 0 || tx >= LW) return T_BRICK
-        if (ty < 0 || ty >= LH) return 0
-        return tiles[ty * LW + tx]
-    }
-    function solidT(t: number): boolean { return t != 0 }
-    function solidAt(x: number, y: number): boolean { return solidT(getT(Math.floor(x / TS), Math.floor(y / TS))) }
-
-    function generate() {
-        seed = stage * 7717 + 3
-        LW = Math.min(150 + stage * 20, 260)
-        tiles = Buffer.create(LW * LH)
-        mobs = []
-        items = []
-        candles = []
-        let tx = 0
-        let h = 2
-        while (tx < LW - 26) {
-            let len = rint(5, 11)
-            if (tx < 10) { len = 10; h = 2 }
-            else if (rnd() < 0.14 && tx > 14) { tx += rint(2, 3); continue }      // pit
-            else h = Math.max(2, Math.min(5, h + rint(-1, 1)))
-            for (let k = 0; k < len; k++) for (let yy = LH - h; yy < LH; yy++) setT(tx + k, yy, yy == LH - h ? T_FLOOR : T_BRICK)
-            const top = LH - h
-            // candles at hip height
-            for (let k = 1; k < len; k += rint(3, 5)) candles.push((tx + k) * TS * 1000 + top * TS - 14)
-            if (tx > 12) {
-                if (rnd() < 0.4 && len >= 6) {               // raised blocks, sometimes cracked
-                    const b0 = tx + rint(1, len - 3)
-                    const bh = rint(3, 4)
-                    for (let k = 0; k < 2; k++) setT(b0 + k, top - bh, rnd() < 0.3 ? T_CRACK : T_BLOCK)
-                    if (rnd() < 0.5) candles.push(b0 * TS * 1000 + (top - bh) * TS - 12)
-                }
-                const r = rnd()
-                const mx = (tx + rint(2, len - 2)) * TS
-                if (r < 0.22 + stage * 0.03) mobs.push(new Mob(M_SKEL, mx, top * TS))
-                else if (r < 0.42) mobs.push(new Mob(M_BAT, mx, top * TS - rint(28, 50)))
-                else if (r < 0.5 + stage * 0.04) mobs.push(new Mob(M_KNIGHT, mx, top * TS))
-            }
-            tx += len
-        }
-        // boss arena: flat floor walled at the end
-        for (let k = tx; k < LW; k++) for (let yy = LH - 2; yy < LH; yy++) setT(k, yy, yy == LH - 2 ? T_FLOOR : T_BRICK)
-        for (let yy = 0; yy < LH - 2; yy++) setT(LW - 1, yy, T_BRICK)
-        arenaX = (LW - 20) * TS
-        for (let k = 0; k < 3; k++) candles.push((LW - 18 + k * 6) * TS * 1000 + (LH - 2) * TS - 14)
-    }
-
-    // ---------- helpers ----------
-    function project(kind: number, x: number, y: number, vx0: number, vy0: number) {
-        for (let i = 0; i < NP; i++) if (ql[i] <= 0) {
-            qk[i] = kind; qx[i] = x; qy[i] = y; qvx[i] = vx0; qvy[i] = vy0; ql[i] = 3
-            return
-        }
-    }
-    function dropItem(x: number, y: number) {
-        const r = Math.random()
-        let k = I_HEART
-        if (r < 0.15) k = I_BIG
-        else if (r < 0.25) k = I_BAG
-        else if (r < 0.31) k = I_DAGGER
-        else if (r < 0.37) k = I_AXE
-        else if (r < 0.43 && !whipLong) k = I_WHIP
-        items.push(new Item(k, x, y))
-    }
-    function hurt(d: number, fromX: number) {
-        if (inv > 0 || dead || clearT > 0) return
-        hp -= d
-        inv = 1.5
-        music.zapped.play()
-        if (hp <= 0) { die(); return }
-        hurtT = 1
-        whipT = -1
-        vy = -160
-        vx = (px < fromX ? -1 : 1) * 55
-        onGround = false
-    }
-    function die() {
-        if (dead) return
-        dead = true
-        deadT = 0
-        hp = 0
-        music.wawawawaa.play()
-    }
-    function respawnOrEnd() {
-        lives--
-        if (lives < 0) {
-            over = true
-            isNew = OS.submitScore(9, score)
-            best = OS.hiScore(9)
-            return
-        }
-        dead = false
-        hp = 16
-        time = 300
-        inv = 2
-        hurtT = 0
-        whipT = -1
-        // restart at the arena gate if the boss was reached, otherwise at a safe floor near the camera
-        let sx = bossOn ? arenaX + 16 : Math.max(16, camX + 24)
-        for (let k = 0; k < 40; k++) {
-            const tx = Math.floor(sx / TS)
-            let found = false
-            for (let ty = 2; ty < LH; ty++) if (solidT(getT(tx, ty))) { if (!solidT(getT(tx, ty - 1)) && !solidT(getT(tx, ty - 2))) { py = ty * TS; found = true } break }
-            if (found) break
-            sx += TS
-        }
-        px = sx
-        vx = 0
-        vy = 0
-        for (let i = 0; i < NP; i++) ql[i] = 0
-        if (boss) { boss.x = arenaX + 120; boss.y = 30; boss.st = 0; boss.t = 0 }
-    }
-
-    // ---------- player ----------
-    function updatePlayer(dt: number) {
-        if (dead) { deadT += dt; if (deadT > 1.6) respawnOrEnd(); return }
-        const l = controller.left.isPressed()
-        const r = controller.right.isPressed()
-        const h = (r ? 1 : 0) - (l ? 1 : 0)
-        if (hurtT > 0) {
-            hurtT -= dt
-        } else if (onGround) {
-            crouch = controller.down.isPressed() && whipT < 0
-            if (whipT >= 0) vx = 0                          // planted while whipping
-            else {
-                if (h != 0) face = h
-                vx = crouch ? 0 : h * 46
-                if (h != 0 && !crouch) walkT += dt
-            }
-        }
-        // whip timeline: windup 0.1, active 0.14, recover 0.1
-        if (whipT >= 0) {
-            whipT += dt
-            if (whipT > 0.34) whipT = -1
-        }
-        // vertical
-        vy = Math.min(300, vy + GRAV * dt)
-        const ny = py + vy * dt
-        if (vy >= 0) {
-            if (solidAt(px - 2, ny) || solidAt(px + 2, ny)) {
-                py = Math.floor(ny / TS) * TS
-                if (!onGround) { hurtT = Math.min(hurtT, 0.15); vx = 0 }
-                vy = 0
-                onGround = true
-            } else { py = ny; onGround = false }
-        } else {
-            if (solidAt(px, ny - 14)) vy = 0
-            else py = ny
-            onGround = false
-        }
-        const nx = px + vx * dt
-        const hh = crouch ? 8 : 14
-        if (!solidAt(nx + 3 * OS.sgn(vx), py - 2) && !solidAt(nx + 3 * OS.sgn(vx), py - hh)) px = nx
-        else if (!onGround) vx = 0
-        const minX = bossOn ? arenaX + 4 : 4
-        if (px < minX) px = minX
-        if (py > LH * TS + 12) die()
-        if (inv > 0) inv -= dt
-    }
-
-    function onJump() {
-        if (over) { OS.toMenu(); return }
-        if (dead || !onGround || whipT >= 0 || hurtT > 0 || clearT > 0) return
-        const h = (controller.right.isPressed() ? 1 : 0) - (controller.left.isPressed() ? 1 : 0)
-        if (h != 0) face = h
-        vx = h * 48             // locked for the whole jump
-        vy = -240
-        onGround = false
-        crouch = false
-        OS.blip(420, 25)
-    }
-
-    function onAttack() {
-        if (over) { newGame(); return }
-        if (dead || hurtT > 0 || whipT >= 0 || clearT > 0) return
-        if (controller.up.isPressed() && sub > 0 && hearts > 0) {
-            let alive = 0
-            for (let i = 0; i < NP; i++) if (ql[i] > 0 && qk[i] >= 2) alive++
-            if (alive < 2) {
-                hearts--
-                if (sub == 1) project(2, px + face * 6, py - 10, face * 150, 0)
-                else project(3, px + face * 4, py - 12, face * 70, -230)
-                OS.blip(700, 30)
-                return
-            }
-        }
-        whipT = 0
-        whipHit = false
-        OS.blip(220, 30)
-    }
-
-    // whip reach during its active frames (0.10 - 0.24 s)
-    function whipActive(): boolean { return whipT >= 0.1 && whipT <= 0.24 }
-    function whipLen(): number { return whipLong ? 34 : 24 }
-    function whipY(): number { return crouch ? py - 6 : py - 11 }
-    function whipHits(x: number, y: number, r: number): boolean {
-        if (!whipActive()) return false
-        const x0 = face > 0 ? px + 4 : px - 4 - whipLen()
-        const x1 = face > 0 ? px + 4 + whipLen() : px - 4
-        return x + r >= x0 && x - r <= x1 && Math.abs(y - whipY()) <= r + 3
-    }
-
-    // ---------- world ----------
-    function damageMob(m: Mob, d: number) {
-        if (m.flash > 0) return
-        m.hp -= d
-        m.flash = 0.25
-        OS.blip(1000, 15)
-        if (m.hp <= 0) {
-            m.alive = false
-            score += m.kind == M_BOSS ? 3000 : (m.kind == M_KNIGHT ? 500 : (m.kind == M_SKEL || m.kind == M_WISP ? 300 : (m.kind == M_BAT ? 200 : 100)))
-            if (m.kind == M_BOSS) { clearT = 3.5; music.bigCrash.play() }
-            else if (Math.random() < 0.15) items.push(new Item(I_HEART, m.x, m.y - 6))
-            music.smallCrash.play()
-        } else if (m.kind == M_KNIGHT) m.x += face * 6
-    }
-
-    function updateWorld(dt: number) {
-        const left = camX - 24
-        const right = camX + 184
-        // candles and cracked blocks
-        if (whipActive() && !whipHit) {
-            for (let i = 0; i < candles.length; i++) {
-                const c = candles[i]
-                if (c < 0) continue
-                const cx = Math.idiv(c, 1000)
-                const cy = c % 1000
-                if (whipHits(cx, cy, 4)) { candles[i] = -1; dropItem(cx, cy); OS.blip(1300, 20) }
-            }
-            const wy = Math.floor(whipY() / TS)
-            for (let k = 0; k < 2; k++) {
-                const tx = Math.floor((px + face * (8 + k * 12)) / TS)
-                for (let dy = -1; dy <= 0; dy++) if (getT(tx, wy + dy) == T_CRACK) {
-                    setT(tx, wy + dy, 0)
-                    if (Math.random() < 0.5) items.push(new Item(I_MEAT, tx * TS + 4, (wy + dy) * TS))
-                    music.smallCrash.play()
-                }
-            }
-        }
-        // items
-        for (let i = items.length - 1; i >= 0; i--) {
-            const it = items[i]
-            it.life -= dt
-            if (it.life <= 0) { items.removeAt(i); continue }
-            it.vy = Math.min(120, it.vy + 300 * dt)
-            const ny = it.y + it.vy * dt
-            if (solidAt(it.x, ny)) { it.vy = 0; it.y = Math.floor(ny / TS) * TS } else it.y = ny
-            if (Math.abs(it.x - px) < 7 && it.y > py - 16 && it.y < py + 2 && !dead) {
-                if (it.kind == I_HEART) hearts++
-                else if (it.kind == I_BIG) hearts += 5
-                else if (it.kind == I_BAG) score += 500
-                else if (it.kind == I_DAGGER) sub = 1
-                else if (it.kind == I_AXE) sub = 2
-                else if (it.kind == I_WHIP) { whipLong = true; music.powerUp.play() }
-                else if (it.kind == I_MEAT) hp = Math.min(16, hp + 6)
-                hearts = Math.min(99, hearts)
-                if (it.kind != I_WHIP) OS.blip(1500, 30)
-                items.removeAt(i)
-            }
-        }
-        // monsters
-        for (let i = mobs.length - 1; i >= 0; i--) {
-            const m = mobs[i]
-            if (!m.alive) { mobs.removeAt(i); continue }
-            if (!m.awake) { if (m.x < right && m.x > left) m.awake = true; else continue }
-            if (m.kind != M_BOSS && (m.x < left - 60 || m.x > right + 60)) { if (m.kind == M_ZOMBIE || m.kind == M_WISP) mobs.removeAt(i); continue }
-            m.t += dt
-            if (m.flash > 0) m.flash -= dt
-            const dx = px - m.x
-            if (m.kind == M_ZOMBIE) {
-                if (m.t > 0.6) { m.face = dx < 0 ? -1 : 1; const nx = m.x + m.face * 20 * dt; if (solidAt(nx, m.y + 2) && !solidAt(nx + m.face * 3, m.y - 6)) m.x = nx }
-            } else if (m.kind == M_BAT) {
-                if (m.st == 0) { if (Math.abs(dx) < 70) m.st = 1 }
-                else {
-                    m.face = dx < 0 ? -1 : 1
-                    m.x += m.face * 42 * dt
-                    m.y += ((py - 12 - m.y) * 0.8 + Math.sin(m.t * 8) * 40) * dt
-                }
-            } else if (m.kind == M_SKEL) {
-                m.face = dx < 0 ? -1 : 1
-                const tx = m.homeX + Math.sin(m.t * 0.8) * 14
-                if (solidAt(tx, m.y + 2)) m.x = tx
-                m.cd -= dt
-                if (m.cd <= 0 && Math.abs(dx) < 120) { m.cd = Math.max(1.2, 2.4 - stage * 0.2); project(0, m.x, m.y - 14, m.face * 55, -190) }
-            } else if (m.kind == M_WISP) {
-                m.x += m.vx * dt
-                m.y = m.homeY + Math.sin(m.t * 4) * 16
-            } else if (m.kind == M_KNIGHT) {
-                m.face = dx < 0 ? -1 : 1
-                const nx = m.x + m.face * 12 * dt
-                if (solidAt(nx + m.face * 5, m.y + 2) && !solidAt(nx + m.face * 5, m.y - 8)) m.x = nx
-            } else if (m.kind == M_BOSS) bossThink(m, dt)
-            // contact
-            const hw = m.kind == M_BOSS ? 11 : 5
-            const top = m.kind == M_BOSS ? m.y - 8 : (m.kind == M_BAT || m.kind == M_WISP ? m.y - 4 : m.y - 15)
-            const bot = m.kind == M_BOSS ? m.y + 7 : (m.kind == M_BAT || m.kind == M_WISP ? m.y + 4 : m.y)
-            if (!dead && Math.abs(m.x - px) < hw + 3 && top < py && bot > py - (crouch ? 8 : 14)) {
-                if (!(m.kind == M_ZOMBIE && m.t < 0.6)) hurt(m.kind == M_BOSS || m.kind == M_KNIGHT ? 3 : 2, m.x)
-            }
-            if (whipHits(m.x, (top + bot) / 2, hw)) { damageMob(m, 1); }
-        }
-        // projectiles
-        for (let i = 0; i < NP; i++) {
-            if (ql[i] <= 0) continue
-            ql[i] -= dt
-            if (qk[i] == 0 || qk[i] == 3) qvy[i] += 500 * dt
-            qx[i] += qvx[i] * dt
-            qy[i] += qvy[i] * dt
-            if (qy[i] > 130 || qx[i] < camX - 10 || qx[i] > camX + 170) { ql[i] = 0; continue }
-            if (qk[i] >= 2) {
-                for (const m of mobs) {
-                    if (!m.alive || !m.awake) continue
-                    const hw = m.kind == M_BOSS ? 12 : 6
-                    const cy = m.kind == M_BOSS || m.kind == M_BAT || m.kind == M_WISP ? m.y : m.y - 8
-                    if (Math.abs(m.x - qx[i]) < hw && Math.abs(cy - qy[i]) < (m.kind == M_BOSS ? 10 : 9)) {
-                        damageMob(m, qk[i] == 3 ? 2 : 1)
-                        if (qk[i] == 2) ql[i] = 0
-                        break
-                    }
-                }
-                if (qk[i] == 2 && solidAt(qx[i], qy[i])) ql[i] = 0
-            } else if (!dead && Math.abs(qx[i] - px) < 5 && qy[i] < py && qy[i] > py - 14) {
-                ql[i] = 0
-                hurt(2, qx[i])
-            } else if (qk[i] == 1 && solidAt(qx[i], qy[i])) ql[i] = 0
-        }
-        // zombies rise and wisps drift in while exploring
-        spawnT -= dt
-        if (spawnT <= 0 && !bossOn) {
-            spawnT = Math.max(1.4, 3.5 - stage * 0.3) + Math.random() * 2
-            const side = Math.random() < 0.5 ? -1 : 1
-            if (Math.random() < 0.65) {
-                const zx = px + side * (50 + Math.random() * 30)
-                const tx = Math.floor(zx / TS)
-                for (let ty = 2; ty < LH; ty++) if (solidT(getT(tx, ty))) {
-                    if (!solidT(getT(tx, ty - 1)) && !solidT(getT(tx, ty - 2))) { const z = new Mob(M_ZOMBIE, zx, ty * TS); z.awake = true; mobs.push(z) }
-                    break
-                }
-            } else {
-                const w = new Mob(M_WISP, side > 0 ? camX + 166 : camX - 6, py - 10)
-                w.vx = -side * 45
-                w.awake = true
-                mobs.push(w)
-            }
-        }
-        // boss trigger
-        if (!bossOn && px > arenaX + 40) {
-            bossOn = true
-            boss = new Mob(M_BOSS, arenaX + 130, 30)
-            boss.hp = 14 + stage * 4
-            boss.awake = true
-            mobs.push(boss)
-            music.siren.play()
-        }
-    }
-
-    function bossThink(m: Mob, dt: number) {
-        const half = m.hp <= (14 + stage * 4) / 2
-        if (m.st == 0) {            // hover and drift towards the player
-            m.x += (px - m.x) * 0.6 * dt
-            m.y = 30 + Math.sin(m.t * 3) * 10
-            m.cd -= dt
-            if (m.cd <= 0) {
-                m.cd = half ? 2.2 : 3
-                if (half) for (let k = -1; k <= 1; k++) project(1, m.x, m.y, OS.sgn(px - m.x) * 60 + k * 30, 50 + Math.abs(k) * 10)
-                m.st = 1
-                m.vx = (px - m.x) * 1.4
-                m.vy = (py - 10 - m.y) * 1.6
-                m.t = 0
-            }
-        } else if (m.st == 1) {     // swoop
-            m.x += m.vx * dt
-            m.y += m.vy * dt
-            if (m.t > 0.6) { m.st = 2; m.t = 0 }
-        } else {                    // climb back up
-            m.y += (30 - m.y) * 3 * dt
-            if (m.t > 0.8) { m.st = 0; m.t = 0 }
-        }
-        m.x = Math.max(arenaX + 12, Math.min(arenaX + 148, m.x))
-        m.y = Math.min(m.y, (LH - 2) * TS - 10)
-        m.face = px < m.x ? -1 : 1
-    }
-
-    function update() {
-        const dt = clock.tick(0.04)
-        if (over) return
-        if (clearT > 0) {
-            clearT -= dt
-            if (time > 0 && clearT < 2.5) { const n = Math.min(time, 5); time -= n; score += n * 10 }
-            if (clearT <= 0) {
-                score += hearts * 100
-                OS.submitScore(9, score)
-                stage++
-                newStage()
-            }
-            return
-        }
-        time -= dt
-        if (time <= 0 && !dead) { time = 0; die() }
-        updatePlayer(dt)
-        updateWorld(dt)
-        let target = px - 80
-        if (bossOn) target = arenaX
-        camX = Math.max(bossOn ? arenaX : 0, Math.min(LW * TS - 160, target))
-    }
-
-    // ---------- drawing ----------
-    // hero body part, mirrored by facing (namespace-level: MakeCode dislikes nested functions)
-    function HR(t: Image, x: number, y: number, dx: number, dy: number, w: number, h: number, c: number) {
-        t.fillRect(face > 0 ? x + dx : x - dx - w, y + dy, w, h, c)
-    }
-
-    function drawHero(t: Image, x: number, y: number) {
-        if (dead) { HR(t, x, y, -8, -4, 14, 4, 7); HR(t, x, y, -11, -5, 4, 4, 6); return }
-        const air = !onGround
-        const cr = crouch && onGround
-        const top = cr ? 6 : 0
-        // legs
-        if (air) { HR(t, x, y, -3, -7, 3, 5, 9); HR(t, x, y, 1, -8, 3, 5, 9) }
-        else if (cr) { HR(t, x, y, -4, -6, 3, 6, 9); HR(t, x, y, 1, -6, 3, 6, 9) }
-        else {
-            const s = vx != 0 ? Math.floor(walkT * 8) % 2 * 2 - 1 : 0
-            HR(t, x, y, -3 - s, -6, 3, 6, 9); HR(t, x, y, 1 + s, -6, 3, 6, 9)
-            HR(t, x, y, -3 - s, -1, 3, 1, 15); HR(t, x, y, 1 + s, -1, 3, 1, 15)
-        }
-        // body
-        HR(t, x, y, -3, -13 + top, 7, 7, hurtT > 0 ? 2 : 7)
-        HR(t, x, y, -3, -8 + top, 7, 1, 3)
-        HR(t, x, y, -2, -17 + top, 5, 4, 6)
-        HR(t, x, y, -3, -18 + top, 6, 2, 3)
-        HR(t, x, y, 1, -16 + top, 1, 1, 15)
-        // arm + whip
-        if (whipT >= 0 && whipT < 0.1) {
-            HR(t, x, y, -6, -15 + top, 4, 2, 6)
-            t.drawLine(face > 0 ? x - 6 : x + 6, y - 15 + top, face > 0 ? x - 14 : x + 14, y - 20 + top, 7)
-        } else if (whipActive()) {
-            HR(t, x, y, 3, -12 + top, 4, 2, 6)
-            const len = whipLen()
-            const wy = y - 11 + top
-            t.drawLine(face > 0 ? x + 6 : x - 6, wy, face > 0 ? x + 6 + len : x - 6 - len, wy, whipLong ? 13 : 7)
-            HR(t, x, y, 5 + len, -12 + top, 2, 2, whipLong ? 4 : 13)
-        } else HR(t, x, y, 2, -12 + top, 2, 4, 6)
-    }
-
-    function drawMob(t: Image, m: Mob, x: number, y: number) {
-        const fl = m.flash > 0 && Math.floor(m.flash * 20) % 2 == 0
-        if (m.kind == M_ZOMBIE) {
-            const rise = Math.min(1, m.t / 0.6)
-            const hgt = Math.floor(15 * rise)
-            t.fillRect(x - 3, y - hgt, 6, hgt, fl ? 1 : 14)
-            if (hgt > 10) { t.fillRect(x - 2, y - hgt, 4, 4, fl ? 1 : 13); t.setPixel(x + m.face, y - hgt + 1, 2) }
-            if (hgt > 8) t.fillRect(m.face > 0 ? x + 2 : x - 6, y - hgt + 5, 4, 2, 14)
-        } else if (m.kind == M_BAT) {
-            const flap = m.st == 0 ? 0 : Math.floor(m.t * 10) % 2
-            t.fillRect(x - 2, y - 2, 4, 4, fl ? 1 : 11)
-            if (flap) { t.drawLine(x - 7, y - 3, x - 2, y, 10); t.drawLine(x + 7, y - 3, x + 2, y, 10) }
-            else { t.drawLine(x - 7, y + 3, x - 2, y, 10); t.drawLine(x + 7, y + 3, x + 2, y, 10) }
-            t.setPixel(x - 1, y - 1, 2); t.setPixel(x + 1, y - 1, 2)
-        } else if (m.kind == M_SKEL) {
-            const c = fl ? 2 : 13
-            t.fillRect(x - 2, y - 15, 4, 4, c); t.setPixel(x + m.face, y - 13, 15)
-            t.fillRect(x - 1, y - 11, 2, 6, c); t.drawLine(x - 3, y - 10, x + 3, y - 10, c); t.drawLine(x - 3, y - 8, x + 3, y - 8, c)
-            t.drawLine(x - 1, y - 5, x - 3, y, c); t.drawLine(x + 1, y - 5, x + 3, y, c)
-        } else if (m.kind == M_WISP) {
-            t.fillCircle(x, y, 3, fl ? 1 : 12)
-            t.setPixel(x - 1, y - 1, 15); t.setPixel(x + 1, y - 1, 15)
-            t.drawLine(x - Math.floor(m.vx / 15), y, x - Math.floor(m.vx / 8), y + 2, 10)
-        } else if (m.kind == M_KNIGHT) {
-            const c = fl ? 1 : 8
-            t.fillRect(x - 4, y - 16, 8, 10, c); t.fillRect(x - 3, y - 19, 6, 4, c)
-            t.fillRect(x - 1, y - 18, 2, 1, 15); t.fillRect(x - 4, y - 6, 3, 6, 9); t.fillRect(x + 1, y - 6, 3, 6, 9)
-            t.drawLine(m.face > 0 ? x + 4 : x - 4, y - 11, m.face > 0 ? x + 12 : x - 12, y - 11, 13)
-        } else if (m.kind == M_BOSS) {
-            const flap = Math.floor(m.t * 8) % 2
-            const c = fl ? 1 : 3
-            t.fillRect(x - 5, y - 5, 10, 10, c)
-            t.fillRect(x - 3, y - 8, 6, 3, c)
-            t.setPixel(x - 2, y - 6, 4); t.setPixel(x + 2, y - 6, 4)
-            for (let s = -1; s <= 1; s += 2) {
-                const wy = flap ? -6 : 4
-                t.drawLine(x + s * 5, y - 2, x + s * 13, y + wy, c)
-                t.drawLine(x + s * 13, y + wy, x + s * 18, y + wy + 4, c)
-                t.drawLine(x + s * 5, y + 2, x + s * 18, y + wy + 4, 11)
-            }
-        }
-    }
-
-    function render(t: Image) {
-        const cx = Math.floor(camX)
-        t.drawImage(sky, 0, 0)
-        // parallax pillars
-        const po = Math.floor(cx * 0.5) % 48
-        for (let k = -1; k < 5; k++) { t.fillRect(k * 48 - po, 0, 10, 120, 9); t.fillRect(k * 48 - po, 0, 2, 120, 8) }
-        const tx0 = cx >> 3
-        const ox = cx & 7
-        for (let tx = 0; tx <= 20; tx++) {
-            const wx = tx0 + tx
-            if (wx >= LW) break
-            for (let ty = 0; ty < LH; ty++) {
-                const id = tiles[ty * LW + wx]
-                if (id) t.drawImage(tileImg[id], tx * TS - ox, ty * TS)
-            }
-        }
-        const flick = Math.floor(control.millis() / 90) % 2
-        for (const c of candles) {
-            if (c < 0) continue
-            const x = Math.idiv(c, 1000) - cx
-            if (x < -4 || x > 164) continue
-            const y = c % 1000
-            t.fillRect(x - 1, y - 3, 3, 6, 13)
-            t.fillRect(x - 2, y + 3, 5, 1, 7)
-            t.setPixel(x, y - 4 - flick, 4)
-            t.setPixel(x, y - 5, flick ? 5 : 4)
-        }
-        for (const it of items) {
-            if (it.life < 2 && Math.floor(it.life * 8) % 2 == 0) continue
-            const x = Math.floor(it.x) - cx
-            const y = Math.floor(it.y)
-            if (it.kind == I_HEART) { t.fillRect(x - 2, y - 3, 2, 2, 2); t.fillRect(x + 1, y - 3, 2, 2, 2); t.fillRect(x - 1, y - 2, 3, 2, 2) }
-            else if (it.kind == I_BIG) { t.fillCircle(x - 2, y - 5, 2, 2); t.fillCircle(x + 2, y - 5, 2, 2); t.fillRect(x - 3, y - 4, 7, 2, 2); t.fillRect(x - 1, y - 2, 3, 2, 2) }
-            else if (it.kind == I_BAG) { t.fillCircle(x, y - 3, 3, 4); t.setPixel(x, y - 7, 7) }
-            else if (it.kind == I_DAGGER) { t.drawLine(x - 4, y - 3, x + 4, y - 3, 1); t.fillRect(x - 4, y - 4, 2, 3, 7) }
-            else if (it.kind == I_AXE) { t.drawLine(x - 3, y, x + 3, y - 6, 7); t.fillRect(x + 1, y - 7, 3, 4, 8) }
-            else if (it.kind == I_WHIP) { t.drawRect(x - 3, y - 6, 7, 6, 4); t.drawLine(x - 2, y - 2, x + 2, y - 4, 13) }
-            else { t.fillRect(x - 3, y - 4, 6, 4, 5); t.fillRect(x + 3, y - 3, 2, 2, 13) }
-        }
-        for (const m of mobs) {
-            if (!m.awake) continue
-            const x = Math.floor(m.x) - cx
-            if (x < -24 || x > 184) continue
-            drawMob(t, m, x, Math.floor(m.y))
-        }
-        for (let i = 0; i < NP; i++) {
-            if (ql[i] <= 0) continue
-            const x = Math.floor(qx[i]) - cx
-            const y = Math.floor(qy[i])
-            if (qk[i] == 0) { t.drawLine(x - 2, y - 2, x + 2, y + 2, 13); t.setPixel(x - 2, y - 2, 1) }
-            else if (qk[i] == 1) { t.fillCircle(x, y, 2, 5); t.setPixel(x, y, 4) }
-            else if (qk[i] == 2) { t.drawLine(x - 4, y, x + 4, y, 1); t.setPixel(OS.sgn(qvx[i]) > 0 ? x - 4 : x + 4, y, 7) }
-            else { const a = ql[i] * 12; t.drawLine(x - Math.round(Math.cos(a) * 3), y - Math.round(Math.sin(a) * 3), x + Math.round(Math.cos(a) * 3), y + Math.round(Math.sin(a) * 3), 8); t.setPixel(x, y, 7) }
-        }
-        if (!(inv > 0 && Math.floor(inv * 16) % 2 == 0) && !over) drawHero(t, Math.floor(px) - cx, Math.floor(py))
-
-        // HUD
-        t.fillRect(0, 0, 160, 13, 15)
-        t.print("P", 1, 1, 1, image.font5)
-        for (let i = 0; i < 16; i++) t.fillRect(8 + i * 3, 1, 2, 4, i < hp ? 2 : 9)
-        if (bossOn && boss) {
-            t.print("E", 1, 7, 1, image.font5)
-            const bmax = 14 + stage * 4
-            const segs = Math.ceil(16 * Math.max(0, boss.alive ? boss.hp : 0) / bmax)
-            for (let i = 0; i < 16; i++) t.fillRect(8 + i * 3, 7, 2, 4, i < segs ? 5 : 9)
-        }
-        t.fillRect(60, 2, 2, 2, 2); t.fillRect(63, 2, 2, 2, 2); t.fillRect(61, 3, 3, 2, 2)
-        t.print("" + hearts, 67, 1, 1, image.font5)
-        t.drawRect(84, 1, 10, 10, 8)
-        if (sub == 1) t.drawLine(86, 6, 92, 6, 1)
-        else if (sub == 2) { t.drawLine(86, 9, 91, 3, 7); t.fillRect(89, 2, 3, 3, 8) }
-        t.print("T" + Math.ceil(time), 98, 1, time < 60 ? 2 : 1, image.font5)
-        t.print("" + score, 158 - ("" + score).length * 6, 1, 4, image.font5)
-        t.print("ST" + stage + " x" + Math.max(0, lives), 60, 7, 13, image.font5)
-        if (clearT > 0) OS.center(t, "STAGE CLEAR", 40, Math.floor(clearT * 6) % 2 ? 4 : 1, image.font8)
-        if (over) OS.endCard(t, "GAME OVER", score, best, isNew, 15, 1, 2)
-    }
-
-    function newStage() {
-        generate()
-        bossOn = false
-        boss = null
-        camX = 0
-        px = 20; py = (LH - 2) * TS; vx = 0; vy = 0
-        hp = 16
-        time = 300
-        hurtT = 0
-        whipT = -1
-        inv = 1
-        clearT = 0
-        spawnT = 3
-        for (let i = 0; i < NP; i++) ql[i] = 0
-    }
-
-    function newGame() {
-        stage = 1
-        lives = 3
-        score = 0
-        hearts = 5
-        sub = 0
-        whipLong = false
-        dead = false
-        over = false
-        isNew = false
-        best = OS.hiScore(9)
-        newStage()
-    }
-
-    export function start() {
-        image.setPalette(PAL)
-        scene.setBackgroundColor(11)
-        buildArt()
-        newGame()
-        clock = new OS.Clock()
-        controller.A.onEvent(ControllerButtonEvent.Pressed, onAttack)
-        controller.B.onEvent(ControllerButtonEvent.Pressed, onJump)
-        game.onUpdate(update)
-        scene.createRenderable(0, function (t: Image, c: scene.Camera) { render(t) })
-    }
-
-    export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(12)
-        m.fillCircle(18, 5, 4, 1); m.fillCircle(20, 4, 3, 12)
-        m.fillRect(0, 19, 24, 5, 15)
-        m.fillRect(2, 8, 3, 11, 15); m.fillRect(1, 6, 5, 3, 15)
-        m.fillRect(7, 11, 4, 5, 14); m.fillRect(7, 8, 4, 3, 13); m.fillRect(7, 7, 4, 2, 2)
-        m.fillRect(7, 16, 2, 3, 15); m.fillRect(9, 16, 2, 3, 15)
-        m.drawLine(11, 12, 21, 12, 14); m.fillRect(21, 11, 2, 2, 5)
-        m.fillRect(14, 15, 1, 4, 1); m.setPixel(14, 14, 5)
-        return m
-    }
-
-    OS.register(9, "NIGHT HUNTER", "Gothic whip action", "GOTHIC", start, icon)
-}
-
-// ============================================================
-//  GAME 11: CRYSTAL SAGA - turn-based fantasy RPG (Active Time Battle)
-//   MAP     D-pad walk, B party status. Visit the town (inn, shop),
-//           clear the CAVE in the east, then climb the sealed TOWER
-//           in the north-west and defeat the Void King.
-//   BATTLE  Gauges fill by speed; when a hero is ready pick a command
-//           with Up/Down, A confirm, B back. Time waits while you choose.
-//   Party: ARIN knight (POWER strike), LYRA mage (FIRE, ICE, BOLT),
-//          BRAM cleric (CURE, LIFE, CURA). Enemies have weaknesses.
-//
-//  Tech: map and all game data are compact tables; battle sprites are
-//  drawn from primitives; damage popups and effects use small fixed
-//  pools; nothing is allocated per frame.
-// ============================================================
-namespace Saga {
-    // 32 x 24 world map, row by row
-    const MAP = "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^~~~~~~~~~~^^^^^^^~~~~~~~~^^^ff.^^~~~~~~~^^^fffC^^~~~~~~~^^fff...^^~~~~~^^ff....^^~~~~~~^^ff..X...^~~~~~^f....ff.^~~~~~~^ff......^^~~~~^^ff......^~~~~~~^^f.....^^~~~~~~^^f......^^~~~~~~^^^..^^^~~~~~~~~^^.......^~~~~~~~~^^.^^~~~~~~~~~~^^......^~~~~~~~~~~=~~~~~~~~~~~~~^f.....^~~~~~~~~~~=~~~~~~~~~~~~~^ff....^~~~~~~~~~f.f~~~~~~~~~~~~~^.....^~~~~~~~~ff..ff~~~~~~~~~~~^^...^^~~~~~~~ff.....f~~~~~~~~~~~~^.^~~~~~~~~ff..:....ff~~~~~~~~~~~=~~~~~~~~~f..:::.....ff~~~~~~~~~=~~~~~~~~f...:T:.......fff~~~~f.f.~~~~~~~f....::..........ffff....f~~~~~~ff.......:::::::::::::...f~~~~~~~ff.................ff..ff~~~~~~~~fff.....fff.....fff..f~~~~~~~~~~~~fff~~~~~fff~~~~~ffff~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"
-    const MW = 32
-    const MH = 24
-    const TILECH = "~.f^:=TCX"          // tile index = position in this string
-    const DXS = [1, 0, -1, 0]
-    const DYS = [0, 1, 0, -1]
-    // ---- heroes ----
-    const H_NAME = ["ARIN", "LYRA", "BRAM"]
-    const H_HP = [60, 38, 46]
-    const H_MP = [6, 24, 20]
-    const H_ATK = [14, 6, 8]
-    const H_DEF = [10, 5, 7]
-    const H_MAG = [3, 15, 11]
-    const H_SPD = [8, 10, 7]
-    const G_HP = [12, 6, 8]
-    const G_MP = [1, 4, 4]
-    const G_ATK = [3, 1, 2]
-    const G_DEF = [2, 1, 1]
-    const G_MAG = [0, 3, 2]
-    // ---- spells: owner, min level, mp, power, target (0 foe, 1 all foes, 2 ally, 3 all allies, 4 revive), element (1 fire 2 ice 3 bolt)
-    const S_NAME = ["POWER", "FIRE", "ICE", "BOLT", "CURE", "LIFE", "CURA"]
-    const S_OWN = hex`0000010001000100020002000200`
-    const S_LV = hex`0100010003000500010004000600`
-    const S_MP = hex`030004000400080003000a000800`
-    const S_POW = hex`0000120012000e000c0000000a00`
-    const S_TGT = hex`0000000000000100020004000300`
-    const S_EL = hex`0000010002000300000000000000`
-    // ---- items ----
-    const I_NAME = ["POTION", "ETHER", "PHOENIX"]
-    const I_COST = [15, 40, 60]
-    // ---- foes: hp atk def mag spd exp gold weakness kind colour ----
-    const F_NAME = ["SLIME", "BAT", "WOLF", "GOBLIN", "CRAB", "WISP", "GOLEM", "WRAITH", "DRAKE", "CAVE WYRM", "VOID KING"]
-    const F_HP = hex`160012001e002d00370023006e00500078004001f802`
-    const F_ATK = hex`08000a000c000f0010000800160012001a0016001e00`
-    const F_DEF = hex`03000200040007000c000500100009000e000c001200`
-    const F_MAG = hex`00000000000000000000100000001600120010001c00`
-    const F_SPD = hex`05000c000a00080006000b0004000a00090009000b00`
-    const F_EXP = hex`060007000a0010001200120028002a003700c8000000`
-    const F_GOLD = hex`0500060008000e0010000f001e0022002d0096000000`
-    const F_WEAK = hex`01000300010002000300020003000100020002000000`
-    const F_KIND = hex`00000100020003000400050006000500070007000800`      // 0 blob 1 bat 2 beast 3 goblin 4 crab 5 ghost 6 golem 7 dragon 8 king
-    const F_COL = hex`07000a000d000700020009000d000c00020006000a00`
-
-    class Hero {
-        idx: number; lv: number; exp: number; hp: number; maxhp: number; mp: number; maxmp: number
-        atk: number; def: number; mag: number; spd: number; atb: number; defend: boolean; flash: number
-        constructor(i: number) {
-            this.idx = i; this.lv = 1; this.exp = 0
-            this.maxhp = H_HP[i]; this.hp = this.maxhp; this.maxmp = H_MP[i]; this.mp = this.maxmp
-            this.atk = H_ATK[i]; this.def = H_DEF[i]; this.mag = H_MAG[i]; this.spd = H_SPD[i]
-            this.atb = Math.random() * 50; this.defend = false; this.flash = 0
-        }
-    }
-    class Foe {
-        k: number; hp: number; atb: number; x: number; y: number; flash: number; turns: number
-        constructor(k: number, x: number, y: number) {
-            this.k = k; this.hp = OS.rd(F_HP, k); this.atb = Math.random() * 60; this.x = x; this.y = y; this.flash = 0; this.turns = 0
-        }
-    }
-
-    // modes
-    const M_MAP = 0
-    const M_BATTLE = 1
-    const M_TOWN = 2
-    const M_DUNGEON = 3
-    const M_STATUS = 4
-    const M_OVER = 5
-    const M_END = 6
-    // battle sub-states
-    const B_TIME = 0
-    const B_CMD = 1
-    const B_SPELL = 2
-    const B_ITEM = 3
-    const B_TARGET = 4
-    const B_ANIM = 5
-    const B_WIN = 6
-
-    let tileImg: Image[] = []
-    let heroMap: Image = null
-    let party: Hero[] = []
-    let save: number[] = []             // snapshot taken at the inn: restore on defeat
-    let items: number[] = [3, 1, 1]
-    let gold = 60
-    let foes: Foe[] = []
-    let clock: OS.Clock = null
-    let mode = M_MAP
-    // map
-    let mx = 7
-    let my = 16
-    let moveDir = -1
-    let moveP = 0
-    let steps = 15
-    let caveDone = false
-    let msg = ""
-    let msgT = 0
-    let camX = 0
-    let camY = 0
-    // town
-    let townSel = 0
-    let shop = false
-    // dungeon
-    let dKind = 0                       // 1 cave, 2 tower
-    let dFloor = 0
-    let dFloors = 0
-    // battle
-    let bstate = B_TIME
-    let bKind = 0                       // backdrop: 0 field, 1 cave, 2 tower
-    let bBoss = false
-    let actor = -1                      // hero choosing / acting
-    let cmdSel = 0
-    let subSel = 0
-    let subList: number[] = []
-    let pendType = 0                    // 0 attack, 1 spell, 2 item
-    let pendId = 0
-    let tSide = 0
-    let tIdx = 0
-    let animT = 0
-    let animSide = 0                    // 0 hero acting, 1 foe acting
-    let animWho = 0
-    let animFx = 0                      // 0 slash 1 fire 2 ice 3 bolt 4 heal 5 dark
-    let animTargets = 0                 // bitmask of targets (heroes bits 0-2, foes bits 4-8)
-    let winLines: string[] = []
-    let ready: number[] = []
-    // popups
-    const popX: number[] = []
-    const popY: number[] = []
-    const popS: string[] = []
-    const popC: number[] = []
-    const popT: number[] = []
-    let best = 0
-    let isNew = false
-    let animClock = 0
-
-    // ---------- art ----------
-    function buildArt() {
-        tileImg = [
-            OS.pic(["88888888", "88988888", "89898888", "88888888", "88888988", "88889898", "88888888", "88888888"]),
-            OS.pic(["77777777", "77767777", "77777777", "77777677", "76777777", "77777777", "77777767", "77777777"]),
-            OS.pic(["77767777", "77666777", "76666677", "77ee7767", "7777766a", "77776666", "777777e7", "77777777"]),
-            OS.pic(["77711777", "77111177", "7711dd77", "71dddde7", "7ddddee7", "dddeeeee", "ddeeeeee", "eeeeeeee"]),
-            OS.pic(["dddddddd", "dddddedd", "dddddddd", "dedddddd", "dddddddd", "dddddded", "dddddddd", "ddeddddd"]),
-            OS.pic(["e8e8e8e8", "eeeeeeee", "8e8e8e8e", "eeeeeeee", "e8e8e8e8", "eeeeeeee", "8e8e8e8e", "eeeeeeee"]),
-            OS.pic(["77222277", "72222227", "22222222", "7dddddd7", "7dfddfd7", "7dddddd7", "7ddffdd7", "77777777"]),
-            OS.pic(["77711777", "77111177", "7711dd77", "71dfffe7", "7dfffff7", "ddfffffe", "ddfffffe", "eeeeeeee"]),
-            OS.pic(["777c7777", "77cccc77", "77cbcc77", "77cccc77", "77cbbc77", "77cccc77", "7cccccc7", "77777777"])
-        ]
-        heroMap = OS.pic(["..bbbb..", ".b1111b.", ".b1d1db.", ".bdddd..", "b99999b.", ".9b99b9.", "..9..9..", ".bb..bb."])
-        for (let i = 0; i < 10; i++) { popX.push(0); popY.push(0); popS.push(""); popC.push(1); popT.push(9) }
-    }
-
-    function tileAt(x: number, y: number): number {
-        if (x < 0 || y < 0 || x >= MW || y >= MH) return 0
-        return TILECH.indexOf(MAP.charAt(y * MW + x))
-    }
-    function walkable(t: number): boolean { return t != 0 && t != 3 }
-    function tierAt(x: number, y: number): number {
-        if (y >= 14) return 0
-        if (x >= 16) return 1
-        return 2
-    }
-
-    // ---------- party ----------
-    function expNeed(lv: number): number { return lv * lv * 10 + 10 }
-    function levelUp(h: Hero) {
-        const i = h.idx
-        h.lv++
-        h.maxhp += G_HP[i] + randint(0, 3); h.maxmp += G_MP[i]
-        h.atk += G_ATK[i]; h.def += G_DEF[i]; h.mag += G_MAG[i]; h.spd += h.lv % 2
-        h.hp = h.maxhp
-        h.mp = h.maxmp
-    }
-    function snapshot() {
-        save = []
-        for (const h of party) { save.push(h.lv); save.push(h.exp); save.push(h.maxhp); save.push(h.maxmp); save.push(h.atk); save.push(h.def); save.push(h.mag); save.push(h.spd) }
-        save.push(gold); save.push(items[0]); save.push(items[1]); save.push(items[2]); save.push(caveDone ? 1 : 0)
-    }
-    function restore() {
-        let k = 0
-        for (const h of party) {
-            h.lv = save[k++]; h.exp = save[k++]; h.maxhp = save[k++]; h.maxmp = save[k++]
-            h.atk = save[k++]; h.def = save[k++]; h.mag = save[k++]; h.spd = save[k++]
-            h.hp = h.maxhp; h.mp = h.maxmp
-        }
-        gold = save[k++]; items[0] = save[k++]; items[1] = save[k++]; items[2] = save[k++]; caveDone = save[k++] == 1
-        mx = 7; my = 17; mode = M_MAP; moveDir = -1
-    }
-    function totalExp(): number { let s = 0; for (const h of party) s += h.exp + h.lv * 20; return s }
-
-    function newGame() {
-        party = [new Hero(0), new Hero(1), new Hero(2)]
-        items = [3, 1, 1]
-        gold = 60
-        caveDone = false
-        mx = 7; my = 17; moveDir = -1
-        steps = 15
-        mode = M_MAP
-        isNew = false
-        best = OS.hiScore(10)
-        snapshot()
-        say("FIND THE CAVE IN THE EAST", 3)
-    }
-    function say(s: string, t: number) { msg = s; msgT = t }
-
-    // ---------- map ----------
-    function updateMap(dt: number) {
-        if (moveDir >= 0) {
-            moveP += dt * 48
-            if (moveP >= 8) {
-                mx += DXS[moveDir]
-                my += DYS[moveDir]
-                moveDir = -1
-                moveP = 0
-                arrive()
-            }
-        }
-        if (moveDir < 0 && mode == M_MAP) {
-            let d = -1
-            if (controller.right.isPressed()) d = 0
-            else if (controller.down.isPressed()) d = 1
-            else if (controller.left.isPressed()) d = 2
-            else if (controller.up.isPressed()) d = 3
-            if (d >= 0 && walkable(tileAt(mx + DXS[d], my + DYS[d]))) { moveDir = d; moveP = 0 }
-        }
-        const fx = mx * 8 + (moveDir >= 0 ? DXS[moveDir] * moveP : 0)
-        const fy = my * 8 + (moveDir >= 0 ? DYS[moveDir] * moveP : 0)
-        camX = Math.max(0, Math.min(MW * 8 - 160, fx - 76))
-        camY = Math.max(0, Math.min(MH * 8 - 120, fy - 56))
-    }
-
-    function arrive() {
-        const t = tileAt(mx, my)
-        if (t == 6) { mode = M_TOWN; townSel = 0; shop = false; snapshot(); return }
-        if (t == 7) { enterDungeon(1); return }
-        if (t == 8) {
-            if (!caveDone) { say("A DARK SEAL BLOCKS THE TOWER", 2.5); my++; return }
-            enterDungeon(2)
-            return
-        }
-        if (t == 1 || t == 2 || t == 4) {
-            steps -= t == 2 ? 2 : 1
-            if (steps <= 0) {
-                steps = randint(12, 24)
-                const tier = tierAt(mx, my)
-                const n = randint(1, tier == 0 ? 2 : 3)
-                const g: number[] = []
-                for (let i = 0; i < n; i++) g.push(tier * 3 + randint(0, 2))
-                startBattle(g, 0, false)
-            }
-        }
-    }
-
-    function enterDungeon(kind: number) {
-        dKind = kind
-        dFloor = 0
-        dFloors = kind == 1 ? 3 : 4
-        mode = M_DUNGEON
-    }
-    function dungeonBattle() {
-        dFloor++
-        const kind = dKind
-        if (dFloor >= dFloors) { startBattle([kind == 1 ? 9 : 10], kind, true); return }
-        const tier = kind == 1 ? 1 : 2
-        const g: number[] = []
-        const n = randint(2, 3)
-        for (let i = 0; i < n; i++) g.push(tier * 3 + randint(0, 2))
-        startBattle(g, kind, false)
-    }
-
-    // ---------- battle ----------
-    function startBattle(group: number[], kind: number, boss: boolean) {
-        foes = []
-        const n = group.length
-        for (let i = 0; i < n; i++) {
-            const big = OS.rd(F_KIND, group[i]) >= 7
-            foes.push(new Foe(group[i], big ? 18 : 12 + (i % 2) * 22, big ? (OS.rd(F_KIND, group[i]) == 8 ? 28 : 38) : 16 + i * 19))
-        }
-        for (const h of party) { h.atb = Math.random() * 40; h.defend = false }
-        bKind = kind
-        bBoss = boss
-        bstate = B_TIME
-        ready = []
-        actor = -1
-        mode = M_BATTLE
-        music.siren.play()
-    }
-
-    function aliveFoes(): number { let n = 0; for (const f of foes) if (f.hp > 0) n++; return n }
-    function aliveHeroes(): number { let n = 0; for (const h of party) if (h.hp > 0) n++; return n }
-
-    function pop(x: number, y: number, s: string, c: number) {
-        let k = 0
-        for (let i = 0; i < popT.length; i++) if (popT[i] > popT[k]) k = i
-        popX[k] = x; popY[k] = y; popS[k] = s; popC[k] = c; popT[k] = -0.25    // appears at the impact
-    }
-    // heroes stand on a diagonal so each one reads clearly
-    function heroX(i: number): number { return 120 + i * 12 }
-    function heroY(i: number): number { return 8 + i * 23 }
-
-    function physDmg(atk: number, def: number, mult: number): number {
-        return Math.max(1, Math.floor((atk * 2 - def) * mult * (0.85 + Math.random() * 0.3)))
-    }
-
-    function heroAct(hi: number) {
-        const h = party[hi]
-        animSide = 0
-        animWho = hi
-        animT = 0
-        bstate = B_ANIM
-        animTargets = 0
-        if (pendType == 0 || (pendType == 1 && pendId == 0)) {
-            const f = foes[tIdx].hp > 0 ? foes[tIdx] : firstFoe()
-            if (!f) return
-            const mult = pendType == 1 ? 2 : 1
-            if (pendType == 1) h.mp -= OS.rd(S_MP, 0)
-            const d = physDmg(h.atk, OS.rd(F_DEF, f.k), mult)
-            f.hp = Math.max(0, f.hp - d)
-            f.flash = 0.5
-            pop(f.x + 8, f.y, "" + d, 1)
-            animFx = 0
-            animTargets = 1 << (4 + foes.indexOf(f))
-        } else if (pendType == 1) {
-            const s = pendId
-            h.mp -= OS.rd(S_MP, s)
-            animFx = s == 1 ? 1 : (s == 2 ? 2 : (s == 3 ? 3 : 4))
-            if (OS.rd(S_TGT, s) == 0 || OS.rd(S_TGT, s) == 1) {
-                for (let i = 0; i < foes.length; i++) {
-                    const f = foes[i]
-                    if (f.hp <= 0) continue
-                    if (OS.rd(S_TGT, s) == 0 && i != tIdx) continue
-                    const weak = OS.rd(F_WEAK, f.k) == OS.rd(S_EL, s)
-                    const d = Math.max(1, Math.floor((OS.rd(S_POW, s) + h.mag * 2.2) * (weak ? 2 : 1) * (0.9 + Math.random() * 0.2) - OS.rd(F_DEF, f.k) / 2))
-                    f.hp = Math.max(0, f.hp - d)
-                    f.flash = 0.5
-                    pop(f.x + 8, f.y, "" + d, weak ? 5 : 1)
-                    animTargets |= 1 << (4 + i)
-                }
-            } else {
-                for (let i = 0; i < 3; i++) {
-                    const a = party[i]
-                    if (OS.rd(S_TGT, s) == 3 ? a.hp <= 0 : i != tIdx) continue
-                    if (OS.rd(S_TGT, s) == 4) {
-                        if (a.hp > 0) continue
-                        a.hp = Math.floor(a.maxhp / 2)
-                        pop(heroX(i), heroY(i), "LIFE", 7)
-                    } else {
-                        if (a.hp <= 0) continue
-                        const v = Math.floor(OS.rd(S_POW, s) + h.mag * 2.5)
-                        a.hp = Math.min(a.maxhp, a.hp + v)
-                        pop(heroX(i), heroY(i), "" + v, 7)
-                    }
-                    animTargets |= 1 << i
-                }
-            }
-        } else {
-            const it = pendId
-            items[it]--
-            const a = party[tIdx]
-            animFx = 4
-            animTargets = 1 << tIdx
-            if (it == 0 && a.hp > 0) { a.hp = Math.min(a.maxhp, a.hp + 60); pop(heroX(tIdx), heroY(tIdx), "60", 7) }
-            else if (it == 1 && a.hp > 0) { a.mp = Math.min(a.maxmp, a.mp + 25); pop(heroX(tIdx), heroY(tIdx), "MP", 9) }
-            else if (it == 2 && a.hp <= 0) { a.hp = Math.floor(a.maxhp / 2); pop(heroX(tIdx), heroY(tIdx), "LIFE", 7) }
-        }
-        h.atb = 0
-        OS.blip(animFx == 0 ? 200 : 700, 40)
-    }
-
-    function firstFoe(): Foe { for (const f of foes) if (f.hp > 0) return f; return null }
-
-    function foeAct(fi: number) {
-        const f = foes[fi]
-        f.atb = 0
-        f.turns++
-        animSide = 1
-        animWho = fi
-        animT = 0
-        bstate = B_ANIM
-        animTargets = 0
-        // pick a target, preferring someone already hurt
-        let ti = randint(0, 2)
-        for (let k = 0; k < 3 && party[ti].hp <= 0; k++) ti = (ti + 1) % 3
-        if (Math.random() < 0.3) for (let i = 0; i < 3; i++) if (party[i].hp > 0 && party[i].hp < party[ti].hp) ti = i
-        const nova = f.k == 10 && f.turns % 3 == 0
-        const cast = OS.rd(F_MAG, f.k) > 0 && (nova || Math.random() < 0.4)
-        if (cast) {
-            animFx = 5
-            const all = nova || (f.k >= 9 && Math.random() < 0.5)
-            for (let i = 0; i < 3; i++) {
-                const h = party[i]
-                if (h.hp <= 0 || (!all && i != ti)) continue
-                let d = Math.max(1, Math.floor((OS.rd(F_MAG, f.k) * (nova ? 2.2 : 1.6)) * (0.85 + Math.random() * 0.3) - h.mag / 2))
-                if (h.defend) d = Math.floor(d / 2)
-                h.hp = Math.max(0, h.hp - d)
-                h.flash = 0.5
-                pop(heroX(i), heroY(i), "" + d, 2)
-                animTargets |= 1 << i
-            }
-        } else {
-            animFx = 0
-            const h = party[ti]
-            let d = physDmg(OS.rd(F_ATK, f.k), h.def, 1)
-            if (h.defend) d = Math.floor(d / 2)
-            h.hp = Math.max(0, h.hp - d)
-            h.flash = 0.5
-            pop(heroX(ti), heroY(ti), "" + d, 2)
-            animTargets = 1 << ti
-        }
-        music.zapped.play()
-    }
-
-    function battleTick(dt: number) {
-        for (const f of foes) if (f.flash > 0) f.flash -= dt
-        for (const h of party) if (h.flash > 0) h.flash -= dt
-        if (bstate == B_ANIM) {
-            animT += dt
-            if (animT > 0.8) {
-                if (aliveFoes() == 0) { victory(); return }
-                if (aliveHeroes() == 0) {
-                    mode = M_OVER
-                    isNew = OS.submitScore(10, totalExp())
-                    best = OS.hiScore(10)
-                    music.wawawawaa.play()
-                    return
-                }
-                bstate = B_TIME
-            }
-            return
-        }
-        if (bstate != B_TIME) return
-        // ready heroes get the menu (time waits while choosing)
-        for (let i = 0; i < ready.length; i++) if (party[ready[i]].hp <= 0) { ready.removeAt(i); i-- }
-        if (ready.length > 0) { openCmd(ready.shift()); return }
-        for (let i = 0; i < 3; i++) {
-            const h = party[i]
-            if (h.hp <= 0) { h.atb = 0; continue }
-            if (h.atb < 100) {
-                h.atb += h.spd * dt * 7
-                if (h.atb >= 100) { h.atb = 100; h.defend = false; ready.push(i); OS.blip(1200, 20) }
-            }
-        }
-        for (let i = 0; i < foes.length; i++) {
-            const f = foes[i]
-            if (f.hp <= 0) continue
-            f.atb += OS.rd(F_SPD, f.k) * dt * 7
-            if (f.atb >= 100) { foeAct(i); return }
-        }
-    }
-
-    function openCmd(i: number) {
-        actor = i
-        cmdSel = 0
-        bstate = B_CMD
-    }
-
-    function victory() {
-        let exp = 0
-        let g = 0
-        for (const f of foes) { exp += OS.rd(F_EXP, f.k); g += OS.rd(F_GOLD, f.k) }
-        gold += g
-        winLines = ["VICTORY!", "EXP " + exp + "   GOLD " + g]
-        for (const h of party) {
-            if (h.hp <= 0) continue
-            h.exp += exp
-            while (h.exp >= expNeed(h.lv) && h.lv < 30) {
-                levelUp(h)
-                winLines.push(H_NAME[h.idx] + " IS NOW LEVEL " + h.lv)
-                for (let s = 0; s < S_NAME.length; s++) if (OS.rd(S_OWN, s) == h.idx && OS.rd(S_LV, s) == h.lv) winLines.push(" LEARNED " + S_NAME[s])
-            }
-        }
-        if (bBoss && dKind == 1) { caveDone = true; winLines.push("THE TOWER SEAL IS BROKEN!") }
-        bstate = B_WIN
-        music.powerUp.play()
-    }
-
-    function afterVictory() {
-        if (bBoss && dKind == 2) {
-            mode = M_END
-            isNew = OS.submitScore(10, totalExp() + gold)
-            best = OS.hiScore(10)
-            return
-        }
-        if (bKind > 0 && !bBoss) { mode = M_DUNGEON; return }
-        if (bBoss) { mode = M_MAP; my++; say(dKind == 1 ? "NOW CLIMB THE TOWER (NORTH-WEST)" : "", 3); return }
-        mode = M_MAP
-    }
-
-    // command list for the acting hero
-    function cmdNames(): string[] {
-        return ["FIGHT", party[actor].idx == 0 ? "SKILL" : "MAGIC", "ITEM", "DEFEND", "RUN"]
-    }
-    function buildSpellList() {
-        subList = []
-        const h = party[actor]
-        for (let s = 0; s < S_NAME.length; s++) if (OS.rd(S_OWN, s) == h.idx && OS.rd(S_LV, s) <= h.lv) subList.push(s)
-        subSel = 0
-    }
-
-    // ---------- input ----------
-    function onDir(dx: number, dy: number) {
-        if (mode == M_BATTLE) {
-            if (bstate == B_CMD) cmdSel = (cmdSel + dy + 5) % 5
-            else if (bstate == B_SPELL) { if (subList.length > 0) subSel = (subSel + dy + subList.length) % subList.length }
-            else if (bstate == B_ITEM) subSel = (subSel + dy + 3) % 3
-            else if (bstate == B_TARGET) {
-                const n = tSide == 0 ? foes.length : 3
-                for (let k = 0; k < n; k++) {
-                    tIdx = (tIdx + (dy != 0 ? dy : dx) + n) % n
-                    if (tSide == 0 ? foes[tIdx].hp > 0 : true) break
-                }
-            }
-            OS.blip(900, 10)
-        } else if (mode == M_TOWN) {
-            const n = shop ? 4 : 3
-            townSel = (townSel + dy + n) % n
-            OS.blip(900, 10)
-        }
-    }
-
-    function chooseTarget(side: number) {
-        tSide = side
-        tIdx = 0
-        if (side == 0) { while (tIdx < foes.length && foes[tIdx].hp <= 0) tIdx++ }
-        else tIdx = actor
-        bstate = B_TARGET
-    }
-
-    function onA() {
-        if (msgT > 0 && mode == M_MAP) { msgT = 0; return }
-        if (mode == M_OVER) { restore(); return }
-        if (mode == M_END) { newGame(); return }
-        if (mode == M_STATUS) { mode = M_MAP; return }
-        if (mode == M_DUNGEON) { dungeonBattle(); return }
-        if (mode == M_TOWN) {
-            if (!shop) {
-                if (townSel == 0) {
-                    if (gold >= 10) { gold -= 10; for (const h of party) { h.hp = h.maxhp; h.mp = h.maxmp } snapshot(); say("YOU REST AT THE INN", 2); music.baDing.play() }
-                    else say("NOT ENOUGH GOLD", 2)
-                } else if (townSel == 1) { shop = true; townSel = 0 }
-                else { mode = M_MAP; my++ }
-            } else {
-                if (townSel == 3) { shop = false; townSel = 1; return }
-                if (gold >= I_COST[townSel] && items[townSel] < 9) { gold -= I_COST[townSel]; items[townSel]++; OS.blip(1300, 30) }
-                else say(items[townSel] >= 9 ? "YOU CAN'T CARRY MORE" : "NOT ENOUGH GOLD", 1.5)
-            }
-            return
-        }
-        if (mode != M_BATTLE) return
-        if (bstate == B_WIN) {
-            if (winLines.length > 4) { winLines.removeAt(2); return }
-            afterVictory()
-            return
-        }
-        if (bstate == B_CMD) {
-            if (cmdSel == 0) { pendType = 0; chooseTarget(0) }
-            else if (cmdSel == 1) { buildSpellList(); bstate = B_SPELL }
-            else if (cmdSel == 2) { subSel = 0; bstate = B_ITEM }
-            else if (cmdSel == 3) { party[actor].defend = true; party[actor].atb = 0; bstate = B_TIME }
-            else {
-                if (!bBoss && Math.random() < 0.6) { mode = bKind > 0 ? M_DUNGEON : M_MAP; if (bKind > 0) dFloor-- }
-                else { say("CAN'T ESCAPE!", 1); party[actor].atb = 0; bstate = B_TIME }
-            }
-        } else if (bstate == B_SPELL) {
-            if (subList.length == 0) return
-            const s = subList[subSel]
-            if (party[actor].mp < OS.rd(S_MP, s)) { OS.blip(120, 60); return }
-            pendType = 1
-            pendId = s
-            if (OS.rd(S_TGT, s) == 1 || OS.rd(S_TGT, s) == 3) heroAct(actor)
-            else chooseTarget(OS.rd(S_TGT, s) == 0 ? 0 : 1)
-        } else if (bstate == B_ITEM) {
-            if (items[subSel] <= 0) { OS.blip(120, 60); return }
-            pendType = 2
-            pendId = subSel
-            chooseTarget(1)
-        } else if (bstate == B_TARGET) {
-            heroAct(actor)
-        }
-    }
-
-    function onB() {
-        if (mode == M_MAP && moveDir < 0) { mode = M_STATUS; return }
-        if (mode == M_STATUS) { mode = M_MAP; return }
-        if (mode == M_OVER || mode == M_END) { OS.toMenu(); return }
-        if (mode == M_DUNGEON) { mode = M_MAP; my++; return }      // retreat
-        if (mode == M_TOWN) { if (shop) { shop = false; townSel = 1 } else { mode = M_MAP; my++ } return }
-        if (mode != M_BATTLE) return
-        if (bstate == B_SPELL || bstate == B_ITEM) bstate = B_CMD
-        else if (bstate == B_TARGET) bstate = pendType == 0 ? B_CMD : (pendType == 1 ? B_SPELL : B_ITEM)
-    }
-
-    function update() {
-        const dt = clock.tick(0.05)
-        animClock += dt
-        for (let i = 0; i < popT.length; i++) if (popT[i] < 2) popT[i] += dt
-        if (msgT > 0) msgT -= dt
-        if (mode == M_MAP) updateMap(dt)
-        else if (mode == M_BATTLE) battleTick(dt)
-    }
-
-    // ---------- drawing ----------
-    function win(t: Image, x: number, y: number, w: number, h: number) {
-        t.fillRect(x, y, w, h, 8)
-        t.fillRect(x, y + h - (h >> 2), w, h >> 2, 12)
-        t.drawRect(x, y, w, h, 1)
-        t.drawRect(x + 1, y + 1, w - 2, h - 2, 9)
-    }
-
-    function drawHeroB(t: Image, i: number, x: number, y: number) {
-        const h = party[i]
-        if (h.hp <= 0) { t.fillRect(x - 6, y + 10, 14, 4, i == 0 ? 11 : (i == 1 ? 10 : 1)); t.fillRect(x + 8, y + 10, 4, 4, 13); return }
-        const fl = h.flash > 0 && Math.floor(h.flash * 20) % 2 == 0
-        const body = fl ? 1 : (i == 0 ? 11 : (i == 1 ? 10 : 1))
-        t.fillRect(x - 3, y + 4, 8, 8, body)
-        t.fillRect(x - 3, y + 12, 3, 4, i == 0 ? 12 : body)
-        t.fillRect(x + 2, y + 12, 3, 4, i == 0 ? 12 : body)
-        t.fillRect(x - 2, y - 1, 6, 5, 13)
-        t.setPixel(x - 1, y + 1, 15)
-        if (i == 0) { t.fillRect(x - 3, y - 2, 8, 2, 11); t.drawLine(x - 6, y + 2, x - 6, y + 12, 1); t.fillRect(x - 8, y + 9, 5, 2, 14) }
-        else if (i == 1) { t.fillRect(x - 3, y - 2, 8, 2, 10); t.fillRect(x - 1, y - 5, 4, 3, 10); t.fillRect(x, y - 7, 2, 2, 10); t.drawLine(x - 6, y - 2, x - 6, y + 14, 14); t.setPixel(x - 6, y - 3, 5) }
-        else { t.fillRect(x - 3, y - 2, 8, 2, 1); t.fillRect(x, y + 6, 2, 5, 2); t.fillRect(x - 1, y + 7, 4, 1, 2) }
-        if (h.defend) t.drawRect(x - 9, y - 3, 3, 8, 9)
-        if (bstate == B_CMD || bstate == B_SPELL || bstate == B_ITEM || bstate == B_TARGET) if (actor == i) t.fillRect(x + 1, y - 10, 2, 3, 5)
-    }
-
-    function drawFoe(t: Image, f: Foe) {
-        if (f.hp <= 0) return
-        const fl = f.flash > 0 && Math.floor(f.flash * 20) % 2 == 0
-        const c = fl ? 1 : OS.rd(F_COL, f.k)
-        const x = f.x
-        const y = f.y
-        const k = OS.rd(F_KIND, f.k)
-        const bob = Math.floor(animClock * 3 + f.x) % 2
-        if (k == 0) { t.fillCircle(x + 8, y + 10 + bob, 7, c); t.fillRect(x + 1, y + 10, 15, 6, c); t.fillRect(x + 4, y + 7, 2, 2, 15); t.fillRect(x + 10, y + 7, 2, 2, 15) }
-        else if (k == 1) { t.fillCircle(x + 8, y + 8, 3, c); for (let s = -1; s <= 1; s += 2) { t.drawLine(x + 8, y + 8, x + 8 + s * 9, y + 3 + bob * 6, c); t.drawLine(x + 8 + s * 9, y + 3 + bob * 6, x + 8 + s * 5, y + 11, c) } t.setPixel(x + 7, y + 7, 2); t.setPixel(x + 9, y + 7, 2) }
-        else if (k == 2) { t.fillRect(x + 2, y + 6, 14, 7, c); t.fillRect(x, y + 3, 6, 6, c); t.setPixel(x + 1, y + 5, 2); for (let l = 0; l < 4; l++) t.fillRect(x + 3 + l * 4, y + 13, 2, 4 - (l + bob) % 2, c); t.drawLine(x + 16, y + 7, x + 19, y + 4, c) }
-        else if (k == 3) { t.fillRect(x + 4, y + 5, 8, 8, c); t.fillCircle(x + 8, y + 2, 4, c); t.setPixel(x + 6, y + 1, 2); t.setPixel(x + 10, y + 1, 2); t.fillRect(x + 4, y + 13, 3, 4, 14); t.fillRect(x + 9, y + 13, 3, 4, 14); t.drawLine(x + 13, y + 6, x + 17, y + bob, 13) }
-        else if (k == 4) { t.fillCircle(x + 8, y + 11, 6, c); t.fillCircle(x + 1, y + 6 - bob, 3, c); t.fillCircle(x + 15, y + 6 - bob, 3, c); t.setPixel(x + 6, y + 8, 15); t.setPixel(x + 10, y + 8, 15) }
-        else if (k == 5) { t.fillCircle(x + 8, y + 7, 6, c); t.fillRect(x + 2, y + 7, 13, 6, c); for (let w = 0; w < 4; w++) t.fillRect(x + 2 + w * 4, y + 13, 2, 2 + (w + bob) % 2 * 2, c); t.fillRect(x + 5, y + 5, 2, 3, 15); t.fillRect(x + 10, y + 5, 2, 3, 15) }
-        else if (k == 6) { t.fillRect(x, y, 18, 20, c); t.fillRect(x - 4, y + 4, 4, 12, c); t.fillRect(x + 18, y + 4, 4, 12, c); t.fillRect(x + 4, y + 4, 3, 2, 2); t.fillRect(x + 11, y + 4, 3, 2, 2); t.drawLine(x + 2, y + 12, x + 15, y + 12, 14) }
-        else if (k == 7) {
-            t.fillRect(x + 6, y + 10, 22, 12, c); t.fillRect(x, y + 2, 9, 8, c); t.fillRect(x + 4, y + 8, 5, 6, c)
-            t.setPixel(x + 2, y + 4, 5); t.setPixel(x + 3, y + 4, 5)
-            t.drawLine(x + 14, y + 10, x + 22, y - 6 + bob * 3, c); t.drawLine(x + 22, y - 6 + bob * 3, x + 30, y + 8, c); t.drawLine(x + 14, y + 10, x + 30, y + 8, c)
-            for (let l = 0; l < 3; l++) t.fillRect(x + 9 + l * 7, y + 22, 3, 4, c)
-            t.drawLine(x + 28, y + 16, x + 36, y + 12, c)
-        } else {
-            t.fillRect(x + 4, y + 8, 22, 28, c); t.fillRect(x, y + 12, 6, 18, c); t.fillRect(x + 24, y + 12, 6, 18, c)
-            t.fillCircle(x + 15, y + 4, 6, 12); t.fillRect(x + 12, y + 2, 2, 2, 2); t.fillRect(x + 17, y + 2, 2, 2, 2)
-            for (let p = 0; p < 4; p++) t.fillRect(x + 9 + p * 4, y - 4, 2, 3, 5)
-            t.fillCircle(x + 15, y + 20, 3 + bob, 2)
-        }
-    }
-
-    function drawFx(t: Image) {
-        if (bstate != B_ANIM || animT > 0.45) return
-        const p = animT / 0.45
-        for (let i = 0; i < 3; i++) if (animTargets & (1 << i)) fxAt(t, heroX(i), heroY(i) + 6, p)
-        for (let i = 0; i < foes.length; i++) if (animTargets & (1 << (4 + i))) fxAt(t, foes[i].x + 9, foes[i].y + 9, p)
-    }
-    function fxAt(t: Image, x: number, y: number, p: number) {
-        if (animFx == 0) { const o = Math.floor(p * 12) - 6; t.drawLine(x - 6 + o, y - 8, x + 2 + o, y + 6, 1); t.drawLine(x - 3 + o, y - 8, x + 5 + o, y + 6, 9) }
-        else if (animFx == 1) { t.fillCircle(x, y, Math.floor(3 + p * 8), 2); t.fillCircle(x, y, Math.floor(2 + p * 4), 4); t.fillCircle(x, y, 2, 5) }
-        else if (animFx == 2) { for (let k = 0; k < 4; k++) { const a = k * 1.57 + p * 3; const r = 10 - p * 8; t.fillRect(x + Math.round(Math.cos(a) * r) - 1, y + Math.round(Math.sin(a) * r) - 1, 3, 3, 9) } t.fillRect(x - 1, y - 1, 3, 3, 1) }
-        else if (animFx == 3) { let lx = x; let ly = y - 30; for (let k = 0; k < 5; k++) { const nx = x + randint(-4, 4); const ny = ly + 7; t.drawLine(lx, ly, nx, ny, 5); lx = nx; ly = ny } }
-        else if (animFx == 4) { for (let k = 0; k < 5; k++) t.setPixel(x - 6 + k * 3, y + 6 - Math.floor(p * 14) - (k % 2) * 3, 7) }
-        else { t.fillCircle(x, y, Math.floor(10 - p * 8), 12); t.fillCircle(x, y, Math.floor(6 - p * 5), 10) }
-    }
-
-    function renderMap(t: Image) {
-        const cx = Math.floor(camX)
-        const cy = Math.floor(camY)
-        const tx0 = cx >> 3
-        const ty0 = cy >> 3
-        for (let ty = ty0; ty <= ty0 + 15 && ty < MH; ty++)
-            for (let tx = tx0; tx <= tx0 + 20 && tx < MW; tx++) {
-                let k = tileAt(tx, ty)
-                if (k == 0 && (Math.floor(animClock * 2) + tx + ty) % 2 == 0) { t.drawImage(tileImg[0], tx * 8 - cx + 1, ty * 8 - cy); continue }
-                t.drawImage(tileImg[k], tx * 8 - cx, ty * 8 - cy)
-            }
-        const fx = mx * 8 + (moveDir >= 0 ? DXS[moveDir] * moveP : 0) - cx
-        const fy = my * 8 + (moveDir >= 0 ? DYS[moveDir] * moveP : 0) - cy
-        t.drawTransparentImage(heroMap, Math.floor(fx), Math.floor(fy) - (moveDir >= 0 ? Math.floor(moveP / 4) % 2 : 0))
-        const region = my >= 14 ? "MEADOWS" : (mx >= 16 ? "EAST HILLS" : "DARK WOODS")
-        win(t, 0, 0, 74, 11)
-        t.print(region, 4, 3, 1, image.font5)
-        win(t, 112, 0, 48, 11)
-        t.print(gold + "G", 116, 3, 5, image.font5)
-    }
-
-    function renderBattle(t: Image) {
-        const top = bKind == 0 ? 9 : (bKind == 1 ? 12 : 10)
-        const ground = bKind == 0 ? 7 : (bKind == 1 ? 14 : 12)
-        t.fillRect(0, 0, 160, 50, top)
-        t.fillRect(0, 50, 160, 28, ground)
-        for (let k = 0; k < 6; k++) t.drawLine(0, 52 + k * 5, 159, 52 + k * 5, bKind == 0 ? 6 : 15)
-        for (const f of foes) {
-            const step = bstate == B_ANIM && animSide == 1 && foes[animWho] == f && animT < 0.3 ? 6 : 0
-            f.x += step
-            drawFoe(t, f)
-            f.x -= step
-        }
-        for (let i = 0; i < 3; i++) {
-            const step = bstate == B_ANIM && animSide == 0 && animWho == i && animT < 0.35 ? -10 : 0
-            drawHeroB(t, i, heroX(i) + step, heroY(i))
-        }
-        drawFx(t)
-        for (let i = 0; i < popT.length; i++) {
-            if (popT[i] < 0 || popT[i] > 0.9) continue
-            const y = Math.floor(popY[i] - popT[i] * 14)
-            t.print(popS[i], popX[i] - popS[i].length * 3 + 1, y + 1, 15, image.font5)
-            t.print(popS[i], popX[i] - popS[i].length * 3, y, popC[i], image.font5)
-        }
-        // target cursor
-        if (bstate == B_TARGET) {
-            const blink = Math.floor(animClock * 6) % 2
-            if (tSide == 0) { const f = foes[tIdx]; t.fillRect(f.x - 6 + blink, f.y + 6, 4, 3, 5); OS.center(t, F_NAME[f.k], 2, 1, image.font5) }
-            else { t.fillRect(heroX(tIdx) - 14 + blink, heroY(tIdx) + 4, 4, 3, 5); OS.center(t, H_NAME[tIdx], 2, 1, image.font5) }
-        }
-        // status window
-        win(t, 0, 78, 160, 42)
-        for (let i = 0; i < 3; i++) {
-            const h = party[i]
-            const y = 82 + i * 12
-            const nameC = actor == i && bstate >= B_CMD && bstate <= B_TARGET ? 5 : (h.hp <= 0 ? 2 : 1)
-            t.print(H_NAME[i], 4, y, nameC, image.font5)
-            t.print(h.hp + "/" + h.maxhp, 32, y, h.hp < h.maxhp / 4 ? 5 : 1, image.font5)
-            t.print("M" + h.mp, 82, y, 9, image.font5)
-            t.fillRect(110, y + 1, 46, 4, 15)
-            t.fillRect(110, y + 1, Math.floor(46 * h.atb / 100), 4, h.atb >= 100 ? 5 : 9)
-        }
-        // command / sub menus
-        if (bstate == B_CMD) {
-            const names = cmdNames()
-            win(t, 62, 22, 46, 54)
-            for (let i = 0; i < 5; i++) t.print((cmdSel == i ? ">" : " ") + names[i], 65, 26 + i * 10, cmdSel == i ? 5 : 1, image.font5)
-        } else if (bstate == B_SPELL) {
-            win(t, 42, 22, 64, 54)
-            if (subList.length == 0) t.print("NONE", 48, 28, 1, image.font5)
-            for (let i = 0; i < subList.length; i++) {
-                const s = subList[i]
-                const ok = party[actor].mp >= OS.rd(S_MP, s)
-                t.print((subSel == i ? ">" : " ") + S_NAME[s] + " " + OS.rd(S_MP, s), 45, 26 + i * 10, subSel == i ? 5 : (ok ? 1 : 11), image.font5)
-            }
-        } else if (bstate == B_ITEM) {
-            win(t, 36, 22, 70, 40)
-            for (let i = 0; i < 3; i++) t.print((subSel == i ? ">" : " ") + I_NAME[i] + " " + items[i], 39, 26 + i * 10, subSel == i ? 5 : (items[i] > 0 ? 1 : 11), image.font5)
-        } else if (bstate == B_WIN) {
-            win(t, 6, 14, 148, 56)
-            for (let i = 0; i < Math.min(4, winLines.length); i++) OS.center(t, winLines[i], 20 + i * 11, i == 0 ? 5 : 1, i == 0 ? image.font8 : image.font5)
-        }
-        if (bBoss && bstate == B_TIME) OS.center(t, F_NAME[foes[0].k], 2, 2, image.font5)
-    }
-
-    function renderTown(t: Image) {
-        t.fill(14)
-        for (let k = 0; k < 5; k++) { t.fillRect(8 + k * 32, 20, 24, 20, 13); t.fillRect(6 + k * 32, 14, 28, 7, 2); t.fillRect(17 + k * 32, 30, 6, 10, 15) }
-        t.fillRect(0, 40, 160, 80, 13)
-        win(t, 30, 50, 100, 56)
-        OS.center(t, shop ? "ITEM SHOP" : "TOWN OF ELM", 54, 5, image.font5)
-        const opts = shop ? [I_NAME[0] + " " + I_COST[0] + "G", I_NAME[1] + " " + I_COST[1] + "G", I_NAME[2] + " " + I_COST[2] + "G", "BACK"] : ["INN 10G", "SHOP", "LEAVE"]
-        for (let i = 0; i < opts.length; i++) t.print((townSel == i ? ">" : " ") + opts[i], 40, 66 + i * 9, townSel == i ? 5 : 1, image.font5)
-        if (shop && townSel < 3) t.print("HAVE " + items[townSel], 96, 66 + townSel * 9, 9, image.font5)
-        win(t, 112, 0, 48, 11)
-        t.print(gold + "G", 116, 3, 5, image.font5)
-    }
-
-    function renderStatus(t: Image) {
-        renderMap(t)
-        win(t, 6, 14, 148, 98)
-        for (let i = 0; i < 3; i++) {
-            const h = party[i]
-            const y = 19 + i * 24
-            t.print(H_NAME[i] + "  LV " + h.lv, 12, y, 5, image.font5)
-            t.print("HP " + h.hp + "/" + h.maxhp + "  MP " + h.mp + "/" + h.maxmp, 12, y + 8, 1, image.font5)
-            t.print("NEXT " + (expNeed(h.lv) - h.exp) + " EXP", 12, y + 15, 9, image.font5)
-        }
-        t.print("POT " + items[0] + "  ETH " + items[1] + "  PHX " + items[2], 12, 92, 1, image.font5)
-        t.print("GOLD " + gold, 12, 101, 5, image.font5)
-    }
-
-    function render(t: Image) {
-        if (mode == M_MAP) renderMap(t)
-        else if (mode == M_BATTLE) renderBattle(t)
-        else if (mode == M_TOWN) renderTown(t)
-        else if (mode == M_STATUS) renderStatus(t)
-        else if (mode == M_DUNGEON) {
-            t.fill(dKind == 1 ? 15 : 12)
-            for (let k = 0; k < 8; k++) t.fillRect(k * 20 + 4, 30, 12, 60, dKind == 1 ? 14 : 10)
-            win(t, 16, 36, 128, 48)
-            OS.center(t, (dKind == 1 ? "CAVE" : "TOWER") + " - FLOOR " + (dFloor + 1) + "/" + dFloors, 41, 5, image.font5)
-            OS.center(t, dFloor + 1 >= dFloors ? "A GREAT EVIL WAITS..." : "MONSTERS LURK AHEAD", 53, 1, image.font5)
-            OS.center(t, "A: GO ON   B: RETREAT", 70, 9, image.font5)
-        } else if (mode == M_OVER) {
-            t.fill(15)
-            OS.center(t, "THE PARTY HAS FALLEN", 40, 2, image.font5)
-            OS.center(t, "A: RETRY FROM THE INN", 60, 1, image.font5)
-            OS.center(t, "B: MENU", 72, 1, image.font5)
-        } else if (mode == M_END) {
-            t.fill(12)
-            t.fillCircle(80, 38, 12, 9); t.fillCircle(80, 38, 6, 1)
-            OS.center(t, "THE CRYSTAL SHINES AGAIN", 60, 5, image.font5)
-            OS.center(t, "SCORE " + (totalExp() + gold) + (isNew ? "  NEW RECORD!" : "  BEST " + best), 74, 1, image.font5)
-            OS.center(t, "A: NEW GAME   B: MENU", 90, 9, image.font5)
-        }
-        if (msgT > 0 && (mode == M_MAP || mode == M_TOWN || mode == M_BATTLE)) {
-            win(t, 4, 100, 152, 16)
-            OS.center(t, msg, 105, 1, image.font5)
-        }
-    }
-
-    export function start() {
-        scene.setBackgroundColor(15)
-        buildArt()
-        newGame()
-        clock = new OS.Clock()
-        controller.A.onEvent(ControllerButtonEvent.Pressed, onA)
-        controller.B.onEvent(ControllerButtonEvent.Pressed, onB)
-        controller.up.onEvent(ControllerButtonEvent.Pressed, function () { onDir(0, -1) })
-        controller.down.onEvent(ControllerButtonEvent.Pressed, function () { onDir(0, 1) })
-        controller.left.onEvent(ControllerButtonEvent.Pressed, function () { onDir(-1, 0) })
-        controller.right.onEvent(ControllerButtonEvent.Pressed, function () { onDir(1, 0) })
-        game.onUpdate(update)
-        scene.createRenderable(0, function (t: Image, c: scene.Camera) { render(t) })
-    }
-
-    export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(8)
-        m.fillRect(0, 17, 24, 7, 12)
-        m.drawRect(0, 0, 24, 24, 1)
-        // a crystal and a sword
-        m.fillRect(14, 4, 5, 9, 9); m.fillRect(15, 2, 3, 2, 9); m.fillRect(15, 13, 3, 2, 9); m.fillRect(15, 5, 1, 6, 1)
-        m.drawLine(4, 18, 11, 5, 1); m.drawLine(5, 18, 12, 5, 11); m.drawLine(3, 14, 9, 17, 14)
-        m.fillRect(3, 19, 3, 2, 5)
-        return m
-    }
-
-    OS.register(10, "CRYSTAL SAGA", "Turn-based fantasy RPG", "RPG", start, icon)
-}
-
-// ============================================================
-//  GAME 12: DASH RUSH - high-speed momentum runner
-//   Left/Right run (build speed, use the hills), A jump (hold = higher)
-//   Down while running = roll, Down while still = crouch:
-//   tap A to rev a SPIN DASH, let go of Down to launch.
-//   Jump or roll into drones to smash them. Getting hit scatters your
-//   sparks; with no sparks a hit costs a life. 100 sparks = 1-UP.
-//   Springs and arrow pads launch you, ramps throw you into the air.
-//
-//  Tech: the ground is a height-map (one byte per 2 px column) so
-//  slopes, angles and landing are a single lookup; momentum physics
-//  uses ground speed along the slope; the terrain renders as 2 fillRects
-//  per 2 px column and the parallax layers are pre-rendered strips.
-// ============================================================
-namespace Dash {
-    const PAL = hex`000000ffffffe83030ffd020ff802050c8f82878e058d0482c9030c878388a4a20a0f0709060d8e8e0a0707888101018`
-    // 1 white | 2 red | 3 gold | 4 orange | 5 sky | 6 deep sky | 7 grass | 8 dark green | 9 checker light
-    // 10 checker dark | 11 lime | 12 purple | 13 cream | 14 metal | 15 black
-    const PIT = 255
-    const ACC = 320
-    const DEC = 950
-    const FRICTION = 260
-    const RUN_MAX = 215
-    const MAX = 430
-    const SLOPE = 430
-    const GRAV = 820
-    const JUMP = 320
-    const AIR_ACC = 230
-
-    class Thing {
-        kind: number            // 0 spark 1 spring 2 pad 3 spikes 4 crawler 5 flyer 6 lost spark 7 checkpoint 8 goal
-        x: number; y: number; vx: number; vy: number; t: number; alive: boolean; a: number
-        constructor(kind: number, x: number, y: number) {
-            this.kind = kind; this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.t = 0; this.alive = true; this.a = 0
-        }
-    }
-
-    let LW = 0
-    let H: Buffer = null                // surface y per 2 px column (PIT = no ground)
-    let plats: number[] = []            // packed platforms: x, y, w
-    let things: Thing[] = []
-    let clouds: Image = null
-    let hills: Image = null
-    let clock: OS.Clock = null
-
-    // player
-    let x = 40
-    let y = 0
-    let gs = 0                          // ground speed (along the slope)
-    let vx = 0
-    let vy = 0
-    let onGround = false
-    let onPlat = -1
-    let ang = 0
-    let face = 1
-    let rolling = false
-    let crouch = false
-    let charge = 0
-    let jumpHeld = false
-    let inv = 0
-    let dead = false
-    let deadT = 0
-    let runT = 0
-    let spinA = 0
-    // game
-    let camX = 0
-    let camY = 60
-    let stage = 1
-    let lives = 3
-    let sparks = 0
-    let score = 0
-    let time = 0
-    let checkX = 40
-    let goalX = 0
-    let clearT = 0
-    let over = false
-    let best = 0
-    let isNew = false
-    let seed = 1
-
-    function rnd(): number {
-        seed = (seed * 1103515245 + 12345) & 0x7fffffff
-        return (seed >> 8) / 8388608
-    }
-    function rint(a: number, b: number): number { return a + Math.floor(rnd() * (b - a + 1)) }
-
-    // ---------- terrain ----------
-    function surf(px: number): number {
-        const i = Math.floor(px / 2)
-        if (i < 0) return H[0]
-        if (i >= H.length) return H[H.length - 1]
-        return H[i]
-    }
-    function angleAt(px: number): number {
-        const a = surf(px - 4)
-        const b = surf(px + 4)
-        if (a == PIT || b == PIT) return 0
-        return Math.atan2(b - a, 8)
-    }
-
-    // terrain writer (namespace level: MakeCode mishandles closures over locals)
-    let gI = 0
-    function put(v: number) {
-        if (gI < H.length) { H[gI] = v; gI++ }
-    }
-
-    function generate() {
-        seed = stage * 4243 + 9
-        LW = Math.min(3600 + stage * 600, 6400)
-        H = Buffer.create(LW >> 1)
-        things = []
-        plats = []
-        gI = 0
-        let h = 150
-        const n = H.length
-        while (gI < n - 120) {
-            const r = rnd()
-            const len = rint(30, 90)
-            const sx = gI * 2
-            if (gI < 60 || r < 0.22) {                                  // flat with a spark row
-                for (let k = 0; k < (gI < 60 ? 80 : len); k++) put(h)
-                if (gI > 80) for (let k = 0; k < 5; k++) things.push(new Thing(0, sx + 30 + k * 14, h - 12))
-                if (gI > 120 && rnd() < 0.35 + stage * 0.05) things.push(new Thing(4, sx + len, h))
-                else if (gI > 120 && rnd() < 0.2 + stage * 0.04) things.push(new Thing(3, sx + len, h))
-            } else if (r < 0.45) {                                       // hill or valley
-                const amp = rint(14, 36) * (rnd() < 0.5 ? -1 : 1)
-                for (let k = 0; k < len * 2; k++) put(Math.max(70, Math.min(225, Math.round(h - amp * Math.sin(Math.PI * k / (len * 2))))))
-                if (amp > 0) for (let k = 0; k < 4; k++) things.push(new Thing(0, sx + len * 2 - 20 + k * 12, h - amp - 30 - k * 2))
-            } else if (r < 0.62) {                                       // slope to a new level
-                const nh = Math.max(80, Math.min(220, h + rint(-50, 50)))
-                for (let k = 0; k < len; k++) put(Math.round(h + (nh - h) * k / len))
-                h = nh
-            } else if (r < 0.78) {                                       // launch ramp over a pit
-                const rise = rint(14, 26)
-                for (let k = 0; k < 30; k++) put(Math.round(h - rise * k / 30))
-                const gap = rint(20, 32) + stage * 2
-                const lx = gI * 2
-                for (let k = 0; k < gap; k++) put(PIT)
-                for (let k = 0; k < 7; k++) things.push(new Thing(0, lx + 10 + k * gap * 2 / 7, h - rise - 26 - Math.round(20 * Math.sin(Math.PI * k / 6))))
-                h = Math.min(220, h + rint(0, 20))
-                for (let k = 0; k < 20; k++) put(h)
-            } else if (r < 0.88) {                                       // spring up to a platform
-                for (let k = 0; k < len; k++) put(h)
-                things.push(new Thing(1, sx + 20, h))
-                const py = h - 70
-                if (py > 30) {
-                    plats.push(sx + 40); plats.push(py); plats.push(70)
-                    for (let k = 0; k < 4; k++) things.push(new Thing(0, sx + 50 + k * 14, py - 10))
-                    if (rnd() < 0.5) { const f = new Thing(5, sx + 70, py - 26); f.a = py - 26; things.push(f) }
-                }
-            } else {                                                     // dash pad down a slope
-                for (let k = 0; k < 20; k++) put(h)
-                things.push(new Thing(2, sx + 16, h))
-                const nh = Math.min(220, h + rint(20, 50))
-                for (let k = 0; k < len; k++) put(Math.round(h + (nh - h) * k / len))
-                h = nh
-                if (rnd() < 0.5) { const f = new Thing(5, sx + len, h - 40); f.a = h - 40; things.push(f) }
-            }
-        }
-        while (gI < n) put(h)
-        // checkpoint halfway, moved forward until it stands on ground
-        let cx = LW >> 1
-        while (surf(cx) == PIT || surf(cx - 6) == PIT || surf(cx + 6) == PIT) cx += 8
-        things.push(new Thing(7, cx, surf(cx)))
-        goalX = LW - 140
-        things.push(new Thing(8, goalX, h))
-    }
-    function hasKind(k: number): boolean { for (const t of things) if (t.kind == k) return true; return false }
-
-    // ---------- art ----------
-    function buildArt() {
-        clouds = image.create(160, 40)
-        for (let k = 0; k < 6; k++) {
-            const cx = k * 29 + 6
-            const cy = 8 + (k * 13) % 22
-            clouds.fillCircle(cx, cy, 5, 1); clouds.fillCircle(cx + 6, cy - 2, 6, 1); clouds.fillCircle(cx + 12, cy, 4, 1)
-        }
-        hills = image.create(160, 50)
-        for (let i = 0; i < 160; i++) {
-            const a = i * 6.2832 / 160
-            const hh = Math.floor(26 + 10 * Math.sin(a * 2) + 6 * Math.sin(a * 5 + 1))
-            hills.fillRect(i, 50 - hh, 1, hh, 8)
-            if ((i >> 3) % 2 == 0) hills.setPixel(i, 50 - hh + 4, 7)
-        }
-    }
-
-    // ---------- player ----------
-    function hurt(fromX: number) {
-        if (inv > 0 || dead || clearT > 0) return
-        if (sparks <= 0) { die(); return }
-        // scatter sparks you can grab back
-        const n = Math.min(sparks, 12)
-        for (let k = 0; k < n; k++) {
-            const s = new Thing(6, x, y - 10)
-            const a = -Math.PI / 2 + (k - n / 2) * 0.35
-            s.vx = Math.cos(a) * 140
-            s.vy = Math.sin(a) * 160 - 40
-            s.t = 0
-            things.push(s)
-        }
-        sparks = 0
-        inv = 2
-        onGround = false
-        onPlat = -1
-        rolling = false
-        vx = (x < fromX ? -1 : 1) * 110
-        vy = -220
-        music.zapped.play()
-    }
-    function die() {
-        dead = true
-        deadT = 0
-        vy = -300
-        music.wawawawaa.play()
-    }
-    function respawn() {
-        lives--
-        if (lives < 0) {
-            over = true
-            isNew = OS.submitScore(11, score)
-            best = OS.hiScore(11)
-            return
-        }
-        dead = false
-        x = checkX
-        y = surf(x)
-        gs = 0; vx = 0; vy = 0
-        onGround = true; onPlat = -1; rolling = false; crouch = false
-        inv = 1.5
-        sparks = 0
-        for (let i = things.length - 1; i >= 0; i--) if (things[i].kind == 6) things.removeAt(i)
-    }
-
-    function land() {
-        const a = angleAt(x)
-        gs = vx * Math.cos(a) + vy * Math.sin(a)
-        y = surf(x)
-        ang = a
-        onGround = true
-        onPlat = -1
-        if (!controller.down.isPressed()) rolling = false
-    }
-
-    function updatePlayer(dt: number) {
-        if (dead) {
-            deadT += dt
-            vy += GRAV * dt
-            y += vy * dt
-            if (deadT > 1.6) respawn()
-            return
-        }
-        const l = controller.left.isPressed()
-        const r = controller.right.isPressed()
-        const dn = controller.down.isPressed()
-        const jumpDown = controller.A.isPressed()
-        const h = (r ? 1 : 0) - (l ? 1 : 0)
-
-        if (onGround) {
-            // crouch / spin dash / roll
-            crouch = dn && Math.abs(gs) < 25 && !rolling
-            if (dn && Math.abs(gs) >= 60) rolling = true
-            if (!dn && charge > 0) {
-                gs = face * (240 + charge * 26)
-                rolling = true
-                charge = 0
-                OS.blip(900, 80)
-            }
-            if (!rolling && !crouch) {
-                if (h != 0) {
-                    if (gs * h < 0) gs += h * DEC * dt
-                    else if (Math.abs(gs) < RUN_MAX) gs += h * ACC * dt
-                    face = h
-                } else gs -= OS.sgn(gs) * Math.min(Math.abs(gs), FRICTION * dt)
-            } else if (rolling) {
-                gs -= OS.sgn(gs) * Math.min(Math.abs(gs), 70 * dt)
-                if (Math.abs(gs) < 30) rolling = false
-            } else gs -= OS.sgn(gs) * Math.min(Math.abs(gs), FRICTION * 2 * dt)
-            if (onPlat < 0) {
-                ang = angleAt(x)
-                gs += SLOPE * Math.sin(ang) * dt * (rolling ? 1.4 : 1)
-            } else ang = 0
-            gs = Math.max(-MAX, Math.min(MAX, gs))
-            if (gs != 0) face = gs > 0 ? 1 : -1
-            const nx = x + gs * Math.cos(ang) * dt
-            if (nx < 4) { gs = 0 } else if (onPlat >= 0) {
-                x = nx
-                const p = onPlat * 3
-                if (x < plats[p] || x > plats[p] + plats[p + 2]) { onGround = false; onPlat = -1; vx = gs; vy = 0 }
-            } else {
-                const ny = surf(nx)
-                if (ny == PIT || ny - y > 8 + Math.abs(gs * dt)) {
-                    // ran off an edge or the crest of a ramp: launch along the slope
-                    onGround = false
-                    vx = gs * Math.cos(ang)
-                    vy = gs * Math.sin(ang)
-                    x = nx
-                } else if (y - ny > 10 + Math.abs(gs * dt) * 1.5) {
-                    gs = 0                                           // wall
-                } else { x = nx; y = ny }
-            }
-            runT += Math.abs(gs) * dt / 30
-        } else {
-            if (h != 0) { vx += h * AIR_ACC * dt; face = h }
-            vx = Math.max(-MAX, Math.min(MAX, vx))
-            if (!jumpDown && jumpHeld && vy < -150) vy = -150
-            vy = Math.min(420, vy + GRAV * dt)
-            const ox = x
-            const oy = y
-            x += vx * dt
-            y += vy * dt
-            if (x < 4) { x = 4; vx = 0 }
-            spinA += dt * 18
-            if (vy >= 0) {
-                for (let p = 0; p < plats.length; p += 3) {
-                    if (x >= plats[p] && x <= plats[p] + plats[p + 2] && oy <= plats[p + 1] && y >= plats[p + 1]) {
-                        y = plats[p + 1]; onGround = true; onPlat = p / 3; gs = vx; ang = 0
-                        if (!dn) rolling = false
-                        break
-                    }
-                }
-                const s = surf(x)
-                if (!onGround && s != PIT && y >= s) land()
-            }
-            if (y > 270) die()
-        }
-        if (jumpDown && !jumpHeld) {
-            if (crouch) { charge = Math.min(8, charge + 1); OS.blip(300 + charge * 60, 30) }
-            else if (onGround) {
-                vx = gs * Math.cos(ang) + JUMP * Math.sin(ang)
-                vy = gs * Math.sin(ang) - JUMP * Math.cos(ang)
-                onGround = false
-                onPlat = -1
-                rolling = true
-                OS.blip(600, 40)
-            }
-        }
-        jumpHeld = jumpDown
-        if (inv > 0) inv -= dt
-    }
-
-    function attacking(): boolean { return rolling || !onGround }
-
-    function updateThings(dt: number) {
-        const left = camX - 40
-        const right = camX + 200
-        for (let i = things.length - 1; i >= 0; i--) {
-            const t = things[i]
-            if (!t.alive) { things.removeAt(i); continue }
-            if (t.x < left || t.x > right) { if (t.kind == 6) things.removeAt(i); continue }
-            t.t += dt
-            const dx = t.x - x
-            const dy = t.y - (y - 6)
-            const near = Math.abs(dx) < 9 && Math.abs(dy) < 12
-            if (t.kind == 0 || t.kind == 6) {
-                if (t.kind == 6) {
-                    t.vy += 300 * dt
-                    t.x += t.vx * dt
-                    t.y += t.vy * dt
-                    const s = surf(t.x)
-                    if (s != PIT && t.y > s - 3) { t.y = s - 3; t.vy = -Math.abs(t.vy) * 0.6 }
-                    if (t.t > 4) { t.alive = false; continue }
-                }
-                if (near && !dead && (t.kind == 0 || t.t > 0.6)) {
-                    t.alive = false
-                    sparks++
-                    score += 10
-                    if (sparks % 100 == 0) { lives++; music.powerUp.play() }
-                    else OS.blip(1500 + (sparks % 4) * 120, 25)
-                }
-            } else if (t.kind == 1) {
-                if (near && vy >= 0 && !dead) { vy = -470; onGround = false; onPlat = -1; t.t = 0; rolling = false; OS.blip(800, 60) }
-            } else if (t.kind == 2) {
-                if (near && onGround && !dead) { gs = Math.max(Math.abs(gs), 340) * (face > 0 ? 1 : -1); rolling = false; OS.blip(1000, 50) }
-            } else if (t.kind == 3) {
-                if (Math.abs(dx) < 9 && y > t.y - 6 && y <= t.y + 2) hurt(t.x)
-            } else if (t.kind == 4 || t.kind == 5) {
-                if (t.kind == 4) {
-                    t.x += (t.vx == 0 ? -25 : t.vx) * dt
-                    if (t.vx == 0) t.vx = -25
-                    const s = surf(t.x)
-                    if (s == PIT || Math.abs(s - t.y) > 10) { t.vx = -t.vx; t.x += t.vx * dt * 2 } else t.y = s
-                } else t.y = t.a + Math.sin(t.t * 3) * 10
-                if (Math.abs(dx) < 10 && Math.abs(dy) < 11 && !dead) {
-                    if (attacking()) {
-                        t.alive = false
-                        score += 100
-                        if (!onGround) vy = Math.min(vy, -240)
-                        OS.blip(200, 60)
-                    } else hurt(t.x)
-                }
-            } else if (t.kind == 7) {
-                if (x > t.x && checkX < t.x) { checkX = t.x; OS.blip(1100, 100) }
-            } else if (t.kind == 8) {
-                if (x > t.x && clearT <= 0) {
-                    clearT = 3
-                    const tb = time < 60 ? 5000 : (time < 90 ? 3000 : (time < 150 ? 1000 : 0))
-                    score += tb + sparks * 100
-                    music.powerUp.play()
-                }
-            }
-        }
-    }
-
-    function update() {
-        const dt = clock.tick(0.033)
-        if (over) return
-        if (clearT > 0) {
-            clearT -= dt
-            gs *= 0.97
-            x += gs * dt
-            y = surf(x)
-            if (clearT <= 0) { OS.submitScore(11, score); stage++; newStage() }
-        } else {
-            time += dt
-            updatePlayer(dt)
-        }
-        updateThings(dt)
-        const lead = Math.max(-40, Math.min(40, (onGround ? gs : vx) * 0.25))
-        camX += (x - 80 + lead - camX) * Math.min(1, dt * 6)
-        camY += (y - 72 - camY) * Math.min(1, dt * 4)
-        camX = Math.max(0, Math.min(LW - 160, camX))
-        camY = Math.max(0, Math.min(130, camY))
-    }
-
-    // ---------- drawing ----------
-    function drawZip(t: Image, px: number, py: number) {
-        if (attacking() && !dead) {
-            t.fillCircle(px, py - 6, 5, 11)
-            const a = spinA + x * 0.08
-            t.drawLine(px - Math.round(Math.cos(a) * 5), py - 6 - Math.round(Math.sin(a) * 5), px + Math.round(Math.cos(a) * 5), py - 6 + Math.round(Math.sin(a) * 5), 8)
-            t.setPixel(px + Math.round(Math.cos(a + 1.6) * 3), py - 6 + Math.round(Math.sin(a + 1.6) * 3), 2)
-            return
-        }
-        const f = face
-        const bodyY = crouch ? py - 4 : py - 7
-        t.fillRect(px - 4, bodyY - 2, 8, 6, 11)                       // body
-        t.fillRect(px - 3, bodyY + 2, 6, 2, 13)                       // belly
-        t.fillRect(px + f * 3 - 2, bodyY - 7, 6, 5, 11)               // head
-        t.fillRect(px + f * 4 - 1, bodyY - 6, 3, 2, 14)               // goggles
-        t.setPixel(px + f * 5, bodyY - 6, 1)
-        t.fillRect(px - 3, bodyY - 2, 6, 1, 2)                        // scarf
-        t.drawLine(px - f * 3, bodyY - 1, px - f * 7, bodyY - 3 + (Math.floor(runT * 4) % 2), 2)
-        t.drawLine(px - f * 4, bodyY + 3, px - f * 9, bodyY + 1, 8)   // tail
-        if (crouch) return
-        if (Math.abs(gs) > 250) {                                      // legs blur at top speed
-            t.drawCircle(px, py - 2, 2, 11)
-        } else {
-            const s = Math.floor(runT) % 2
-            t.drawLine(px - 1, py - 3, px - 2 + (s ? f * 2 : -f * 2), py, 8)
-            t.drawLine(px + 1, py - 3, px + 2 + (s ? -f * 2 : f * 2), py, 8)
-        }
-        if (dead) t.fillRect(px - 2, bodyY - 5, 4, 1, 15)
-    }
-
-    function render(t: Image) {
-        const cx = Math.floor(camX)
-        const cy = Math.floor(camY)
-        t.fillRect(0, 0, 160, 50, 6)
-        t.fillRect(0, 50, 160, 70, 5)
-        const co = Math.floor(cx * 0.1) % 160
-        t.drawTransparentImage(clouds, -co, 6 - Math.floor(cy * 0.05))
-        t.drawTransparentImage(clouds, 160 - co, 6 - Math.floor(cy * 0.05))
-        const ho = Math.floor(cx * 0.35) % 160
-        const hy = 70 - Math.floor(cy * 0.2)
-        t.drawTransparentImage(hills, -ho, hy)
-        t.drawTransparentImage(hills, 160 - ho, hy)
-        t.fillRect(0, hy + 50, 160, 120, 8)
-        // terrain: 2 fillRects per 2 px column, checker stripes every 16 px
-        for (let sx = 0; sx < 160; sx += 2) {
-            const wx = cx + sx
-            const hgt = surf(wx)
-            if (hgt == PIT) continue
-            const top = hgt - cy
-            if (top >= 120) continue
-            t.fillRect(sx, top, 2, 4, 7)
-            t.fillRect(sx, top + 3, 2, 1, 8)
-            t.fillRect(sx, top + 4, 2, 120 - top, ((wx >> 4) & 1) == 0 ? 9 : 10)
-        }
-        for (let p = 0; p < plats.length; p += 3) {
-            const px = plats[p] - cx
-            if (px > 160 || px + plats[p + 2] < 0) continue
-            const py = plats[p + 1] - cy
-            t.fillRect(px, py, plats[p + 2], 8, 9)
-            t.fillRect(px, py, plats[p + 2], 3, 7)
-            t.fillRect(px, py + 7, plats[p + 2], 1, 10)
-        }
-        const blink = Math.floor(control.millis() / 120) % 2
-        for (const th of things) {
-            const tx = Math.floor(th.x) - cx
-            if (tx < -16 || tx > 176) continue
-            const ty = Math.floor(th.y) - cy
-            if (th.kind == 0 || th.kind == 6) {
-                if (th.kind == 6 && th.t > 3 && blink) continue
-                if (blink) t.fillCircle(tx, ty, 2, 3); else t.fillRect(tx - 1, ty - 2, 2, 5, 3)
-                t.setPixel(tx - 1, ty - 1, 1)
-            } else if (th.kind == 1) {
-                const sq = th.t < 0.2 ? 2 : 0
-                t.fillRect(tx - 5, ty - 6 + sq, 10, 3, 2)
-                t.fillRect(tx - 3, ty - 3 + sq, 6, 3 - sq, 14)
-            } else if (th.kind == 2) {
-                t.fillRect(tx - 6, ty - 2, 12, 2, 14)
-                for (let k = 0; k < 2; k++) { t.drawLine(tx - 4 + k * 5, ty - 5, tx - 2 + k * 5, ty - 3, 4); t.drawLine(tx - 2 + k * 5, ty - 3, tx - 4 + k * 5, ty - 1, 4) }
-            } else if (th.kind == 3) {
-                for (let k = 0; k < 4; k++) { t.drawLine(tx - 8 + k * 4, ty, tx - 6 + k * 4, ty - 6, 14); t.drawLine(tx - 6 + k * 4, ty - 6, tx - 4 + k * 4, ty, 14) }
-            } else if (th.kind == 4) {
-                t.fillRect(tx - 5, ty - 8, 10, 6, 12)
-                t.fillCircle(tx, ty - 2, 2, 14)
-                t.setPixel(tx + (th.vx > 0 ? 3 : -3), ty - 6, 1)
-            } else if (th.kind == 5) {
-                t.fillCircle(tx, ty, 4, 12)
-                t.drawLine(tx - 6, ty - 6, tx + 6, ty - 6, blink ? 14 : 1)
-                t.fillRect(tx, ty - 6, 1, 3, 14)
-                t.setPixel(tx - 1, ty - 1, 2); t.setPixel(tx + 1, ty - 1, 2)
-            } else if (th.kind == 7) {
-                t.fillRect(tx, ty - 24, 2, 24, 14)
-                t.fillCircle(tx + 1, ty - 26, 3, checkX >= th.x ? 2 : 6)
-            } else if (th.kind == 8) {
-                t.fillRect(tx, ty - 30, 2, 30, 14)
-                const w = Math.abs(Math.floor(Math.cos(th.t * (clearT > 0 ? 12 : 2)) * 10)) + 1
-                t.fillRect(tx + 1 - w, ty - 44, w * 2, 14, 3)
-                t.drawRect(tx + 1 - w, ty - 44, w * 2, 14, 1)
-            }
-        }
-        if (!(inv > 0 && blink) && !over) drawZip(t, Math.floor(x) - cx, Math.floor(y) - cy)
-        if (onGround && Math.abs(gs) > 300 && !dead) {
-            for (let k = 0; k < 3; k++) t.drawLine(Math.floor(x) - cx - face * (10 + k * 6), Math.floor(y) - cy - 4 - k * 3, Math.floor(x) - cx - face * (18 + k * 6), Math.floor(y) - cy - 4 - k * 3, 1)
-        }
-        if (charge > 0) t.fillRect(Math.floor(x) - cx - 8, Math.floor(y) - cy + 2, charge * 2, 2, 4)
-        // HUD
-        t.print("SCORE " + score, 3, 3, 3, image.font5)
-        const sec = Math.floor(time)
-        t.print("TIME " + Math.idiv(sec, 60) + ":" + (sec % 60 < 10 ? "0" : "") + (sec % 60), 3, 11, 3, image.font5)
-        t.print("SPARKS " + sparks, 3, 19, sparks == 0 && blink ? 2 : 3, image.font5)
-        t.print("x" + Math.max(0, lives), 140, 3, 1, image.font5)
-        t.fillCircle(134, 5, 3, 11)
-        if (clearT > 0) {
-            OS.center(t, "STAGE " + stage + " CLEAR!", 46, 3, image.font8)
-            OS.center(t, "SPARK BONUS " + sparks * 100, 58, 1, image.font5)
-        }
-        if (over) OS.endCard(t, "GAME OVER", score, best, isNew, 15, 1, 3)
-    }
-
-    function newStage() {
-        generate()
-        x = 40
-        y = surf(x)
-        gs = 0; vx = 0; vy = 0
-        onGround = true; onPlat = -1; rolling = false; crouch = false; charge = 0
-        checkX = 40
-        time = 0
-        clearT = 0
-        camX = 0
-        camY = y - 72
-    }
-
-    function newGame() {
-        stage = 1
-        lives = 3
-        sparks = 0
-        score = 0
-        over = false
-        dead = false
-        isNew = false
-        best = OS.hiScore(11)
-        newStage()
-    }
-
-    export function start() {
-        image.setPalette(PAL)
-        scene.setBackgroundColor(5)
-        buildArt()
-        newGame()
-        clock = new OS.Clock()
-        controller.A.onEvent(ControllerButtonEvent.Pressed, function () { if (over) newGame() })
-        controller.B.onEvent(ControllerButtonEvent.Pressed, function () { if (over) OS.toMenu() })
-        game.onUpdate(update)
-        scene.createRenderable(0, function (t: Image, c: scene.Camera) { render(t) })
-    }
-
-    export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(9)
-        m.fillRect(0, 15, 24, 9, 14)
-        for (let k = 0; k < 24; k += 8) m.fillRect(k, 17, 4, 7, 4)
-        m.fillRect(0, 14, 24, 2, 7)
-        m.fillCircle(12, 9, 5, 7); m.drawLine(8, 7, 16, 11, 6)
-        for (let k = 0; k < 3; k++) m.drawLine(1, 6 + k * 3, 5, 6 + k * 3, 1)
-        m.fillCircle(20, 5, 2, 5); m.setPixel(19, 4, 1)
-        return m
-    }
-
-    OS.register(11, "DASH RUSH", "High-speed runner", "SPEED", start, icon)
-}
-
-// ============================================================
+OS.volume("VOLUME 2: ARCADE")
 OS.boot()

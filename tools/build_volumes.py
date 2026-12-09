@@ -1,36 +1,35 @@
 #!/usr/bin/env python3
 """Build the ready-to-paste BIT-OS volume files from the modules in src/.
 
-    python3 tools/build_volumes.py
+    python3 tools/build_volumes.py            # all three volumes
+    python3 tools/build_volumes.py 2          # just volume 2
 
-Each volume = src/00_os.ts + six game modules + src/99_boot.ts, with a header
-that lists that volume's games. Output goes to the repository root:
-bit_os_volume1.ts and bit_os_volume2.ts (paste either into MakeCode Arcade).
-
-To make your own volume, add an entry to VOLUMES. Keep each volume's size in
-mind: see docs/BUILDING.md ("Flash budget").
+Each volume = src/00_os.ts + four game modules + the OS.volume()/OS.boot() lines.
+Output: bit_os_volume1.ts ... bit_os_volume3.ts in the repository root.
 """
-import os
+import os, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src")
 
 VOLUMES = [
-    ("bit_os_volume1.ts", "VOLUME 1", [
+    ("bit_os_volume1.ts", "VOLUME 1: ACTION", [
         ("01_hellbit.ts", "HELLBIT      Doom-style FPS"),
-        ("02_racer.ts",   "NITRO RUN    pseudo-3D racer"),
-        ("03_zombie.ts",  "DEAD NIGHT   zombie survival"),
-        ("04_maze.ts",    "MAZE MUNCH   maze chase"),
-        ("06_pip.ts",     "PIP'S QUEST  platformer"),
-        ("07_heist.ts",   "CITY HEIST   open-world crime"),
-    ]),
-    ("bit_os_volume2.ts", "VOLUME 2", [
-        ("05_blocks.ts",  "BLOCK DROP   falling blocks"),
-        ("08_fist.ts",    "FIST CLASH   1-on-1 fighter"),
+        ("03_zombie.ts",  "DEAD NIGHT   zombie survival horror"),
         ("09_iron.ts",    "IRON STORM   run-and-gun"),
+        ("05_blocks.ts",  "BLOCK DROP   falling blocks"),
+    ]),
+    ("bit_os_volume2.ts", "VOLUME 2: ARCADE", [
+        ("07_heist.ts",   "CITY HEIST   open-world crime"),
+        ("02_racer.ts",   "NITRO RUN    pseudo-3D racer"),
+        ("12_dash.ts",    "DASH RUSH    high-speed runner"),
+        ("08_fist.ts",    "FIST CLASH   1-on-1 fighter"),
+    ]),
+    ("bit_os_volume3.ts", "VOLUME 3: RPG", [
+        ("06_pip.ts",     "PIP'S QUEST  platformer"),
         ("10_night.ts",   "NIGHT HUNTER gothic action"),
         ("11_saga.ts",    "CRYSTAL SAGA turn-based RPG"),
-        ("12_dash.ts",    "DASH RUSH    high-speed runner"),
+        ("04_maze.ts",    "MAZE MUNCH   maze chase"),
     ]),
 ]
 
@@ -39,18 +38,15 @@ def read(name):
         return f.read()
 
 def build(title, games):
-    s = read("00_os.ts") + "".join(read(f) for f, _ in games) + read("99_boot.ts")
-    a = s.index("//  PAGE 1")
-    b = s.index("//  HOW IT WORKS")
-    block = ("//  " + title + " - six games, sized to fit a micro:bit V2 (checked with a real\n"
-             "//  micro:bit build: about 27-30 KB of flash left free)\n"
-             + "".join("//   " + g + "\n" for _, g in games) + "//\n")
-    s = s[:a] + block + s[b:]
-    return s.replace("//  BIT-OS  -  game console for MakeCode Arcade (cartridge build)",
-                     "//  BIT-OS  -  game console for MakeCode Arcade")
+    s = read("00_os.ts") + "".join(read(f) for f, _ in games)
+    block = "//  " + title + "\n" + "".join("//   " + g + "\n" for _, g in games)
+    s = s.replace("//  VOLUME\n", block, 1)
+    return s + "\n// ============================================================\nOS.volume(\"" + title + "\")\nOS.boot()\n"
 
 if __name__ == "__main__":
-    for out, title, games in VOLUMES:
+    pick = [int(a) for a in sys.argv[1:]]
+    for i, (out, title, games) in enumerate(VOLUMES):
+        if pick and (i + 1) not in pick: continue
         with open(os.path.join(ROOT, out), "w") as f:
             f.write(build(title, games))
         print("wrote", out)

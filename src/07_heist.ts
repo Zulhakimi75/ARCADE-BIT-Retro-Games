@@ -1,23 +1,27 @@
 
 // ============================================================
-//  GAME 7: CITY HEIST - top-down open-world crime
-//   ON FOOT  D-pad walk, A shoot, B steal / enter the nearest car
-//   IN A CAR Up gas, Down brake/reverse, Left/Right steer,
-//            A shoot ahead, B get out (when slow)
-//   Deliver stolen cars to the green garage for cash. Crimes raise
-//   your WANTED stars (1-5): more police cars, cops on foot who shoot
-//   and can bust you. Stay out of police sight to lose the stars.
+//  GAME 7: CITY HEIST - top-down open-world crime (Vice City style)
+//   ON FOOT  D-pad walk, A attack with the weapon in your hand,
+//            tap B steal / enter the nearest car, hold B swap weapon
+//   IN A CAR (DIRECT steering, default) press the direction you want
+//            to go - the car turns and drives that way; press the
+//            opposite way to reverse. A drive-by shot, hold B handbrake
+//            (drift), tap B when slow to get out.
+//            (TANK steering in the MENU: Up gas, Down brake, L/R turn)
+//   Deliver stolen cars to the pink garage for cash. Crimes raise your
+//   WANTED stars (1-5). Lose the cops, then walk into the cassette at
+//   the safehouse to save. Clock, radar, weapon icon, money: VC HUD.
 //
-//  Tech: one 42x42 tile city in a Buffer; tile art picked once at
-//  generation; cars pre-rotated to 16 angles at load (no rotation at
-//  draw time); traffic follows right-hand lanes with a tiny grid
-//  rule (no pathfinding); police share one BFS flow field rebuilt
-//  3x per second; far entities are recycled around the player.
+//  Tech: 42x42 tile city in a Buffer (seeded, so saves rebuild it);
+//  cars pre-rotated to 16 angles at load; player and police cars use
+//  a grip/drift model; traffic follows lanes with a tiny grid rule;
+//  police share one BFS flow field rebuilt 3x a second; the radar is
+//  one pre-drawn 42x42 image.
 // ============================================================
 namespace Heist {
-    const PAL = hex`000000ffffffe03030801818ffe040ff903080c0ff3060e04aa0402a6a2a505058303038a0a0a88a5a3ad8b888101010`
-    // 1 white | 2 red | 3 dark red | 4 yellow | 5 orange | 6 light blue | 7 blue | 8 grass
-    // 9 dark green | 10 asphalt | 11 dark grey | 12 light grey | 13 brown roof | 14 tan | 15 black
+    const PAL = hex`000000ffffffe03030801818ffe04040e0ff70c8ff70e0603a9a401a6a2a505058303038a0a0a8ff70c8e8c898101010`
+    // 1 white | 2 red | 3 dark red | 4 yellow | 5 cyan | 6 sky blue | 7 money green | 8 grass
+    // 9 dark green | 10 asphalt | 11 dark grey | 12 light grey | 13 VC pink | 14 sand | 15 black
     const MW = 42
     const MH = 42
     const TS = 8
@@ -32,17 +36,23 @@ namespace Heist {
     const DIRY = [0, 1, 0, -1]
     const DIRANG = [0, Math.PI / 2, Math.PI, -Math.PI / 2]
     const CIV_SPEED = 34
-    const CAR_MAX = 95
-    const COP_MAX = 90
+    const CAR_MAX = 100
+    const COP_MAX = 92
     const MAX_CIV_CARS = 9
     const MAX_PEDS = 10
+    const CAR_NAMES = ["STALLION", "INFERNUS", "CHEETAH", "SENTINEL", "VOODOO", "POLICE"]
+    // weapons: fist, pistol, uzi, shotgun
+    const W_NAME = ["FIST", "PISTOL", "UZI", "SHOTGUN"]
+    const W_CD = [0.35, 0.3, 0.09, 0.8]
+    const W_RANGE = [11, 110, 100, 70]
+    const W_MAXAMMO = [0, 120, 300, 40]
 
     class Car {
-        x: number; y: number; ang: number; spd: number; col: number; hp: number
+        x: number; y: number; vx: number; vy: number; ang: number; spd: number; col: number; hp: number
         driver: number              // 0 empty, 1 civilian, 2 player, 3 police
         dir: number; nextDir: number; inInter: boolean; stuckT: number; revT: number; deployT: number; dead: boolean
         constructor(x: number, y: number, dir: number, col: number, driver: number) {
-            this.x = x; this.y = y; this.dir = dir; this.ang = DIRANG[dir]; this.spd = 0; this.col = col
+            this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.dir = dir; this.ang = DIRANG[dir]; this.spd = 0; this.col = col
             this.hp = 100; this.driver = driver; this.nextDir = -1; this.inInter = false
             this.stuckT = 0; this.revT = 0; this.deployT = 0; this.dead = false
         }
@@ -59,6 +69,11 @@ namespace Heist {
         x: number; y: number; vx: number; vy: number; life: number; c: number
         constructor() { this.x = 0; this.y = 0; this.vx = 0; this.vy = 0; this.life = 0; this.c = 2 }
     }
+    // pickups lying in the world: 0 cash, 1 pistol, 2 uzi, 3 shotgun, 4 armor, 5 health, 6 safehouse cassette
+    class Pick {
+        x: number; y: number; kind: number; v: number; respawn: number; t: number
+        constructor(x: number, y: number, kind: number, v: number) { this.x = x; this.y = y; this.kind = kind; this.v = v; this.respawn = 0; this.t = 0 }
+    }
 
     let map: Buffer = null
     let vis: Buffer = null
@@ -66,16 +81,22 @@ namespace Heist {
     let queue: number[] = []
     let tileImgs: Image[] = []
     let carImgs: Image[] = []       // [col*16 + angle]
+    let shadowImgs: Image[] = []    // [angle]
     let wreckImg: Image = null
     let pedImgs: Image[] = []       // [col*2 + frame], col 5 = cop, col 6 = player
     let deadImg: Image = null
     let starOn: Image = null
     let starOff: Image = null
-    let cashImg: Image = null
+    let pickImgs: Image[] = []
+    let radar: Image = null
+    let heart: Image = null
     let cars: Car[] = []
     let peds: Ped[] = []
     let parts: Part[] = []
+    let picks: Pick[] = []
     let clock: OS.Clock = null
+    let seed = 1
+    let rng = 1
 
     // player
     let px = 0
@@ -83,8 +104,10 @@ namespace Heist {
     let fx = 0
     let fy = 1
     let hp = 100
+    let armor = 0
     let car: Car = null
     let money = 0
+    let deliveries = 0
     let heat = 0
     let seenT = 0
     let bustT = 0
@@ -92,10 +115,23 @@ namespace Heist {
     let tracerT = 0
     let trX = 0
     let trY = 0
+    let trN = 1
+    let trXs: number[] = [0, 0, 0, 0, 0]
+    let trYs: number[] = [0, 0, 0, 0, 0]
     let hurtT = 0
     let starFlash = 0
     let walkT = 0
     let shake = 0
+    let weapon = 1
+    let owned = 3                   // bits: fist + pistol
+    let ammo = [0, 40, 0, 0]
+    let bHeld = 0
+    let bDone = false
+    let direct = true               // DIRECT steering (press where you want to go)
+    let radarOn = true
+    let gameMin = 9 * 60            // in-game clock (minutes)
+    let palPhase = -1
+    let pals: Buffer[] = []
     // world
     let camX = 0
     let camY = 0
@@ -105,22 +141,45 @@ namespace Heist {
     let goalY = 0
     let msg = ""
     let msgT = 0
+    let carName = ""
+    let carNameT = 0
     let state = 0                   // 0 play, 1 wasted, 2 busted
     let stateT = 0
     let best = 0
     let spawnX = 0
     let spawnY = 0
+    let saveX = 0
+    let saveY = 0
+    let lastSaveT = 0
+
+    function rnd(): number {
+        rng = (rng * 1103515245 + 12345) & 0x7fffffff
+        return (rng >> 8) / 8388608
+    }
 
     // ---------- art ----------
-    function tile(base: number, spk: number, seed: number): Image {
+    function tile(base: number, spk: number, sd: number): Image {
         const m = image.create(TS, TS)
         m.fill(base)
-        for (let i = 0; i < 6; i++) m.setPixel((seed * 7 + i * 13) % 8, (seed * 3 + i * 5) % 8, spk)
+        for (let i = 0; i < 6; i++) m.setPixel((sd * 7 + i * 13) % 8, (sd * 3 + i * 5) % 8, spk)
         return m
     }
 
+    function tint(base: Buffer, r: number, g: number, b: number, amt: number): Buffer {
+        const out = Buffer.create(48)
+        for (let i = 0; i < 48; i++) {
+            const c = Math.idiv(i, 3)
+            const v = base[i]
+            if (c == 1 || c == 4 || c == 15 || c == 7) { out[i] = v; continue }     // HUD colours stay readable
+            const k = i % 3
+            const tgt = k == 0 ? r : (k == 1 ? g : b)
+            out[i] = Math.floor(v + (tgt - v) * amt)
+        }
+        return out
+    }
+
     function buildArt() {
-        // tile art indices: 0 road, 1-4 lane dashes, 5 sidewalk, 6 grass, 7 tree, 8.. buildings (3 roofs x top/mid/bottom)
+        // tile art indices: 0 road, 1-4 lane dashes, 5 sidewalk, 6 grass, 7 palm, 8.. buildings (3 roofs x top/mid/bottom), 17 pool roof
         const road = tile(10, 11, 1)
         tileImgs = [road]
         for (let v = 0; v < 4; v++) {
@@ -135,33 +194,49 @@ namespace Heist {
         }
         const side = image.create(TS, TS)
         side.fill(12)
-        side.drawLine(0, 0, 7, 0, 11); side.drawLine(0, 0, 0, 7, 11)
+        side.drawLine(0, 0, 7, 0, 14); side.drawLine(0, 0, 0, 7, 14)
+        side.setPixel(4, 4, 14)
         tileImgs.push(side)
         tileImgs.push(tile(8, 9, 2))
-        const tree = tile(8, 9, 3)
-        tree.fillCircle(4, 4, 3, 9); tree.setPixel(3, 3, 8); tree.setPixel(5, 2, 8)
-        tileImgs.push(tree)
-        const roofs = [13, 11, 3]
+        // palm tree seen from above
+        const palm = tile(8, 9, 3)
+        for (let k = 0; k < 6; k++) {
+            const a = k * 1.047 + 0.3
+            palm.drawLine(4, 4, 4 + Math.round(Math.cos(a) * 4), 4 + Math.round(Math.sin(a) * 4), k % 2 ? 9 : 8)
+        }
+        palm.fillRect(3, 3, 2, 2, 14)
+        tileImgs.push(palm)
+        const roofs = [13, 6, 14]
         for (let r = 0; r < 3; r++)
             for (let part = 0; part < 3; part++) {
                 const m = image.create(TS, TS)
                 m.fill(roofs[r])
-                if (part == 0) m.fillRect(0, 0, 8, 2, 12)              // lit edge
-                if (part == 2) m.fillRect(0, 6, 8, 2, 15)              // shadow
-                if (part == 1 && r != 1) { m.fillRect(2, 2, 3, 3, 11); m.setPixel(3, 3, 12) }   // AC unit
+                if (part == 0) m.fillRect(0, 0, 8, 2, 1)               // lit edge
+                if (part == 2) { m.fillRect(0, 5, 8, 3, 11); m.fillRect(1, 6, 2, 1, 6); m.fillRect(5, 6, 2, 1, 6) }   // facade with windows
+                if (part == 1 && r != 1) { m.fillRect(2, 2, 3, 3, 12); m.setPixel(3, 3, 11) }   // AC unit
                 tileImgs.push(m)
             }
+        const pool = image.create(TS, TS)
+        pool.fill(14); pool.fillRect(1, 1, 6, 6, 5); pool.fillRect(2, 2, 3, 1, 1)
+        tileImgs.push(pool)
 
-        // cars: draw one facing east, rotate into 16 images per colour
-        const bodies = [2, 7, 4, 12, 9, 1]          // last = police
+        // cars: draw one facing east, rotate into 16 images per colour (+ one shadow set)
+        const bodies = [2, 13, 4, 12, 5, 1]          // last = police
         carImgs = []
-        for (let c = 0; c < bodies.length; c++) {
+        for (let c = 0; c <= bodies.length; c++) {
             const b = image.create(12, 12)
-            b.fillRect(1, 3, 10, 6, bodies[c])
-            b.fillRect(4, 4, 4, 4, c == 5 ? 15 : 11)            // roof (police: black)
-            b.fillRect(7, 4, 1, 4, 6)                           // windscreen
-            b.setPixel(10, 3, 4); b.setPixel(10, 8, 4)          // headlights
-            b.setPixel(1, 3, 3); b.setPixel(1, 8, 3)            // tail lights
+            const shadowSet = c == bodies.length
+            if (shadowSet) b.fillRect(1, 3, 10, 6, 15)
+            else {
+                b.fillRect(1, 3, 10, 6, bodies[c])
+                b.fillRect(1, 3, 10, 1, c == 5 ? 12 : 1)        // highlight
+                b.fillRect(4, 4, 4, 4, c == 5 ? 15 : 11)        // roof (police: black)
+                b.fillRect(7, 4, 1, 4, 6)                       // windscreen
+                b.fillRect(4, 4, 1, 4, 6)                       // rear window
+                b.setPixel(10, 3, 4); b.setPixel(10, 8, 4)      // headlights
+                b.setPixel(1, 3, 3); b.setPixel(1, 8, 3)        // tail lights
+                if (c == 5) { b.setPixel(5, 4, 2); b.setPixel(5, 7, 5) }   // light bar
+            }
             for (let k = 0; k < 16; k++) {
                 const a = k * Math.PI / 8
                 const ca = Math.cos(a)
@@ -178,25 +253,25 @@ namespace Heist {
                             if (v) m.setPixel(x, y, v)
                         }
                     }
-                carImgs.push(m)
+                if (shadowSet) shadowImgs.push(m); else carImgs.push(m)
             }
         }
         wreckImg = image.create(12, 12)
-        wreckImg.fillRect(1, 3, 10, 6, 11); wreckImg.fillRect(3, 4, 5, 4, 15); wreckImg.setPixel(5, 5, 5)
+        wreckImg.fillRect(1, 3, 10, 6, 11); wreckImg.fillRect(3, 4, 5, 4, 15); wreckImg.setPixel(5, 5, 4); wreckImg.setPixel(7, 6, 2)
 
-        const shirts = ["2", "7", "5", "9", "d", "7", "1"]
-        const hair = ["f", "d", "f", "e", "f", "f", "f"]
+        const shirts = ["2", "d", "5", "4", "6", "7", "1"]
+        const hair = ["f", "e", "f", "b", "f", "f", "f"]
         pedImgs = []
         for (let i = 0; i < shirts.length; i++) {
-            const s = shirts[i]
+            const s = i == 6 ? "d" : shirts[i]                 // player: pink Vice City shirt
             const h = i == 5 ? "b" : hair[i]
             for (let f = 0; f < 2; f++) {
                 const rows = [
-                    ".." + h + h + "..",
-                    "." + h + h + h + h + ".",
+                    ".ffff.",
+                    "f" + h + h + h + h + "f",
                     s + s + h + h + s + s,
                     s + s + s + s + s + s,
-                    "." + s + s + s + s + ".",
+                    "f" + s + s + s + s + "f",
                     f == 0 ? "e....e" : ".e..e."]
                 pedImgs.push(OS.pic(rows))
             }
@@ -204,19 +279,30 @@ namespace Heist {
         deadImg = OS.pic(["..22..", ".2332.", "223322", ".2.32."])
         starOn = OS.pic(["...4...", "..444..", "4444444", ".44444.", ".44.44.", "4.....4"])
         starOff = OS.pic(["...b...", "..b.b..", "bb...bb", ".b...b.", ".b.b.b.", "b.....b"])
-        cashImg = OS.pic(["88888", "81418", "88888"])
-        for (let i = 0; i < 24; i++) parts.push(new Part())
+        heart = OS.pic([".dd.dd.", "ddddddd", "ddddddd", ".ddddd.", "..ddd..", "...d..."])
+        pickImgs = [
+            OS.pic(["77777", "71417", "77777"]),
+            OS.pic(["bbbbbb", "bbbbbb", "...bb.", "...bb."]),
+            OS.pic(["bbbbbbb", "b.bbbbb", "...bb..", "...b..."]),
+            OS.pic(["eeebbbbb", "eebbbbbb", "ee......"]),
+            OS.pic(["56665", "66666", "66666", ".666.", "..6.."]),
+            OS.pic(["11111", "11211", "12221", "11211", "11111"]),
+            OS.pic(["dddddd", "d1dd1d", "dddddd", "d.11.d"])
+        ]
+        for (let i = 0; i < 40; i++) parts.push(new Part())
         for (let i = 0; i < MW * MH; i++) queue.push(0)
+        pals = [PAL, tint(PAL, 255, 140, 60, 0.22), tint(PAL, 20, 20, 80, 0.45), tint(PAL, 255, 180, 200, 0.15)]
     }
 
     // ---------- city ----------
     function buildCity() {
+        rng = seed
         map = Buffer.create(MW * MH)
         vis = Buffer.create(MW * MH)
         flow = Buffer.create(MW * MH)
         const blockKind: number[] = []
-        for (let i = 0; i < 36; i++) blockKind.push(Math.random() < 0.22 ? -1 : randint(0, 2))
-        blockKind[2 * 6 + 2] = -1                    // central park = hospital / spawn
+        for (let i = 0; i < 36; i++) blockKind.push(rnd() < 0.22 ? -1 : Math.floor(rnd() * 3))
+        blockKind[2 * 6 + 2] = -1                    // central park = safehouse / spawn
         for (let y = 0; y < MH; y++)
             for (let x = 0; x < MW; x++) {
                 const i = y * MW + x
@@ -232,16 +318,45 @@ namespace Heist {
                 if (bx == 2 || bx == 7 || by == 2 || by == 7) { map[i] = T_SIDE; vis[i] = 5; continue }
                 const k = blockKind[(y >> 3) * 6 + (x >> 3)]
                 if (k < 0) {
-                    const tree = (bx == 3 || bx == 6) && (by == 3 || by == 6) && Math.random() < 0.7
+                    const tree = (bx == 3 || bx == 6) && (by == 3 || by == 6) && rnd() < 0.7
                     map[i] = tree ? T_TREE : T_GRASS
                     vis[i] = tree ? 7 : 6
                 } else {
                     map[i] = T_BLD
                     vis[i] = 8 + k * 3 + (by == 3 ? 0 : (by == 6 ? 2 : 1))
+                    if (k == 2 && by == 4 && bx == 4 && rnd() < 0.5) vis[i] = 17       // rooftop pool
                 }
             }
         spawnX = 2 * 64 + 36
         spawnY = 2 * 64 + 36
+        saveX = 2 * 64 + 28
+        saveY = 2 * 64 + 28
+        // radar image: whole city, 1 px per tile, clipped to a circle
+        radar = image.create(MW, MH)
+        for (let y = 0; y < MH; y++)
+            for (let x = 0; x < MW; x++) {
+                const dx = x - 20.5
+                const dy = y - 20.5
+                if (dx * dx + dy * dy > 21 * 21) continue
+                const t = map[y * MW + x]
+                radar.setPixel(x, y, t == T_ROAD ? 12 : (t == T_SIDE ? 11 : (t == T_BLD ? 15 : 9)))
+            }
+    }
+
+    function placePickups() {
+        picks = []
+        picks.push(new Pick(saveX, saveY, 6, 0))
+        // weapons and goodies in the parks
+        let n = 0
+        for (let b = 0; b < 36 && n < 7; b++) {
+            const bx = (b % 6) * 8 + 4
+            const by = Math.idiv(b, 6) * 8 + 4
+            if (map[by * MW + bx] != T_GRASS || (bx == 20 && by == 20)) continue
+            const kinds = [1, 2, 4, 3, 5, 2, 4]
+            picks.push(new Pick(bx * TS + 4, by * TS + 4, kinds[n], 0))
+            n++
+        }
+        picks.push(new Pick(spawnX + 10, spawnY, 1, 0))
     }
 
     function solidAt(x: number, y: number): boolean {
@@ -266,6 +381,7 @@ namespace Heist {
     function dist2(ax: number, ay: number, bx: number, by: number): number {
         return (ax - bx) * (ax - bx) + (ay - by) * (ay - by)
     }
+    function hasW(w: number): boolean { return ((owned >> w) & 1) != 0 }
 
     function buildFlow() {
         flow.fill(255)
@@ -287,7 +403,6 @@ namespace Heist {
         }
     }
 
-    // next waypoint towards the player along the flow field
     function flowTarget(x: number, y: number): number {
         const tx = Math.floor(x / TS)
         const ty = Math.floor(y / TS)
@@ -302,6 +417,8 @@ namespace Heist {
     }
 
     // ---------- crime & feedback ----------
+    function say(s: string, t: number) { msg = s; msgT = t }
+
     function addHeat(v: number) {
         const before = Math.floor(heat)
         heat = Math.min(5.99, heat + v)
@@ -320,9 +437,18 @@ namespace Heist {
     }
     function hurtPlayer(d: number) {
         if (state != 0) return
-        if (car) { car.hp -= d; if (car.hp <= 0) explode(car) }
-        else { hp -= d; hurtT = 0.25 }
+        if (car) { car.hp -= d; if (car.hp <= 0) explode(car); return }
+        const a = Math.min(armor, Math.idiv(d * 2, 3))
+        armor -= a
+        hp -= d - a
+        hurtT = 0.25
         if (hp <= 0) { hp = 0; endRun(1) }
+    }
+    function dropAt(x: number, y: number, kind: number, v: number) {
+        const p = new Pick(x, y, kind, v)
+        p.respawn = -1                  // one-shot drop, vanishes when taken
+        p.t = 20
+        picks.push(p)
     }
     function killPed(p: Ped, byPlayer: boolean) {
         if (!p.alive) return
@@ -330,19 +456,17 @@ namespace Heist {
         p.deadT = 0
         burst(p.x, p.y, 6, 2, 30)
         if (byPlayer) addHeat(p.cop ? 2 : 1)
-        if (Math.random() < 0.6) {
-            const c = new Ped(p.x + 3, p.y, false, 0)
-            c.alive = false; c.deadT = -1; c.shootT = randint(5, 40)     // reused as a cash drop
-            peds.push(c)
-        }
+        if (p.cop) dropAt(p.x + 3, p.y, 1, 0)
+        else if (Math.random() < 0.6) dropAt(p.x + 3, p.y, 0, randint(5, 40))
         OS.blip(140, 60)
     }
     function explode(c: Car) {
         if (c.dead) return
         c.dead = true
-        c.spd = 0
+        c.spd = 0; c.vx = 0; c.vy = 0
         burst(c.x, c.y, 16, 5, 60)
-        burst(c.x, c.y, 8, 4, 40)
+        burst(c.x, c.y, 10, 4, 40)
+        burst(c.x, c.y, 6, 2, 30)
         shake = 0.4
         music.bigCrash.play()
         for (const p of peds) if (p.alive && dist2(p.x, p.y, c.x, c.y) < 400) killPed(p, c.driver == 2)
@@ -357,20 +481,28 @@ namespace Heist {
         OS.submitScore(6, money)
         best = OS.hiScore(6)
         state = kind
-        stateT = 2.8
+        stateT = 3
         music.wawawawaa.play()
     }
 
     function respawn() {
-        money = Math.floor(money * (state == 2 ? 0.7 : 0.8))
+        // wasted: hospital fee; busted: the cops keep your guns and a bribe
+        money = Math.floor(money * (state == 2 ? 0.7 : 0.85))
+        if (state == 2) { owned = 1; ammo = [0, 0, 0, 0]; weapon = 0 }
         state = 0
         hp = 100
+        armor = 0
         heat = 0
         car = null
         px = spawnX
         py = spawnY
         cars = cars.filter(c => c.driver != 3)
         peds = peds.filter(p => !p.cop)
+    }
+
+    // ---------- saving ----------
+    function stateArr(): number[] {
+        return [seed, money, hp, armor, owned, ammo[1], ammo[2], ammo[3], deliveries, gameMin, weapon]
     }
 
     // ---------- spawning ----------
@@ -456,11 +588,11 @@ namespace Heist {
 
     // ---------- vehicles ----------
     function moveCar(c: Car, dt: number) {
-        const vx = Math.cos(c.ang) * c.spd * dt
-        const vy = Math.sin(c.ang) * c.spd * dt
         let hit = false
-        if (!blocked(c.x + vx, c.y, 4)) c.x += vx; else hit = true
-        if (!blocked(c.x, c.y + vy, 4)) c.y += vy; else hit = true
+        const nx = c.x + c.vx * dt
+        if (!blocked(nx, c.y, 4)) c.x = nx; else { hit = true; c.vx *= -0.3 }
+        const ny = c.y + c.vy * dt
+        if (!blocked(c.x, ny, 4)) c.y = ny; else { hit = true; c.vy *= -0.3 }
         if (hit) {
             if (Math.abs(c.spd) > 35) {
                 c.hp -= Math.abs(c.spd) / 8
@@ -468,24 +600,36 @@ namespace Heist {
                 if (c == car) { shake = 0.15; OS.blip(90, 60) }
                 if (c.hp <= 0) explode(c)
             }
-            c.spd *= -0.3
+            c.spd *= 0.4
         }
-        // run people over
         if (Math.abs(c.spd) > 25) {
             for (const p of peds)
                 if (p.alive && dist2(p.x, p.y, c.x, c.y) < 30) killPed(p, c.driver == 2)
         }
     }
 
-    function drive(c: Car, throttle: number, steer: number, dt: number) {
+    // grip / drift model: velocity splits into forward and sideways parts,
+    // tyres kill the sideways part (much less with the handbrake on)
+    function drive(c: Car, throttle: number, steer: number, hand: boolean, dt: number) {
         const max = c.driver == 3 ? COP_MAX : CAR_MAX
-        if (throttle > 0) c.spd += (c.spd < 0 ? 170 : 75) * dt
-        else if (throttle < 0) c.spd -= (c.spd > 0 ? 170 : 60) * dt
-        else c.spd -= OS.sgn(c.spd) * Math.min(Math.abs(c.spd), 45 * dt)
-        if (c.spd > max) c.spd = max
-        if (c.spd < -38) c.spd = -38
-        const grip = Math.min(1, Math.abs(c.spd) / 35)
-        c.ang += steer * 3.0 * grip * (c.spd < 0 ? -1 : 1) * dt
+        const ca = Math.cos(c.ang)
+        const sa = Math.sin(c.ang)
+        let vf = c.vx * ca + c.vy * sa
+        let vl = -c.vx * sa + c.vy * ca
+        if (throttle > 0) vf += (vf < 0 ? 190 : 85) * throttle * dt
+        else if (throttle < 0) vf += (vf > 0 ? 190 : 70) * throttle * dt
+        else vf -= OS.sgn(vf) * Math.min(Math.abs(vf), 40 * dt)
+        if (hand) vf -= OS.sgn(vf) * Math.min(Math.abs(vf), 75 * dt)
+        if (vf > max) vf = max
+        if (vf < -40) vf = -40
+        vl -= vl * Math.min(1, (hand ? 2.2 : 9) * dt)
+        const turn = Math.min(1, Math.abs(vf) / 30) * (hand ? 3.9 : 3.0)
+        c.ang += steer * turn * (vf < 0 ? -1 : 1) * dt
+        c.vx = ca * vf - sa * vl
+        c.vy = sa * vf + ca * vl
+        c.spd = vf
+        // tyre smoke while sliding
+        if (Math.abs(vl) > 22 && Math.random() < 0.5) burst(c.x - ca * 5, c.y - sa * 5, 1, 12, 8)
         moveCar(c, dt)
     }
 
@@ -506,7 +650,6 @@ namespace Heist {
             if (ahead > 0 && ahead < 14 && Math.abs(dx * DIRY[c.dir] - dy * DIRX[c.dir]) < 6) target = 0
         }
         c.spd += (target - c.spd) * Math.min(1, dt * 3)
-        // stuck behind a wreck or a parked car: give up and turn around
         if (c.spd < 2) c.stuckT += dt; else c.stuckT = 0
         if (c.stuckT > 2.5) { c.stuckT = 0; c.dir = (c.dir + 2) % 4; c.nextDir = -1 }
         const ox = c.x
@@ -518,18 +661,23 @@ namespace Heist {
         if (blocked(nx, ny, 3)) { c.dir = (c.dir + 2) % 4; return }
         c.x = nx
         c.y = ny
+        c.vx = DIRX[c.dir] * c.spd
+        c.vy = DIRY[c.dir] * c.spd
         if (DIRX[c.dir] != 0) c.y += (m * 64 + (c.dir == 0 ? 12 : 4) - c.y) * Math.min(1, dt * 4)
         else c.x += (k * 64 + (c.dir == 1 ? 4 : 12) - c.x) * Math.min(1, dt * 4)
         const inter = (c.x % 64) < 16 && (c.y % 64) < 16
         if (inter && !c.inInter) {
-            const opts: number[] = []
+            // pick a turn without allocating: straight counts twice
+            let pickN = 0
+            let choice = (c.dir + 2) % 4
             for (let d = 0; d < 4; d++) {
                 if (d == (c.dir + 2) % 4) continue
                 if ((d == 0 && k >= NK) || (d == 2 && k <= 0) || (d == 1 && m >= NK) || (d == 3 && m <= 0)) continue
-                opts.push(d)
-                if (d == c.dir) opts.push(d)            // going straight is twice as likely
+                const w = d == c.dir ? 2 : 1
+                pickN += w
+                if (Math.random() * pickN < w) choice = d
             }
-            c.nextDir = opts.length > 0 ? opts[randint(0, opts.length - 1)] : (c.dir + 2) % 4
+            c.nextDir = choice
         }
         c.inInter = inter
         if (c.nextDir >= 0 && c.nextDir != c.dir && inter) {
@@ -561,11 +709,11 @@ namespace Heist {
         const diff = angDiff(c.ang, want)
         let steer = Math.max(-1, Math.min(1, diff * 2))
         let throttle = Math.abs(diff) > 1.4 ? 0.3 : 1
-        if (!car && d2 < 30 * 30) throttle = -1          // brake next to a suspect on foot
+        if (!car && d2 < 30 * 30) throttle = -1
         if (Math.abs(c.spd) < 6 && throttle > 0) c.stuckT += dt; else c.stuckT = 0
         if (c.stuckT > 0.8) { c.revT = 0.6; c.stuckT = 0 }
         if (c.revT > 0) { c.revT -= dt; throttle = -1; steer = -steer }
-        drive(c, throttle, steer, dt)
+        drive(c, throttle, steer, false, dt)
         c.deployT -= dt
         if (!car && d2 < 40 * 40 && Math.abs(c.spd) < 25 && c.deployT <= 0 && heat >= 1) {
             c.deployT = 4
@@ -601,16 +749,16 @@ namespace Heist {
                     if (a.hp <= 0) explode(a)
                     if (b.hp <= 0) explode(b)
                 }
-                a.spd *= 0.5
-                b.spd *= 0.5
+                a.spd *= 0.5; a.vx *= 0.5; a.vy *= 0.5
+                b.spd *= 0.5; b.vx *= 0.5; b.vy *= 0.5
             }
         }
     }
 
     // ---------- guns ----------
-    function shoot(ox: number, oy: number, dx: number, dy: number) {
+    function ray(ox: number, oy: number, dx: number, dy: number, range: number, slot: number) {
         let wall = 0
-        while (wall < 110 && !solidAt(ox + dx * wall, oy + dy * wall)) wall += 3
+        while (wall < range && !solidAt(ox + dx * wall, oy + dy * wall)) wall += 3
         let bestD = wall
         let hitPed: Ped = null
         let hitCar: Car = null
@@ -632,19 +780,66 @@ namespace Heist {
             const perp = rx * dy - ry * dx
             if (perp * perp < 30) { bestD = along; hitCar = c; hitPed = null }
         }
-        trX = ox + dx * bestD
-        trY = oy + dy * bestD
-        tracerT = 0.05
-        music.pewPew.play()
+        trXs[slot] = ox + dx * bestD
+        trYs[slot] = oy + dy * bestD
         if (hitPed) killPed(hitPed, true)
         else if (hitCar) {
             hitCar.hp -= 15
-            burst(trX, trY, 3, 4, 25)
+            burst(trXs[slot], trYs[slot], 3, 4, 25)
             if (hitCar.driver == 3) addHeat(0.5)
             if (hitCar.hp <= 0) explode(hitCar)
-        } else burst(trX, trY, 2, 12, 20)
+        } else if (range > 20) burst(trXs[slot], trYs[slot], 2, 12, 20)
+    }
+
+    function attack(ox: number, oy: number, dx: number, dy: number) {
+        const w = weapon
+        if (w == 0) {
+            // punch: knock down whoever is right in front of you
+            for (const p of peds) {
+                if (!p.alive) continue
+                const rx = p.x - ox
+                const ry = p.y - oy
+                if (rx * rx + ry * ry < W_RANGE[0] * W_RANGE[0] && rx * dx + ry * dy > -1) { killPed(p, true); break }
+            }
+            OS.blip(160, 40)
+            fireCd = W_CD[0]
+            return
+        }
+        if (ammo[w] <= 0) {
+            say("OUT OF AMMO", 1)
+            weapon = 0
+            return
+        }
+        ammo[w]--
+        if (w == 3) {
+            const a0 = Math.atan2(dy, dx)
+            for (let k = 0; k < 5; k++) {
+                const a = a0 + (k - 2) * 0.1
+                ray(ox, oy, Math.cos(a), Math.sin(a), W_RANGE[3], k)
+            }
+            trN = 5
+            music.bigCrash.play()
+        } else {
+            const sp = w == 2 ? (Math.random() - 0.5) * 0.12 : 0
+            const a = Math.atan2(dy, dx) + sp
+            ray(ox, oy, Math.cos(a), Math.sin(a), W_RANGE[w], 0)
+            trN = 1
+            if (w == 2) OS.blip(200 + randint(0, 60), 25); else music.pewPew.play()
+        }
+        trX = ox; trY = oy
+        tracerT = 0.05
+        fireCd = W_CD[w]
         for (const p of peds) if (p.alive && !p.cop && dist2(p.x, p.y, ox, oy) < 90 * 90) p.flee = 3
         for (const c of cars) if (c.driver == 3 && dist2(c.x, c.y, ox, oy) < 110 * 110) addHeat(0.25)
+    }
+
+    function cycleWeapon() {
+        for (let k = 0; k < 4; k++) {
+            weapon = (weapon + 1) % 4
+            if (hasW(weapon) && (weapon == 0 || ammo[weapon] > 0)) break
+        }
+        say(W_NAME[weapon], 0.8)
+        OS.blip(700, 30)
     }
 
     // ---------- people ----------
@@ -655,16 +850,6 @@ namespace Heist {
         for (let i = peds.length - 1; i >= 0; i--) {
             const p = peds[i]
             if (!p.alive) {
-                if (p.deadT < 0) {           // cash drop
-                    if (!car && dist2(p.x, p.y, px, py) < 40) {
-                        money += p.shootT
-                        msg = "+$" + p.shootT
-                        msgT = 1
-                        OS.blip(1200, 40)
-                        peds.removeAt(i)
-                    }
-                    continue
-                }
                 p.deadT += dt
                 if (p.deadT > 12) peds.removeAt(i)
                 continue
@@ -687,7 +872,7 @@ namespace Heist {
                 p.shootT -= dt
                 if (d2 < 75 * 75 && p.shootT <= 0) {
                     p.shootT = 0.9 + Math.random() * 0.5
-                    trX = ppx; trY = ppy; tracerT = 0.05
+                    trX = p.x; trY = p.y; trXs[0] = ppx; trYs[0] = ppy; trN = 1; tracerT = 0.05
                     music.pewPew.play()
                     if (Math.random() < 0.45) hurtPlayer(car ? 4 : 6)
                 }
@@ -719,7 +904,52 @@ namespace Heist {
         if (near) seenT = 0
     }
 
+    function updatePicks(dt: number) {
+        for (let i = picks.length - 1; i >= 0; i--) {
+            const k = picks[i]
+            if (k.respawn > 0) { k.respawn -= dt; continue }
+            if (k.respawn < 0) { k.t -= dt; if (k.t <= 0) { picks.removeAt(i); continue } }
+            if (car && k.kind != 0) continue
+            const ppx = playerX()
+            const ppy = playerY()
+            if (dist2(k.x, k.y, ppx, ppy) > 49) continue
+            let taken = true
+            if (k.kind == 0) { money += k.v; say("+$" + k.v, 1); OS.blip(1200, 40) }
+            else if (k.kind <= 3) {
+                const w = k.kind
+                const first = !hasW(w)
+                owned |= 1 << w
+                ammo[w] = Math.min(W_MAXAMMO[w], ammo[w] + (w == 1 ? 24 : (w == 2 ? 60 : 10)))
+                if (first || weapon == 0) weapon = w
+                say(first ? "GOT " + W_NAME[w] + "!" : W_NAME[w] + " AMMO", 1.2)
+                music.baDing.play()
+            } else if (k.kind == 4) { if (armor < 100) { armor = 100; say("BODY ARMOR", 1); music.baDing.play() } else taken = false }
+            else if (k.kind == 5) { if (hp < 100) { hp = 100; say("HEALTH", 1); music.baDing.play() } else taken = false }
+            else {
+                taken = false
+                if (control.millis() - lastSaveT > 4000) {
+                    lastSaveT = control.millis()
+                    if (heat >= 1) say("LOSE THE COPS TO SAVE", 1.5)
+                    else { OS.saveLabel = "$" + money; OS.save(false) }
+                }
+            }
+            if (taken) {
+                if (k.respawn < 0) picks.removeAt(i)
+                else k.respawn = 60
+            }
+        }
+    }
+
     // ---------- main update ----------
+    function updateDayNight() {
+        const h = Math.idiv(gameMin, 60) % 24
+        const ph = h >= 20 || h < 5 ? 2 : (h >= 17 ? 1 : (h < 8 ? 3 : 0))
+        if (ph != palPhase) {
+            palPhase = ph
+            OS.palette(pals[ph])
+        }
+    }
+
     function update() {
         const dt = clock.tick(0.05)
         if (shake > 0) shake -= dt
@@ -734,6 +964,9 @@ namespace Heist {
             if (stateT <= 0) respawn()
             return
         }
+        gameMin += dt              // 1 real second = 1 game minute
+        if (gameMin >= 24 * 60) gameMin -= 24 * 60
+        updateDayNight()
 
         let ix = 0
         let iy = 0
@@ -742,38 +975,66 @@ namespace Heist {
         if (controller.up.isPressed()) iy -= 1
         if (controller.down.isPressed()) iy += 1
         fireCd -= dt
+        const bNow = controller.B.isPressed()
 
         if (car) {
-            drive(car, -iy, ix, dt)
+            let throttle = 0
+            let steer = 0
+            const hand = bNow && Math.abs(car.spd) > 18
+            if (direct) {
+                if (ix != 0 || iy != 0) {
+                    const want = Math.atan2(iy, ix)
+                    const diff = angDiff(car.ang, want)
+                    if (Math.abs(diff) > 2.3 && car.spd < 30) {
+                        // pressing the opposite way: reverse, keeping the tail pointed where you push
+                        throttle = -1
+                        steer = -Math.max(-1, Math.min(1, angDiff(car.ang, want + Math.PI) * 2.5))
+                    } else {
+                        throttle = Math.abs(diff) > 1.6 ? 0.35 : 1
+                        steer = Math.max(-1, Math.min(1, diff * 2.5))
+                    }
+                }
+            } else {
+                throttle = -iy
+                steer = ix
+            }
+            drive(car, throttle, steer, hand, dt)
             if (controller.A.isPressed() && fireCd <= 0) {
-                fireCd = 0.22
-                shoot(car.x + Math.cos(car.ang) * 7, car.y + Math.sin(car.ang) * 7, Math.cos(car.ang), Math.sin(car.ang))
+                if (weapon > 0 && ammo[weapon] > 0) attack(car.x + Math.cos(car.ang) * 7, car.y + Math.sin(car.ang) * 7, Math.cos(car.ang), Math.sin(car.ang))
+                else { fireCd = 1; say("NO GUN FOR A DRIVE-BY", 1) }
             }
         } else {
             if (ix != 0 || iy != 0) {
                 const inv = ix != 0 && iy != 0 ? 0.7071 : 1
                 fx = ix * inv
                 fy = iy * inv
-                const nx = px + fx * 42 * dt
-                const ny = py + fy * 42 * dt
+                const nx = px + fx * 44 * dt
+                const ny = py + fy * 44 * dt
                 if (!blocked(nx, py, 2)) px = nx
                 if (!blocked(px, ny, 2)) py = ny
                 walkT += dt
             }
-            if (controller.A.isPressed() && fireCd <= 0) {
-                fireCd = 0.28
-                shoot(px + fx * 4, py + fy * 4, fx, fy)
+            if (controller.A.isPressed() && fireCd <= 0) attack(px + fx * 4, py + fy * 4, fx, fy)
+            // B: tap = take the nearest car, hold = swap weapon
+            if (bNow) {
+                bHeld += dt
+                if (!bDone && bHeld > 0.35) { bDone = true; cycleWeapon() }
+            } else {
+                if (bHeld > 0 && !bDone) enterCar()
+                bHeld = 0
+                bDone = false
             }
         }
 
         for (const c of cars) {
             if (c.dead || c == car) continue
             if (c.driver == 1) civDrive(c, dt)
-            else if (c.driver == 3) { if (heat >= 1) copDrive(c, dt); else drive(c, 0, 0, dt) }
-            else drive(c, 0, 0, dt)
+            else if (c.driver == 3) { if (heat >= 1) copDrive(c, dt); else drive(c, 0, 0, false, dt) }
+            else drive(c, 0, 0, false, dt)
         }
         collideCars()
         updatePeds(dt)
+        updatePicks(dt)
 
         // wanted level: stars only drop while no officer can see you
         seenT += dt
@@ -789,12 +1050,12 @@ namespace Heist {
 
         // delivery mission
         if (car && dist2(car.x, car.y, goalX, goalY) < 14 * 14) {
-            if (heat >= 1) { if (msgT <= 0) { msg = "LOSE THE COPS FIRST!"; msgT = 1.5 } }
+            if (heat >= 1) { if (msgT <= 0) say("LOSE THE COPS FIRST!", 1.5) }
             else {
-                const pay = 150 + Math.floor(car.hp) * 3
+                deliveries++
+                const pay = 150 + Math.floor(car.hp) * 3 + deliveries * 25
                 money += pay
-                msg = "DELIVERED +$" + pay
-                msgT = 2
+                say("DELIVERED +$" + pay, 2)
                 music.powerUp.play()
                 const i = cars.indexOf(car)
                 if (i >= 0) cars.removeAt(i)
@@ -805,32 +1066,22 @@ namespace Heist {
         }
         if (car && car.dead) car = null
         if (msgT > 0) msgT -= dt
+        if (carNameT > 0) carNameT -= dt
         if (starFlash > 0) starFlash -= dt
         if (tracerT > 0) tracerT -= dt
         if (hurtT > 0) hurtT -= dt
 
-        // camera leads the car a little
+        // camera leads the car (more at speed, so you see traffic coming)
         let cx = playerX() - 80
-        let cy = playerY() - 64
-        if (car) { cx += Math.cos(car.ang) * car.spd * 0.35; cy += Math.sin(car.ang) * car.spd * 0.35 }
-        camX += (cx - camX) * Math.min(1, dt * 6)
-        camY += (cy - camY) * Math.min(1, dt * 6)
+        let cy = playerY() - 62
+        if (car) { cx += car.vx * 0.3; cy += car.vy * 0.25 }
+        camX += (cx - camX) * Math.min(1, dt * 5)
+        camY += (cy - camY) * Math.min(1, dt * 5)
         camX = Math.max(0, Math.min(WPX - 160, camX))
         camY = Math.max(0, Math.min(WPX - 120, camY))
     }
 
-    function onB() {
-        if (state != 0) return
-        if (car) {
-            if (Math.abs(car.spd) > 25) return
-            const offs = [-10, 10]
-            for (const o of offs) {
-                const ex = car.x + Math.cos(car.ang + Math.PI / 2) * o
-                const ey = car.y + Math.sin(car.ang + Math.PI / 2) * o
-                if (!blocked(ex, ey, 2)) { px = ex; py = ey; car.driver = 0; car.spd = 0; car = null; OS.blip(300, 40); return }
-            }
-            return
-        }
+    function enterCar() {
         let bestC: Car = null
         let bd = 14 * 14
         for (const c of cars) {
@@ -844,16 +1095,103 @@ namespace Heist {
             out.flee = 4
             peds.push(out)
             addHeat(bestC.driver == 3 ? 1.5 : 0.5)
-            msg = "CAR STOLEN"
-            msgT = 1
         }
         bestC.driver = 2
         bestC.nextDir = -1
+        bestC.vx = Math.cos(bestC.ang) * bestC.spd
+        bestC.vy = Math.sin(bestC.ang) * bestC.spd
         car = bestC
+        carName = CAR_NAMES[bestC.col]
+        carNameT = 2.5
         OS.blip(600, 50)
     }
 
+    function onB() {
+        if (state != 0 || !car) return
+        if (Math.abs(car.spd) > 18) return
+        const offs = [-10, 10]
+        for (const o of offs) {
+            const ex = car.x + Math.cos(car.ang + Math.PI / 2) * o
+            const ey = car.y + Math.sin(car.ang + Math.PI / 2) * o
+            if (!blocked(ex, ey, 2)) {
+                px = ex; py = ey; car.driver = 0; car.spd = 0; car.vx = 0; car.vy = 0; car = null
+                bHeld = 0; bDone = true
+                OS.blip(300, 40)
+                return
+            }
+        }
+    }
+
     // ---------- render ----------
+    function weaponIcon(t: Image, w: number, x: number, y: number) {
+        if (w == 0) { t.fillRect(x + 4, y + 5, 7, 6, 13); t.fillRect(x + 4, y + 5, 7, 1, 1); t.fillRect(x + 5, y + 11, 5, 2, 13) }
+        else if (w == 1) { t.fillRect(x + 2, y + 5, 11, 3, 12); t.fillRect(x + 9, y + 8, 3, 5, 11) }
+        else if (w == 2) { t.fillRect(x + 1, y + 5, 13, 3, 12); t.fillRect(x + 7, y + 8, 3, 5, 11); t.fillRect(x + 3, y + 8, 2, 3, 11) }
+        else { t.fillRect(x, y + 6, 14, 2, 12); t.fillRect(x + 9, y + 8, 5, 3, 14); t.fillRect(x + 4, y + 8, 3, 2, 11) }
+    }
+
+    let clkMin = -1
+    let clkStr = ""
+    let monVal = -1
+    let monStr = ""
+    function drawHud(t: Image) {
+        // Vice City corner: clock + weapon circle, health, armor, money, stars
+        const gm = Math.floor(gameMin)
+        if (gm != clkMin) {
+            clkMin = gm
+            const h = Math.idiv(gm, 60)
+            const mm = gm % 60
+            clkStr = (h < 10 ? "0" : "") + h + ":" + (mm < 10 ? "0" : "") + mm
+        }
+        OS.shadow(t, clkStr, 104, 3, 1, 15, image.font8)
+        t.fillCircle(147, 10, 10, 15)
+        t.drawCircle(147, 10, 10, 5)
+        weaponIcon(t, weapon, 140, 2)
+        if (weapon > 0) {
+            const a = "" + ammo[weapon]
+            t.print(a, 147 - a.length * 3, 14, 1, image.font5)
+        }
+        t.drawTransparentImage(heart, 104, 14)
+        OS.shadow(t, "" + hp, 113, 14, 13, 15, image.font5)
+        if (armor > 0) OS.shadow(t, "" + armor, 113, 21, 6, 15, image.font5)
+        if (money != monVal) {
+            monVal = money
+            let ms = "" + money
+            while (ms.length < 7) ms = "0" + ms
+            monStr = "$" + ms
+        }
+        OS.shadow(t, monStr, 108, 27, 7, 15, image.font8)
+        const stars = Math.floor(heat)
+        const blink = starFlash > 0 && Math.floor(starFlash * 8) % 2 == 0
+        for (let i = 0; i < 5; i++) t.drawTransparentImage(i < stars && !blink ? starOn : starOff, 117 + i * 8, 38)
+        // radar
+        if (radarOn) {
+            const rx = 3
+            const ry = 75
+            t.fillCircle(rx + 21, ry + 21, 22, 15)
+            t.drawTransparentImage(radar, rx, ry)
+            t.drawCircle(rx + 21, ry + 21, 22, 5)
+            t.print("N", rx + 19, ry - 6, 1, image.font5)
+            const f = Math.floor(control.millis() / 200) % 2
+            t.fillRect(rx + Math.floor(goalX / TS) - 1, ry + Math.floor(goalY / TS) - 1, 3, 3, f ? 13 : 1)
+            t.fillRect(rx + Math.floor(saveX / TS), ry + Math.floor(saveY / TS), 2, 2, 7)
+            for (const c of cars) if (c.driver == 3 && !c.dead) t.setPixel(rx + Math.floor(c.x / TS), ry + Math.floor(c.y / TS), f ? 2 : 6)
+            t.fillRect(rx + Math.floor(playerX() / TS) - 1, ry + Math.floor(playerY() / TS) - 1, 3, 3, 1)
+            t.setPixel(rx + Math.floor(playerX() / TS), ry + Math.floor(playerY() / TS), 4)
+        } else {
+            OS.bar(t, 2, 112, 42, 6, hp / 100, hp > 30 ? 13 : 2, 3, 15)
+        }
+        if (car) {
+            t.fillRect(118, 112, 40, 7, 15)
+            OS.bar(t, 119, 113, 14, 5, Math.max(0, car.hp) / (car.col == 5 ? 140 : 100), 12, 11, 15)
+            t.print(Math.floor(Math.abs(car.spd) * 1.5) + "", 136, 113, 1, image.font5)
+        }
+        if (carNameT > 0) {
+            const c = carNameT < 0.5 && Math.floor(carNameT * 10) % 2 == 0 ? 6 : 5
+            OS.shadow(t, carName, 156 - carName.length * 6, 101, c, 15, image.font5)
+        }
+    }
+
     function render(t: Image) {
         const sx = shake > 0 ? randint(-2, 2) : 0
         const cx = Math.floor(camX) + sx
@@ -864,103 +1202,146 @@ namespace Heist {
             for (let tx = tx0; tx <= tx0 + 20 && tx < MW; tx++)
                 t.drawImage(tileImgs[vis[ty * MW + tx]], tx * TS - cx, ty * TS - cy)
 
-        // garage marker
+        // garage marker (pink, pulsing)
         const gx = goalX - cx
         const gy = goalY - cy
         const pulse = Math.floor(control.millis() / 200) % 2
-        t.drawRect(gx - 7 - pulse, gy - 7 - pulse, 14 + pulse * 2, 14 + pulse * 2, 8)
-        t.drawRect(gx - 5, gy - 5, 10, 10, 9)
+        t.drawRect(gx - 7 - pulse, gy - 7 - pulse, 14 + pulse * 2, 14 + pulse * 2, 13)
+        t.drawRect(gx - 5, gy - 5, 10, 10, 1)
+
+        // pickups (bobbing)
+        const bob = Math.floor(control.millis() / 250) % 2
+        for (const k of picks) {
+            if (k.respawn > 0) continue
+            const x = Math.floor(k.x) - cx
+            const y = Math.floor(k.y) - cy
+            if (x < -8 || y < -8 || x > 168 || y > 128) continue
+            const im = pickImgs[k.kind]
+            if (k.kind != 0) t.fillRect(x - 4, y + 3, 8, 1, 15)
+            t.drawTransparentImage(im, x - (im.width >> 1), y - (im.height >> 1) - (k.kind != 0 ? bob : 0))
+        }
 
         for (const p of peds) {
             const x = Math.floor(p.x) - cx - 3
             const y = Math.floor(p.y) - cy - 3
             if (x < -8 || y < -8 || x > 160 || y > 120) continue
-            if (!p.alive) {
-                if (p.deadT < 0) t.drawTransparentImage(cashImg, x, y + 2)
-                else t.drawTransparentImage(deadImg, x, y + 1)
-            } else t.drawTransparentImage(pedImgs[p.col * 2 + (Math.floor(p.anim * 5) % 2)], x, y)
+            if (!p.alive) t.drawTransparentImage(deadImg, x, y + 1)
+            else t.drawTransparentImage(pedImgs[p.col * 2 + (Math.floor(p.anim * 5) % 2)], x, y)
         }
         for (const c of cars) {
             const x = Math.floor(c.x) - cx - 6
             const y = Math.floor(c.y) - cy - 6
             if (x < -12 || y < -12 || x > 160 || y > 120) continue
-            if (c.dead) { t.drawTransparentImage(wreckImg, x, y); continue }
+            if (c.dead) {
+                t.drawTransparentImage(wreckImg, x, y)
+                if (Math.random() < 0.3) t.setPixel(x + randint(3, 8), y + randint(0, 4), 11)
+                continue
+            }
             let k = Math.round(c.ang / (Math.PI / 8)) % 16
             if (k < 0) k += 16
+            t.drawTransparentImage(shadowImgs[k], x + 1, y + 2)
             t.drawTransparentImage(carImgs[c.col * 16 + k], x, y)
             if (c.driver == 3 && heat >= 1) {
                 const f = Math.floor(control.millis() / 120) % 2
-                t.setPixel(x + 5, y + 6, f == 0 ? 2 : 7)
-                t.setPixel(x + 6, y + 5, f == 0 ? 7 : 2)
+                t.setPixel(x + 5, y + 6, f == 0 ? 2 : 6)
+                t.setPixel(x + 6, y + 5, f == 0 ? 6 : 2)
+            }
+            if (c == car && pulse) {                    // your car is always marked
+                t.fillRect(x + 4, y - 4, 5, 1, 4)
+                t.fillRect(x + 5, y - 3, 3, 1, 4)
+                t.setPixel(x + 6, y - 2, 4)
+            }
+            if (palPhase == 2 && (c.driver == 1 || c == car)) {        // headlights at night
+                const hx = x + 6 + Math.round(Math.cos(c.ang) * 9)
+                const hy = y + 6 + Math.round(Math.sin(c.ang) * 9)
+                t.fillCircle(hx, hy, 2, 4)
             }
         }
         for (const p of parts) if (p.life > 0) t.setPixel(Math.floor(p.x) - cx, Math.floor(p.y) - cy, p.c)
         if (!car && state == 0) {
             const x = Math.floor(px) - cx
             const y = Math.floor(py) - cy
+            t.fillRect(x - 3, y + 3, 6, 1, 15)
             if (!(hurtT > 0 && Math.floor(hurtT * 30) % 2 == 0)) t.drawTransparentImage(pedImgs[12 + (Math.floor(walkT * 6) % 2)], x - 3, y - 3)
-            t.drawLine(x, y, x + Math.round(fx * 4), y + Math.round(fy * 4), 11)
+            // the gun you hold is drawn in your hand (none for fists)
+            if (weapon > 0) {
+                const len = weapon == 3 ? 6 : (weapon == 2 ? 5 : 4)
+                const gc = weapon == 3 ? 14 : 15
+                t.drawLine(x + Math.round(fx * 2), y + Math.round(fy * 2), x + Math.round(fx * len), y + Math.round(fy * len), gc)
+                if (weapon == 2) t.setPixel(x + Math.round(fx * 3 - fy), y + Math.round(fy * 3 + fx), 15)
+            } else t.fillRect(x + Math.round(fx * 3), y + Math.round(fy * 3), 2, 2, 13)
+            // player marker so you never lose yourself in a crowd
+            if (pulse) { t.setPixel(x, y - 6, 4); t.fillRect(x - 1, y - 8, 3, 1, 4) }
         }
         if (tracerT > 0) {
-            const ox = car ? car.x : px
-            const oy = car ? car.y : py
-            t.drawLine(Math.floor(ox) - cx, Math.floor(oy) - cy, Math.floor(trX) - cx, Math.floor(trY) - cy, 4)
-        }
-
-        // HUD
-        t.print("$" + money, 3, 3, 15, image.font5)
-        t.print("$" + money, 2, 2, 4, image.font5)
-        const stars = Math.floor(heat)
-        const blink = starFlash > 0 && Math.floor(starFlash * 8) % 2 == 0
-        for (let i = 0; i < 5; i++) t.drawTransparentImage(i < stars && !blink ? starOn : starOff, 120 + i * 8, 2)
-        t.fillRect(2, 112, 42, 6, 15)
-        t.fillRect(3, 113, Math.floor(40 * hp / 100), 4, hp > 30 ? 2 : (pulse ? 2 : 1))
-        if (car) {
-            t.fillRect(48, 112, 32, 6, 15)
-            t.fillRect(49, 113, Math.floor(30 * Math.max(0, car.hp) / (car.col == 5 ? 140 : 100)), 4, 12)
-            t.print(Math.floor(Math.abs(car.spd) * 1.5) + "KM/H", 116, 112, 1, image.font5)
+            for (let k = 0; k < trN; k++)
+                t.drawLine(Math.floor(trX) - cx, Math.floor(trY) - cy, Math.floor(trXs[k]) - cx, Math.floor(trYs[k]) - cy, 4)
         }
         // arrow to the garage when it is off screen
         if (gx < 0 || gy < 0 || gx > 160 || gy > 120) {
             const a = Math.atan2(gy - 60, gx - 80)
-            const ax = 80 + Math.cos(a) * 66
-            const ay = 60 + Math.sin(a) * 46
+            const ax = 80 + Math.cos(a) * 60
+            const ay = 60 + Math.sin(a) * 42
             const ux = Math.cos(a)
             const uy = Math.sin(a)
-            t.drawLine(ax, ay, ax - ux * 7 - uy * 4, ay - uy * 7 + ux * 4, 8)
-            t.drawLine(ax, ay, ax - ux * 7 + uy * 4, ay - uy * 7 - ux * 4, 8)
-            t.drawLine(ax - ux * 7 - uy * 4, ay - uy * 7 + ux * 4, ax - ux * 7 + uy * 4, ay - uy * 7 - ux * 4, 8)
+            t.drawLine(ax, ay, ax - ux * 7 - uy * 4, ay - uy * 7 + ux * 4, 13)
+            t.drawLine(ax, ay, ax - ux * 7 + uy * 4, ay - uy * 7 - ux * 4, 13)
+            t.drawLine(ax - ux * 7 - uy * 4, ay - uy * 7 + ux * 4, ax - ux * 7 + uy * 4, ay - uy * 7 - ux * 4, 13)
         }
-        if (msgT > 0) OS.center(t, msg, 12, 1, image.font5)
+        drawHud(t)
+        if (msgT > 0) OS.shadow(t, msg, 80 - msg.length * 3, 52, 5, 15, image.font5)
         else if (!car && state == 0) {
-            for (const c of cars) if (!c.dead && dist2(c.x, c.y, px, py) < 196) { OS.center(t, "B: TAKE CAR", 12, 4, image.font5); break }
+            for (const c of cars) if (!c.dead && dist2(c.x, c.y, px, py) < 196) { OS.shadow(t, "TAP B: TAKE CAR", 35, 52, 4, 15, image.font5); break }
         }
         if (state != 0) {
-            t.fillRect(0, 48, 160, 24, 15)
-            OS.center(t, state == 1 ? "WASTED" : "BUSTED", 52, state == 1 ? 2 : 7, image.font8)
-            OS.center(t, "BEST $" + best, 63, 1, image.font5)
+            t.fillRect(0, 46, 160, 28, 15)
+            OS.center(t, state == 1 ? "WASTED" : "BUSTED", 50, state == 1 ? 2 : 6, image.font8)
+            OS.center(t, state == 1 ? "HOSPITAL FEE 15%" : "GUNS TAKEN, BRIBE 30%", 62, 1, image.font5)
         }
     }
 
     export function start() {
-        image.setPalette(PAL)
+        OS.palette(PAL)
+        OS.noCombo()
         scene.setBackgroundColor(15)
         buildArt()
+        const st = OS.loadState()
+        seed = st ? st[0] : randint(1, 99999)
         buildCity()
-        px = spawnX
-        py = spawnY
+        placePickups()
+        if (st && st.length >= 11) {
+            money = st[1]; hp = st[2]; armor = st[3]; owned = st[4]
+            ammo = [0, st[5], st[6], st[7]]
+            deliveries = st[8]; gameMin = st[9]; weapon = st[10]
+        }
+        px = saveX + 10
+        py = saveY + 6
         camX = px - 80
         camY = py - 64
         best = OS.hiScore(6)
+        direct = !(settings.exists("gh_st") && settings.readNumber("gh_st") == 1)
+        radarOn = !(settings.exists("gh_rd") && settings.readNumber("gh_rd") == 1)
+        OS.option(function () { return direct ? "STEER: DIRECT" : "STEER: TANK" }, function () {
+            direct = !direct
+            settings.writeNumber("gh_st", direct ? 0 : 1)
+        })
+        OS.option(function () { return radarOn ? "RADAR: ON" : "RADAR: OFF" }, function () {
+            radarOn = !radarOn
+            settings.writeNumber("gh_rd", radarOn ? 0 : 1)
+        })
+        OS.onSave(function () {
+            if (heat >= 1) return null
+            OS.saveLabel = "$" + money
+            return stateArr()
+        })
         newGoal()
-        msg = "STEAL A CAR, DRIVE IT TO THE GARAGE"
-        msgT = 4
+        say(st ? "WELCOME BACK" : "STEAL A CAR > PINK GARAGE", 4)
         for (let i = 0; i < 6; i++) {
             const c = laneSpot(30, 200)
             if (c) { c.col = randint(0, 4); cars.push(c) }
         }
-        // a parked car right by the start so the first theft is easy
-        cars.push(new Car(spawnX, 23 * TS + 4, 2, 1, 0))     // on the sidewalk below the park
+        cars.push(new Car(spawnX, 23 * TS + 4, 2, 1, 0))     // a parked car by the start
+        updateDayNight()
         clock = new OS.Clock()
         controller.B.onEvent(ControllerButtonEvent.Pressed, onB)
         game.onUpdate(update)
@@ -969,17 +1350,19 @@ namespace Heist {
 
     export function icon(): Image {
         const m = image.create(24, 24)
-        m.fill(15)
-        m.fillRect(0, 9, 24, 7, 15)
-        m.fillRect(0, 8, 24, 1, 13); m.fillRect(0, 16, 24, 1, 13)
-        for (let x = 1; x < 24; x += 5) m.fillRect(x, 12, 3, 1, 5)
-        m.fillRect(3, 1, 7, 6, 14); m.fillRect(14, 18, 8, 5, 14)
-        m.fillRect(9, 10, 10, 5, 8); m.fillRect(12, 11, 4, 3, 15)
-        m.setPixel(18, 10, 5); m.setPixel(18, 14, 5)
-        m.fillRect(2, 18, 2, 2, 5); m.fillRect(5, 18, 2, 2, 5); m.fillRect(8, 18, 2, 2, 11)
-        m.fillRect(14, 2, 3, 3, 5); m.fillRect(19, 2, 3, 3, 5)
+        m.fill(3)
+        m.fillRect(0, 0, 24, 6, 10)
+        m.fillRect(0, 6, 24, 6, 4)
+        m.fillRect(0, 12, 24, 12, 3)
+        m.fillCircle(12, 13, 6, 5)
+        m.fillRect(0, 17, 24, 7, 15)
+        m.fillRect(3, 4, 1, 14, 14); m.fillRect(1, 3, 5, 2, 7); m.fillRect(0, 4, 2, 1, 7); m.fillRect(5, 4, 2, 1, 7)
+        m.fillRect(9, 18, 10, 4, 3); m.fillRect(11, 17, 6, 2, 3); m.fillRect(12, 18, 4, 1, 9)
+        m.setPixel(18, 19, 5); m.setPixel(9, 19, 2)
+        m.fillRect(17, 2, 2, 2, 1); m.fillRect(20, 3, 2, 2, 1)
         return m
     }
 
-    OS.register(6, "CITY HEIST", "Open-world crime", "CRIME", start, icon)
+    OS.register(6, "CITY HEIST", "Vice-style open world", "CRIME", start, icon,
+        "D-PAD=WALK / DRIVE;CAR=STEERS TO D-PAD;OPPOSITE=REVERSE;A=SHOOT / PUNCH;TAP B=ENTER CAR;B (SLOW)=EXIT CAR;HOLD B=SWAP WEAPON;DRIVE+B=HANDBRAKE;GARAGE=DELIVER CAR;STARS=LOSE THE COPS;CASSETTE=SAVE GAME;MENU=STEER, RADAR")
 }

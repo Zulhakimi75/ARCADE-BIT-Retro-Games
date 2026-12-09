@@ -4,7 +4,8 @@
 //   Left/Right run, B jump (Down+B drops through bridges)
 //   A shoot (hold to keep firing), aim with the D-pad:
 //   Up = up, Up+side = diagonal, Down = go prone (diagonal down in the air)
-//   Shoot the flying pods for weapons: M machine gun, S spread shot.
+//   Shoot the flying pods for weapons: M machine gun, S spread shot,
+//   L laser (pierces). Every stage has its own time of day.
 //   One hit costs a life. Destroy the fortress core to clear the stage.
 //
 //  Tech: fixed pools for bullets/enemies/explosions (no allocation in
@@ -48,6 +49,21 @@ namespace Iron {
     let tiles: Buffer = null
     let tileImg: Image[] = []
     let farImg: Image = null
+    let midImg: Image = null
+    let pR: Image[] = []          // player: stand, run1, run2, run3 (facing right)
+    let pL: Image[] = []
+    let proneR: Image = null
+    let proneL: Image = null
+    let ball: Image[] = []
+    let e1R: Image[] = []         // runner frames
+    let e1L: Image[] = []
+    let e2R: Image = null         // rifleman
+    let e2L: Image = null
+    let turretImg: Image = null
+    let podImg: Image[] = []
+    let capImg: Image = null
+    let coreImg: Image = null
+    let medal: Image = null
     let ens: En[] = []
     let clock: OS.Clock = null
     // bullet pools (struct of arrays: no objects created while playing)
@@ -56,6 +72,7 @@ namespace Iron {
     const bvx: number[] = []
     const bvy: number[] = []
     const bl: number[] = []
+    const bk: number[] = []          // 0 normal, 1 laser (pierces)
     const ex: number[] = []
     const ey: number[] = []
     const evx: number[] = []
@@ -84,6 +101,8 @@ namespace Iron {
     let runT = 0
     let spin = 0
     let dropT = 0
+    let muzzleT = 0
+    let waveT = 0
     // game
     let camX = 0
     let stage = 1
@@ -98,6 +117,7 @@ namespace Iron {
     let best = 0
     let isNew = false
     let seed = 1
+    let stageScore = 0
 
     function rnd(): number {
         seed = (seed * 1103515245 + 12345) & 0x7fffffff
@@ -106,21 +126,131 @@ namespace Iron {
     function rint(a: number, b: number): number { return a + Math.floor(rnd() * (b - a + 1)) }
 
     // ---------- art ----------
+    // soldier template: f hair, 6 face/arms, 2 bandana, 8 torso, 7 pants, b boots
+    const UPPER = [
+        "...fff....",
+        "..ff666...",
+        "..222266..",
+        "...6666...",
+        "...666....",
+        "..8888....",
+        ".888886...",
+        ".68.886...",
+        ".6..888...",
+        "....777..."]
+    function soldier(legs: string[], map: Buffer): Image {
+        const im = OS.pic(UPPER.concat(legs))
+        im.mapRect(0, 0, im.width, im.height, map)
+        return im
+    }
+    function cmap(torso: number, pants: number, band: number): Buffer {
+        const m = control.createBuffer(16)
+        for (let i = 0; i < 16; i++) m[i] = i
+        m[8] = torso; m[7] = pants; m[2] = band
+        return m
+    }
+
     function buildArt() {
         tileImg = [null,
-            OS.pic(["88888888", "89888898", "a8aa8a8a", "aaaaaaaa", "abaaaaba", "aaaaaaaa", "aaabaaaa", "aaaaaaba"]),
-            OS.pic(["aaaaaaaa", "abaaaaba", "aaaaaaaa", "aaabaaaa", "aaaaaaaa", "baaaaaab", "aaaaaaaa", "aaabaaaa"]),
-            OS.pic(["cccccccc", "dcdddcdd", "d..d..d.", "........", "........", "........", "........", "........"]),
-            OS.pic(["cccccccc", "c1dddddd", "cdcccccd", "cdcddccd", "cdcddccd", "cdcccccd", "cddddddd", "dddddddd"])
+            OS.pic(["88988898", "89898989", "a9aa8a9a", "aaaaaaaa", "abaaaaba", "aaaaaaaa", "aaabaaaa", "aaaaaaba"]),
+            OS.pic(["aaaaaaaa", "abaaaaba", "aaaabaaa", "abaaaaaa", "aaaaaaaa", "baaaabab", "aaaaaaaa", "aabaaaaa"]),
+            OS.pic(["cccccccc", "1c1c1c1c", "dcdddcdd", "d..d..d.", "d..d..d.", "........", "........", "........"]),
+            OS.pic(["cccccccc", "c1dddddd", "cdcccccd", "cdc12ccd", "cdcddccd", "cdcccccd", "cddddddd", "dddddddd"])
         ]
+        // far mountains and a closer jungle layer (palms)
         farImg = image.create(160, 50)
         for (let i = 0; i < 160; i++) {
             const a = i * 6.2832 / 160
             const h = Math.floor(28 + 8 * Math.sin(a * 3) + 6 * Math.sin(a * 7 + 1) + 3 * Math.sin(a * 13))
-            farImg.fillRect(i, 50 - h, 1, h, 9)
-            if (i % 23 == 5) { farImg.fillRect(i, 50 - h - 10, 1, 10, 11); farImg.fillCircle(i, 50 - h - 11, 4, 9) }
+            farImg.fillRect(i, 50 - h, 1, h, 13)
+            farImg.setPixel(i, 50 - h, 12)
         }
-        for (let i = 0; i < NB; i++) { bx.push(0); by.push(0); bvx.push(0); bvy.push(0); bl.push(0) }
+        midImg = image.create(160, 44)
+        for (let i = 0; i < 160; i++) {
+            const h = Math.floor(10 + 4 * Math.sin(i * 0.21) + 3 * Math.sin(i * 0.57 + 2))
+            midImg.fillRect(i, 44 - h, 1, h, 9)
+        }
+        for (let k = 0; k < 6; k++) {
+            const x = 12 + k * 27
+            const top = 6 + (k * 7) % 9
+            midImg.drawLine(x, 44, x + 2, top, 11)
+            midImg.drawLine(x + 1, 44, x + 3, top, 11)
+            for (let f = 0; f < 5; f++) {
+                const a = -2.6 + f * 1.05
+                midImg.drawLine(x + 3, top, x + 3 + Math.floor(Math.cos(a) * 9), top + Math.floor(Math.sin(a) * 5) + 3, 8)
+                midImg.drawLine(x + 3, top + 1, x + 3 + Math.floor(Math.cos(a) * 8), top + Math.floor(Math.sin(a) * 5) + 4, 9)
+            }
+        }
+        const pm = cmap(6, 7, 2)
+        const legStand = ["...7777...", "...77.77..", "...77..77.", "...77..77.", "...bb..bb.", "..bbb..bbb"]
+        const legRun1 = ["...7777...", "..777.77..", ".77....77.", "77.....77.", "bb.....bb.", "b.......bb"]
+        const legRun2 = ["...7777...", "...7777...", "...777....", "...77.7...", "...bb.b...", "..bbb.bb.."]
+        const legRun3 = ["...7777...", "...77777..", "..77...77.", "..77....7b", ".bb.....bb", ".bb......."]
+        pR = [soldier(legStand, pm), soldier(legRun1, pm), soldier(legRun2, pm), soldier(legRun3, pm)]
+        pL = []
+        for (const im of pR) pL.push(OS.flipped(im))
+        proneR = OS.pic([
+            "...........fff..",
+            "bbb777788866266.",
+            "bbb777788866222."])
+        proneL = OS.flipped(proneR)
+        const b0 = OS.pic([
+            "...bbb....",
+            "..b777f...",
+            ".b77f666..",
+            ".778866...",
+            "b78888866.",
+            "b7888886..",
+            ".7888866..",
+            "..2286....",
+            "...666....",
+            ".........."])
+        ball = [b0, OS.flipped(b0)]
+        const b2 = b0.clone(); b2.flipX(); b2.flipY(); ball.push(b2)
+        const b3 = b0.clone(); b3.flipY(); ball.push(b3)
+        const rm = cmap(13, 12, 13)
+        e1R = [soldier(legRun1, rm), soldier(legRun3, rm)]
+        e1L = [OS.flipped(e1R[0]), OS.flipped(e1R[1])]
+        e2R = soldier(legStand, cmap(10, 11, 3))
+        e2L = OS.flipped(e2R)
+        turretImg = OS.pic([
+            "...dddddddd...",
+            "..dccccccccd..",
+            ".dcc1cccc1ccd.",
+            "dcccccccccccd.",
+            "dcdddddddddcd.",
+            "dcd2d2d2d2dcd.",
+            "dcddddddddddd.",
+            "ddddddddddddd."])
+        podImg = [OS.pic([
+            "1..........1",
+            "11.cccccc.11",
+            ".1cc4cc4cc1.",
+            "..cccccccc..",
+            "...dddddd...",
+            "....d22d...."]), OS.pic([
+            "............",
+            "...cccccc...",
+            "11cc4cc4cc11",
+            "11cccccccc11",
+            "...dddddd...",
+            "....d22d...."])]
+        capImg = OS.pic([
+            "4.........4",
+            "44.22222.44",
+            ".44244424..",
+            "..4222224..",
+            "...22222...",
+            "....222...."])
+        coreImg = image.create(16, 22)
+        coreImg.fill(13)
+        coreImg.drawRect(0, 0, 16, 22, 12)
+        coreImg.fillRect(2, 2, 12, 1, 12)
+        coreImg.fillRect(2, 19, 12, 1, 15)
+        for (let k = 0; k < 4; k++) { coreImg.setPixel(2 + k * 4, 4, 1); coreImg.setPixel(2 + k * 4, 17, 1) }
+        coreImg.fillCircle(8, 11, 6, 15)
+        medal = OS.pic([".77.", "7447", ".44.", ".44.", ".1.."])
+        for (let i = 0; i < NB; i++) { bx.push(0); by.push(0); bvx.push(0); bvy.push(0); bl.push(0); bk.push(0) }
         for (let i = 0; i < NEB; i++) { ex.push(0); ey.push(0); evx.push(0); evy.push(0); el.push(0) }
         for (let i = 0; i < NX; i++) { xx.push(0); xy.push(0); xt.push(0); xr.push(0) }
     }
@@ -204,9 +334,10 @@ namespace Iron {
     }
 
     // ---------- pools ----------
-    function fire(x: number, y: number, dx: number, dy: number) {
+    function fire(x: number, y: number, dx: number, dy: number, kind: number) {
         for (let i = 0; i < NB; i++) if (bl[i] <= 0) {
-            bx[i] = x; by[i] = y; bvx[i] = dx * 190; bvy[i] = dy * 190; bl[i] = 0.9
+            const sp = kind == 1 ? 260 : 190
+            bx[i] = x; by[i] = y; bvx[i] = dx * sp; bvy[i] = dy * sp; bl[i] = 0.9; bk[i] = kind
             return
         }
     }
@@ -302,22 +433,27 @@ namespace Iron {
         if (controller.A.isPressed() && fireCd <= 0) {
             let count = 0
             for (let i = 0; i < NB; i++) if (bl[i] > 0) count++
-            const maxB = weapon == 1 ? 10 : (weapon == 2 ? 15 : 4)
+            const maxB = weapon == 1 ? 10 : (weapon == 2 ? 15 : (weapon == 3 ? 5 : 4))
             if (count < maxB) {
                 const gx = px + aimX * 8
                 const gy = (prone ? py - 3 : py - 9) + aimY * 7
                 if (weapon == 2) {
                     const a = Math.atan2(aimY, aimX)
-                    for (let k = -2; k <= 2; k++) fire(gx, gy, Math.cos(a + k * 0.18), Math.sin(a + k * 0.18))
+                    for (let k = -2; k <= 2; k++) fire(gx, gy, Math.cos(a + k * 0.18), Math.sin(a + k * 0.18), 0)
                     fireCd = 0.26
+                } else if (weapon == 3) {
+                    fire(gx, gy, aimX, aimY, 1)
+                    fireCd = 0.22
                 } else {
-                    fire(gx, gy, aimX, aimY)
+                    fire(gx, gy, aimX, aimY, 0)
                     fireCd = weapon == 1 ? 0.08 : 0.16
                 }
-                OS.blip(weapon == 2 ? 330 : 900, 15)
+                muzzleT = 0.05
+                OS.blip(weapon == 2 ? 330 : (weapon == 3 ? 1500 : 900), 15)
             }
         }
         if (inv > 0) inv -= dt
+        if (muzzleT > 0) muzzleT -= dt
     }
 
     function onJump() {
@@ -349,7 +485,7 @@ namespace Iron {
         else if (e.kind == E_POD) {
             addScore(300)
             const p = new En(E_PICK, e.x, e.y)
-            p.sub = Math.random() < 0.5 ? 1 : 2
+            p.sub = randint(1, 3)
             p.vy = -120
             p.awake = true
             ens.push(p)
@@ -475,6 +611,11 @@ namespace Iron {
                 const hh = box % 100
                 const cy = e.kind == E_TURRET || e.kind == E_GUN || e.kind == E_CORE || e.kind == E_POD ? e.y + hh : e.y   // top-anchored kinds
                 if (Math.abs(bx[i] - e.x) < hw && by[i] < cy && by[i] > cy - hh) {
+                    if (bk[i] == 1) {
+                        if (e.flash <= 0) hitEnemy(e, 2)       // laser: pierces, hits each target once per pass
+                        if (e.kind == E_CORE || e.kind == E_GUN) { bl[i] = 0; break }
+                        continue
+                    }
                     bl[i] = 0
                     hitEnemy(e, 1)
                     break
@@ -509,35 +650,60 @@ namespace Iron {
                 addScore(3000)
                 stage++
                 generate()
+                stageScore = score
                 camX = 0
                 px = 24; py = 40; vx = 0; vy = 0; inv = 1.5
                 for (let i = 0; i < NEB; i++) el[i] = 0
                 for (let i = 0; i < NB; i++) bl[i] = 0
                 spawnT = 2; podT = 5
+                applyTheme()
+                OS.saveLabel = "STAGE " + stage
+                OS.save(true)
             }
         }
+        waveT += dt
     }
 
     // ---------- drawing ----------
-    function drawSoldier(t: Image, x: number, y: number, f: number, legs: number, uniform: number, skin: number, head: number, flash: boolean) {
-        const c = flash ? 1 : uniform
-        t.fillRect(x - 2, y - 12, 4, 6, c)                      // torso
-        t.fillRect(x - 2, y - 15, 4, 3, flash ? 1 : skin)        // face
-        t.fillRect(x - 2, y - 16, 4, 2, head)                    // helmet / bandana
-        if (legs == 0) { t.fillRect(x - 2, y - 6, 2, 6, c); t.fillRect(x, y - 6, 2, 6, c) }
-        else if (legs == 1) { t.fillRect(x - 3, y - 6, 2, 6, c); t.fillRect(x + 1, y - 6, 2, 5, c) }
-        else { t.fillRect(x - 1, y - 6, 2, 6, c); t.fillRect(x - 3, y - 3, 2, 3, c) }
+    // sky bands per stage theme: dusk, night, day
+    const SKY = hex`0e0305050f0f0e0e07070c0c`
+    function applyTheme() { }
+
+    function drawWater(t: Image, cx: number) {
+        // pits are flooded: animated water where the bottom row is empty
+        const tx0 = cx >> 3
+        const ox = cx & 7
+        for (let tx = 0; tx <= 20; tx++) {
+            const wx = tx0 + tx
+            if (wx >= LW) break
+            if (tiles[(LH - 1) * LW + wx] != 0) continue
+            const x = tx * TS - ox
+            t.fillRect(x, 112, TS, 8, 7)
+            const ph = Math.floor(waveT * 6 + wx * 3) % 8
+            t.setPixel(x + ph, 112, 1)
+            t.setPixel(x + (ph + 4) % 8, 114, 12)
+        }
     }
 
     function render(t: Image) {
         const cx = Math.floor(camX)
-        t.fillRect(0, 0, 160, 30, 14)
-        t.fillRect(0, 30, 160, 20, 3)
-        t.fillRect(0, 50, 160, 20, 5)
-        const f = Math.floor(cx * 0.3) % 160
-        t.drawTransparentImage(farImg, -f, 40)
-        t.drawTransparentImage(farImg, 160 - f, 40)
-        t.fillRect(0, 90, 160, 30, 9)
+        const th = ((stage - 1) % 3) * 4
+        t.fillRect(0, 0, 160, 24, SKY[th])
+        t.fillRect(0, 24, 160, 14, SKY[th + 1])
+        t.fillRect(0, 38, 160, 14, SKY[th + 2])
+        t.fillRect(0, 52, 160, 42, SKY[th + 3])
+        if (th == 0) t.fillCircle(120, 36, 9, 4)
+        else if (th == 4) { t.fillCircle(126, 16, 6, 1); t.fillCircle(129, 14, 5, SKY[th]) }
+        else t.fillCircle(30, 14, 7, 4)
+        if (th == 4) for (let k = 0; k < 14; k++) t.setPixel((k * 37 + 11) % 160, (k * 23) % 40, 12)
+        const f = Math.floor(cx * 0.2) % 160
+        t.drawTransparentImage(farImg, -f, 34)
+        t.drawTransparentImage(farImg, 160 - f, 34)
+        const m = Math.floor(cx * 0.5) % 160
+        t.drawTransparentImage(midImg, -m, 50)
+        t.drawTransparentImage(midImg, 160 - m, 50)
+        t.fillRect(0, 94, 160, 26, 9)
+        drawWater(t, cx)
         const tx0 = cx >> 3
         const ox = cx & 7
         for (let tx = 0; tx <= 20; tx++) {
@@ -548,6 +714,14 @@ namespace Iron {
                 if (id) t.drawTransparentImage(tileImg[id], tx * TS - ox, ty * TS)
             }
         }
+        // fortress lights
+        if (bossX - cx < 170) {
+            const bxs = bossX - cx
+            for (let k = 0; k < 5; k++) {
+                const on = Math.floor(waveT * 3 + k) % 3 == 0
+                t.fillRect(bxs + 10 + (k % 2) * 16, 10 + k * 16, 4, 3, on ? 2 : 3)
+            }
+        }
         // enemies
         for (const e of ens) {
             if (!e.awake) continue
@@ -555,29 +729,36 @@ namespace Iron {
             const y = Math.floor(e.y)
             if (x < -20 || x > 180) continue
             const fl = e.flash > 0
-            if (e.kind == E_RUNNER) drawSoldier(t, x, y, OS.sgn(e.vx), 1 + Math.floor(e.t * 8) % 2, 10, 6, 11, fl)
-            else if (e.kind == E_RIFLE) {
-                drawSoldier(t, x, y, e.face, 0, 13, 6, 3, fl)
-                t.fillRect(e.face > 0 ? x + 2 : x - 7, y - 10, 5, 1, 15)
+            if (e.kind == E_RUNNER) {
+                const fr = Math.floor(e.t * 8) % 2
+                const im = e.vx > 0 ? e1R[fr] : e1L[fr]
+                if (fl) t.fillRect(x - 3, y - 16, 6, 16, 1); else t.drawTransparentImage(im, x - 5, y - 16)
+            } else if (e.kind == E_RIFLE) {
+                if (fl) t.fillRect(x - 3, y - 16, 6, 16, 1)
+                else t.drawTransparentImage(e.face > 0 ? e2R : e2L, x - 5, y - 16)
+                const gx = e.face > 0 ? x + 2 : x - 9
+                t.fillRect(gx, y - 10, 7, 2, 13)
+                t.fillRect(gx + (e.face > 0 ? 5 : 0), y - 11, 2, 1, 15)
             } else if (e.kind == E_TURRET || e.kind == E_GUN) {
-                t.fillRect(x - 6, y, 12, 9, fl ? 1 : 13)
-                t.fillCircle(x, y + 4, 4, fl ? 1 : 12)
-                t.drawLine(x, y + 4, x + Math.round(Math.cos(e.sub) * 9), y + 4 + Math.round(Math.sin(e.sub) * 9), 15)
-                t.setPixel(x, y + 4, 2)
+                if (fl) t.fillRect(x - 7, y, 14, 8, 1); else t.drawTransparentImage(turretImg, x - 7, y)
+                const ax = Math.round(Math.cos(e.sub) * 9)
+                const ay = Math.round(Math.sin(e.sub) * 9)
+                t.drawLine(x, y + 3, x + ax, y + 3 + ay, 15)
+                t.drawLine(x + 1, y + 3, x + 1 + ax, y + 3 + ay, 13)
+                t.fillCircle(x, y + 3, 2, fl ? 1 : 12)
+                t.setPixel(x, y + 3, 2)
             } else if (e.kind == E_CORE) {
-                t.fillRect(x - 7, y, 14, 18, 13)
+                t.drawTransparentImage(coreImg, x - 8, y - 2)
                 const pulse = Math.floor(e.t * 6) % 2
                 t.fillCircle(x, y + 9, 5, fl ? 1 : (pulse ? 2 : 3))
                 t.fillCircle(x, y + 9, 2, 4)
+                t.setPixel(x - 1, y + 8, 1)
             } else if (e.kind == E_POD) {
-                t.fillRect(x - 5, y + 2, 10, 5, 12)
-                t.fillRect(x - 7, y + 3, 2, 3, 1); t.fillRect(x + 5, y + 3, 2, 3, 1)
-                t.setPixel(x, y + 4, Math.floor(e.t * 8) % 2 ? 2 : 4)
+                t.drawTransparentImage(podImg[Math.floor(e.t * 8) % 2], x - 6, y + 1)
             } else if (e.kind == E_PICK) {
                 if (Math.floor(e.t * 6) % 2 == 0 || e.vy == 0) {
-                    t.fillRect(x - 4, y - 8, 9, 8, 15)
-                    t.drawRect(x - 4, y - 8, 9, 8, 4)
-                    t.print(e.sub == 1 ? "M" : "S", x - 2, y - 7, 4, image.font5)
+                    t.drawTransparentImage(capImg, x - 5, y - 9)
+                    t.print(e.sub == 1 ? "M" : (e.sub == 2 ? "S" : "L"), x - 2, y - 8, 1, image.font5)
                 }
             }
         }
@@ -586,47 +767,70 @@ namespace Iron {
             const x = Math.floor(px) - cx
             const y = Math.floor(py)
             if (dead) {
-                t.fillRect(x - 6, y - 4, 12, 4, 7); t.fillRect(x - 8, y - 5, 3, 3, 6)
+                t.drawTransparentImage(face > 0 ? proneL : proneR, x - 8, y - 4)
             } else if (prone) {
-                t.fillRect(x - 6, y - 3, 8, 3, 7); t.fillRect(x + 2 * face - 1, y - 4, 4, 3, 6)
-                t.fillRect(x + (face > 0 ? 3 : -4) - 1, y - 5, 4, 1, 2)
-                t.fillRect(face > 0 ? x + 5 : x - 10, y - 3, 6, 1, 13)
+                t.drawTransparentImage(face > 0 ? proneR : proneL, x - 8, y - 4)
+                const gx = face > 0 ? x + 6 : x - 13
+                t.fillRect(gx, y - 3, 7, 2, 13)
+                if (muzzleT > 0) t.fillCircle(face > 0 ? gx + 8 : gx - 1, y - 3, 2, 4)
             } else if (!onGround) {
-                const a = spin
-                t.fillCircle(x, y - 7, 4, 7)
-                t.setPixel(x + Math.round(Math.cos(a) * 3), y - 7 + Math.round(Math.sin(a) * 3), 6)
-                t.setPixel(x - Math.round(Math.cos(a) * 3), y - 7 - Math.round(Math.sin(a) * 3), 2)
+                t.drawTransparentImage(ball[Math.floor(spin) % 4], x - 5, y - 12)
             } else {
-                const legs = Math.abs(vx) > 1 ? 1 + Math.floor(runT * 9) % 2 : 0
-                drawSoldier(t, x, y, face, legs, 7, 6, 2, false)
-                t.fillRect(x - 2, y - 12, 4, 4, 6)                          // bare arms/chest
-                const gx = x + Math.round(aimX * 3)
-                const gy = y - 10 + Math.round(aimY * 3)
-                t.drawLine(gx, gy, gx + Math.round(aimX * 6), gy + Math.round(aimY * 6), 13)
+                const fr = Math.abs(vx) > 1 ? 1 + Math.floor(runT * 10) % 3 : 0
+                t.drawTransparentImage(face > 0 ? pR[fr] : pL[fr], x - 5, y - 16)
+                // rifle follows the aim
+                const sx = x + face
+                const sy = y - 9
+                const ex2 = sx + Math.round(aimX * 9)
+                const ey2 = sy + Math.round(aimY * 9)
+                t.drawLine(sx, sy, ex2, ey2, 13)
+                t.drawLine(sx, sy + 1, ex2, ey2 + 1, 15)
+                t.setPixel(sx + Math.round(aimX * 3), sy + Math.round(aimY * 3), 6)
+                if (muzzleT > 0) { t.fillCircle(ex2 + Math.round(aimX * 2), ey2 + Math.round(aimY * 2), 2, 4); t.setPixel(ex2 + Math.round(aimX * 2), ey2 + Math.round(aimY * 2), 1) }
             }
         }
-        for (let i = 0; i < NB; i++) if (bl[i] > 0) t.fillRect(Math.floor(bx[i]) - cx - 1, Math.floor(by[i]) - 1, 2, 2, weapon == 2 ? 2 : 1)
+        for (let i = 0; i < NB; i++) if (bl[i] > 0) {
+            const x = Math.floor(bx[i]) - cx
+            const y = Math.floor(by[i])
+            if (bk[i] == 1) {
+                t.drawLine(x, y, x - Math.round(bvx[i] / 40), y - Math.round(bvy[i] / 40), 7)
+                t.drawLine(x, y, x - Math.round(bvx[i] / 80), y - Math.round(bvy[i] / 80), 1)
+            } else if (weapon == 2) { t.fillCircle(x, y, 2, 2); t.setPixel(x, y, 1) }
+            else { t.fillRect(x - 1, y - 1, 2, 2, 1); t.setPixel(x - 2, y, 4) }
+        }
         for (let i = 0; i < NEB; i++) if (el[i] > 0) { t.fillRect(Math.floor(ex[i]) - cx - 1, Math.floor(ey[i]) - 1, 3, 3, 5); t.setPixel(Math.floor(ex[i]) - cx, Math.floor(ey[i]), 1) }
         for (let i = 0; i < NX; i++) if (xt[i] > 0) {
             const k = 1 - xt[i] / 0.35
             const r = Math.floor(xr[i] * (0.4 + k * 0.6))
-            t.fillCircle(Math.floor(xx[i]) - cx, Math.floor(xy[i]), r, k < 0.5 ? 4 : 5)
-            if (k > 0.3) t.fillCircle(Math.floor(xx[i]) - cx, Math.floor(xy[i]), Math.floor(r / 2), 2)
+            const X = Math.floor(xx[i]) - cx
+            const Y = Math.floor(xy[i])
+            t.fillCircle(X, Y, r, k < 0.5 ? 4 : 5)
+            if (k > 0.3) t.fillCircle(X, Y, Math.floor(r / 2), k > 0.7 ? 3 : 2)
+            if (k < 0.4) t.fillCircle(X, Y, Math.max(1, Math.floor(r / 3)), 1)
+            if (k > 0.5) for (let d = 0; d < 4; d++) t.setPixel(X + Math.floor(Math.cos(d * 1.6 + xr[i]) * r * 1.4), Y + Math.floor(Math.sin(d * 1.6 + xr[i]) * r * 1.4), 11)
         }
-        // HUD
-        for (let i = 0; i < Math.min(lives, 6); i++) { t.fillRect(3 + i * 6, 3, 4, 6, 7); t.fillRect(4 + i * 6, 2, 2, 2, 4) }
-        t.print("" + score, 156 - ("" + score).length * 6, 3, 1, image.font5)
-        t.print(weapon == 1 ? "M" : (weapon == 2 ? "S" : ""), 44, 3, 4, image.font5)
-        t.print("STAGE " + stage, 58, 3, 1, image.font5)
-        if (clearT > 0) OS.center(t, "FORTRESS DESTROYED", 40, Math.floor(clearT * 6) % 2 ? 4 : 1, image.font5)
+        // HUD: medals = lives, weapon box, stage, score
+        for (let i = 0; i < Math.min(lives, 6); i++) t.drawTransparentImage(medal, 3 + i * 6, 2)
+        if (weapon > 0) {
+            t.fillRect(42, 1, 10, 9, 15)
+            t.drawRect(42, 1, 10, 9, 4)
+            t.print(weapon == 1 ? "M" : (weapon == 2 ? "S" : "L"), 45, 3, 4, image.font5)
+        }
+        OS.shadow(t, "STAGE " + stage, 58, 3, 1, 15, image.font5)
+        OS.shadow(t, "" + score, 156 - ("" + score).length * 6, 3, 1, 15, image.font5)
+        if (clearT > 0) {
+            t.fillRect(26, 34, 108, 14, 15)
+            OS.center(t, "FORTRESS DESTROYED", 38, Math.floor(clearT * 6) % 2 ? 4 : 1, image.font5)
+        }
         if (camX >= LW * TS - 161 && clearT <= 0 && !over) OS.center(t, "SHOOT THE CORE!", 22, 2, image.font5)
         if (over) OS.endCard(t, "GAME OVER", score, best, isNew, 15, 1, 4)
     }
 
     function newGame() {
-        stage = 1
-        lives = 3
-        score = 0
+        const st = OS.loadState()
+        stage = st ? st[0] : 1
+        lives = st ? st[1] : 3
+        score = st ? st[2] : 0
         nextLife = 20000
         over = false
         isNew = false
@@ -634,6 +838,7 @@ namespace Iron {
         dead = false
         best = OS.hiScore(8)
         generate()
+        stageScore = score
         camX = 0
         px = 24; py = 40; vx = 0; vy = 0; inv = 1.5
         for (let i = 0; i < NB; i++) bl[i] = 0
@@ -643,8 +848,12 @@ namespace Iron {
     }
 
     export function start() {
-        image.setPalette(PAL)
+        OS.palette(PAL)
         scene.setBackgroundColor(14)
+        OS.onSave(function () {
+            OS.saveLabel = "STAGE " + stage
+            return [stage, Math.max(0, lives), stageScore]
+        })
         buildArt()
         newGame()
         clock = new OS.Clock()
@@ -668,5 +877,6 @@ namespace Iron {
         return m
     }
 
-    OS.register(8, "IRON STORM", "Run-and-gun commando", "SHOOTER", start, icon)
+    OS.register(8, "IRON STORM", "Run-and-gun commando", "SHOOTER", start, icon,
+        "LEFT/RT=RUN;B=JUMP;DOWN+B=DROP THROUGH;A=SHOOT (HOLD);UP=AIM UP;UP+SIDE=AIM DIAGONAL;DOWN=GO PRONE;AIR+DOWN=SHOOT DOWN;PODS=WEAPON DROPS;M=MACHINE GUN;S=SPREAD SHOT;L=PIERCING LASER;GOAL=BLAST THE CORE")
 }

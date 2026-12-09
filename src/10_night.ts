@@ -3,10 +3,12 @@
 //  GAME 10: NIGHT HUNTER - gothic action platformer
 //   Left/Right walk, Down crouch, B jump (committed arc: choose
 //   your jump before you leave the ground), A crack the whip,
-//   Up + A throw your sub-weapon (dagger or axe, costs 1 heart).
+//   Up + A throw your sub-weapon (costs 1 heart): DAGGER, AXE,
+//   HOLY WATER (flames on the floor) or CROSS (flies back to you).
 //   Whip candles for hearts and items, whip cracked walls for
 //   meat. Getting hit knocks you back - mind the pits.
-//   Defeat the Night Wyrm at the end of every stage.
+//   Under the blood moon: odd stages end with the VAMPIRE LORD
+//   (teleports, fireballs, bat swarms), even stages with the NIGHT WYRM.
 //
 //  Tech: enemies and candles sleep until on screen; one shared pool for
 //  enemy projectiles; the night sky is pre-rendered once and the
@@ -14,9 +16,9 @@
 //  from rectangles so no sprite sheets are stored.
 // ============================================================
 namespace Night {
-    const PAL = hex`000000f0f0e8d02828701818ffd848ff8020e8b8908a5a2a8a8a984a4a5a3a285822183af0e8a0d8d0c058a0480a0810`
-    // 1 white | 2 red | 3 dark red | 4 flame | 5 orange | 6 skin | 7 leather | 8 stone | 9 dark stone
-    // 10 night | 11 deep night | 12 moon | 13 bone | 14 zombie green | 15 black
+    const PAL = hex`000000f0f0e8d02828701818ffd848ff8020e8c8b06a3a2a6a6a803a3a503a1848180820e03838e0d8c058a0480a0810`
+    // 1 white | 2 blood | 3 dark blood | 4 flame | 5 orange | 6 pale skin | 7 leather | 8 stone | 9 dark stone
+    // 10 night purple | 11 deep night | 12 blood moon | 13 bone | 14 ghoul green | 15 black
     const TS = 8
     const LH = 15
     const T_FLOOR = 1
@@ -30,6 +32,7 @@ namespace Night {
     const M_WISP = 3
     const M_KNIGHT = 4
     const M_BOSS = 5
+    const M_LORD = 6
     const I_HEART = 0
     const I_BIG = 1
     const I_BAG = 2
@@ -37,6 +40,8 @@ namespace Night {
     const I_AXE = 4
     const I_WHIP = 5
     const I_MEAT = 6
+    const I_HOLY = 7
+    const I_CROSS = 8
     const NP = 12
 
     class Mob {
@@ -57,11 +62,21 @@ namespace Night {
     let tiles: Buffer = null
     let tileImg: Image[] = []
     let sky: Image = null
+    let heroR: Image[] = []         // stand, walk1, walk2, jump, crouch
+    let heroL: Image[] = []
+    let ghoulImg: Image[] = []
+    let skelImg: Image[] = []
+    let knightImg: Image = null
+    let batImg: Image[] = []
+    let lordImg: Image = null
+    let lordCast: Image = null
+    let lordL: Image = null
+    let lordCastL: Image = null
     let mobs: Mob[] = []
     let items: Item[] = []
     let candles: number[] = []          // packed x*1000 + y, -1 when broken
     let clock: OS.Clock = null
-    // projectile pool: kind 0 bone, 1 fireball, 2 dagger (player), 3 axe (player)
+    // projectile pool: kind 0 bone, 1 fireball, 2 dagger, 3 axe, 4 holy water flask, 5 holy fire, 6 cross
     const qx: number[] = []
     const qy: number[] = []
     const qvx: number[] = []
@@ -79,7 +94,7 @@ namespace Night {
     let crouch = false
     let hp = 16
     let hearts = 5
-    let sub = 0                 // 0 none, 1 dagger, 2 axe
+    let sub = 0                 // 0 none, 1 dagger, 2 axe, 3 holy water, 4 cross
     let whipLong = false
     let whipT = -1              // <0 idle, otherwise time into the attack
     let whipHit = false
@@ -111,28 +126,164 @@ namespace Night {
     function rint(a: number, b: number): number { return a + Math.floor(rnd() * (b - a + 1)) }
 
     // ---------- art ----------
+    const HUP = [
+        "....444.....",
+        "...44444....",
+        "...4666.....",
+        "...66f6.....",
+        "....666.....",
+        "..237777....",
+        "..777777....",
+        "..77777766..",
+        "..7737777...",
+        "..7737777...",
+        "..77377.....",
+        "..777777...."]
+
+    function flipAll(src: Image[]): Image[] {
+        const out: Image[] = []
+        for (const im of src) out.push(OS.flipped(im))
+        return out
+    }
+
     function buildArt() {
         tileImg = [null,
-            OS.pic(["88888888", "81111118", "89999998", "99999999", "89999899", "99999999", "99899999", "99999999"]),
-            OS.pic(["99999999", "9b999b99", "bbbbbbbb", "999b9999", "999b9999", "bbbbbbbb", "9b9999b9", "99999999"]),
+            OS.pic(["88888888", "81111118", "89999998", "99999999", "89999899", "99993999", "99899999", "99999999"]),
+            OS.pic(["99999999", "9b999b99", "bbbbbbbb", "999b9999", "999b9939", "bbbbbbbb", "9b9999b9", "99999999"]),
             OS.pic(["88888888", "81111189", "81888889", "81888889", "81888889", "81888889", "89999999", "99999999"]),
             OS.pic(["88888888", "81111189", "818b8889", "818bb889", "8188b889", "81888b89", "89999999", "99999999"])
         ]
+        heroR = [
+            OS.pic(HUP.concat(["..77..77....", "..77..77....", "..77..77....", "..99..99....", "..99..99....", ".999.999...."])),
+            OS.pic(HUP.concat(["..77...77...", ".77.....77..", ".77.....77..", ".99.....99..", "99.......99.", "9.........9."])),
+            OS.pic(HUP.concat(["...7777.....", "...777......", "...77.7.....", "...99.9.....", "...99.99....", "..999......."])),
+            OS.pic(HUP.concat(["..777777....", "..77..77....", "..999.99....", "...99.999...", "............", "............"])),
+            OS.pic(HUP.slice(0, 5).concat(HUP.slice(6, 11)).concat(["..99..99....", ".999.999...."]))
+        ]
+        heroL = flipAll(heroR)
+        ghoulImg = [OS.pic([
+            "..eee...",
+            ".eeeee..",
+            ".e2e2e..",
+            ".eeeee..",
+            "..e3e...",
+            ".aaaaa..",
+            "eaaaaae.",
+            "e.aaa.e.",
+            "e.aaa...",
+            "..aaa...",
+            "..a.a...",
+            "..a.a...",
+            ".aa.a...",
+            ".e..ee..",
+            "........",
+            "........"])]
+        ghoulImg.push(OS.flipped(ghoulImg[0]))
+        skelImg = [OS.pic([
+            "..ddd...",
+            ".ddddd..",
+            ".df2fd..",
+            ".ddddd..",
+            "..fdf...",
+            "...d....",
+            ".ddddd..",
+            "d.ddd.d.",
+            "d.ddd.d.",
+            "..ddd...",
+            "...d....",
+            "..ddd...",
+            "..d.d...",
+            "..d.d...",
+            ".dd.dd..",
+            "........"])]
+        skelImg.push(OS.flipped(skelImg[0]))
+        knightImg = OS.pic([
+            "...8888...",
+            "..888888..",
+            "..8f2f88..",
+            "..888888..",
+            "...8888...",
+            ".22888822.",
+            "8888888888",
+            "8899889988",
+            "8888888888",
+            "8.888888.8",
+            "8.889988.8",
+            "..888888..",
+            "..88..88..",
+            "..88..88..",
+            "..99..99..",
+            "..99..99..",
+            ".999..999.",
+            ".........."])
+        batImg = [OS.pic([
+            "b........b",
+            "bb..bb..bb",
+            ".bbbbbbbb.",
+            "..b2bb2b..",
+            "...bbbb...",
+            "....bb...."]), OS.pic([
+            "..........",
+            "....bb....",
+            ".bbbbbbbb.",
+            "bbb2bb2bbb",
+            "b..bbbb..b",
+            "....bb...."])]
+        lordImg = OS.pic([
+            ".....ff.......",
+            "....ffff......",
+            "....6666......",
+            "....2f2f......",
+            "....6666......",
+            ".ff..66..ff...",
+            "fff3ffff3fff..",
+            "ff33f22f33ff..",
+            "ff33f22f33ff..",
+            "ff33ffff33ff..",
+            "ff33ffff33ff..",
+            "ff33ffff33ff..",
+            "ff33ffff33ff..",
+            "ff33ffff33ff..",
+            "ff33ffff33ff..",
+            "ff3fffffff3f..",
+            "fff.ff.ff.fff.",
+            "ff..ff..ff..f.",
+            "....ff.ff.....",
+            "....99.99.....",
+            "...999.999....",
+            ".............."])
+        lordCast = lordImg.clone()
+        lordCast.fillRect(0, 5, 3, 3, 0); lordCast.fillRect(10, 5, 3, 3, 0)
+        lordCast.fillRect(0, 2, 3, 4, 15); lordCast.fillRect(10, 2, 3, 4, 15)
+        lordCast.fillRect(1, 1, 2, 2, 6); lordCast.fillRect(11, 1, 2, 2, 6)
+        lordL = OS.flipped(lordImg)
+        lordCastL = OS.flipped(lordCast)
+        // sky: purple night, a huge blood moon, castle with burning windows, bat silhouettes
         sky = image.create(160, 120)
         const bands = [11, 11, 11, 10, 10, 10]
         for (let i = 0; i < bands.length; i++) sky.fillRect(0, i * 20, 160, 20, bands[i])
-        for (let i = 0; i < 40; i++) sky.setPixel((i * 53 + 7) % 160, (i * 29 + 3) % 70, i % 3 == 0 ? 12 : 1)
-        sky.fillCircle(124, 26, 12, 12)
-        sky.fillCircle(129, 22, 10, 11)                         // crescent
-        // distant castle
-        sky.fillRect(10, 70, 140, 50, 15)
-        const towers = [14, 38, 70, 102, 132]
+        for (let y = 58; y < 62; y++) for (let x = (y & 1); x < 160; x += 2) sky.setPixel(x, y, 11)
+        for (let i = 0; i < 40; i++) sky.setPixel((i * 53 + 7) % 160, (i * 29 + 3) % 56, i % 3 == 0 ? 13 : 1)
+        sky.fillCircle(118, 30, 17, 3)
+        sky.fillCircle(118, 30, 15, 12)
+        sky.fillCircle(112, 25, 3, 2); sky.fillCircle(124, 35, 4, 2); sky.fillCircle(121, 22, 2, 2)
+        for (let k = 0; k < 5; k++) {
+            const bx = 20 + k * 27
+            const by = 14 + (k * 11) % 26
+            sky.drawLine(bx - 3, by - 1, bx, by + 1, 15); sky.drawLine(bx, by + 1, bx + 3, by - 1, 15)
+        }
+        sky.fillRect(6, 72, 148, 48, 15)
+        const towers = [10, 34, 66, 98, 128]
         for (let k = 0; k < towers.length; k++) {
             const h = 30 + (k * 17) % 22
-            sky.fillRect(towers[k], 70 - h, 10, h, 15)
-            sky.fillRect(towers[k] - 1, 68 - h, 12, 3, 15)
-            sky.setPixel(towers[k] + 4, 76 - h, 4)
+            const x = towers[k]
+            sky.fillRect(x, 72 - h, 12, h, 15)
+            for (let j = 0; j < 3; j++) sky.fillRect(x - 1 + j * 5, 69 - h, 3, 3, 15)
+            sky.fillRect(x + 4, 76 - h, 3, 5, 4)
+            sky.fillRect(x + 4, 86 - h, 3, 5, 2)
+            sky.drawLine(x + 6, 72 - h - 10, x + 6, 72 - h - 2, 15)
         }
+        for (let k = 0; k < 8; k++) sky.fillRect(14 + k * 18, 92, 3, 4, k % 2 ? 2 : 4)
         for (let i = 0; i < NP; i++) { qx.push(0); qy.push(0); qvx.push(0); qvy.push(0); ql.push(0); qk.push(0) }
     }
 
@@ -200,9 +351,11 @@ namespace Night {
         let k = I_HEART
         if (r < 0.15) k = I_BIG
         else if (r < 0.25) k = I_BAG
-        else if (r < 0.31) k = I_DAGGER
-        else if (r < 0.37) k = I_AXE
-        else if (r < 0.43 && !whipLong) k = I_WHIP
+        else if (r < 0.29) k = I_DAGGER
+        else if (r < 0.33) k = I_AXE
+        else if (r < 0.37) k = I_HOLY
+        else if (r < 0.41) k = I_CROSS
+        else if (r < 0.47 && !whipLong) k = I_WHIP
         items.push(new Item(k, x, y))
     }
     function hurt(d: number, fromX: number) {
@@ -251,7 +404,7 @@ namespace Night {
         vx = 0
         vy = 0
         for (let i = 0; i < NP; i++) ql[i] = 0
-        if (boss) { boss.x = arenaX + 120; boss.y = 30; boss.st = 0; boss.t = 0 }
+        if (boss) { boss.x = arenaX + 120; boss.y = boss.kind == M_LORD ? (LH - 2) * TS : 30; boss.st = 0; boss.t = 0 }
     }
 
     // ---------- player ----------
@@ -322,7 +475,9 @@ namespace Night {
             if (alive < 2) {
                 hearts--
                 if (sub == 1) project(2, px + face * 6, py - 10, face * 150, 0)
-                else project(3, px + face * 4, py - 12, face * 70, -230)
+                else if (sub == 2) project(3, px + face * 4, py - 12, face * 70, -230)
+                else if (sub == 3) project(4, px + face * 4, py - 12, face * 80, -120)
+                else project(6, px + face * 6, py - 10, face * 150, 0)
                 OS.blip(700, 30)
                 return
             }
@@ -351,8 +506,8 @@ namespace Night {
         OS.blip(1000, 15)
         if (m.hp <= 0) {
             m.alive = false
-            score += m.kind == M_BOSS ? 3000 : (m.kind == M_KNIGHT ? 500 : (m.kind == M_SKEL || m.kind == M_WISP ? 300 : (m.kind == M_BAT ? 200 : 100)))
-            if (m.kind == M_BOSS) { clearT = 3.5; music.bigCrash.play() }
+            score += m.kind >= M_BOSS ? 3000 : (m.kind == M_KNIGHT ? 500 : (m.kind == M_SKEL || m.kind == M_WISP ? 300 : (m.kind == M_BAT ? 200 : 100)))
+            if (m.kind >= M_BOSS) { clearT = 3.5; music.bigCrash.play() }
             else if (Math.random() < 0.15) items.push(new Item(I_HEART, m.x, m.y - 6))
             music.smallCrash.play()
         } else if (m.kind == M_KNIGHT) m.x += face * 6
@@ -394,6 +549,8 @@ namespace Night {
                 else if (it.kind == I_BAG) score += 500
                 else if (it.kind == I_DAGGER) sub = 1
                 else if (it.kind == I_AXE) sub = 2
+                else if (it.kind == I_HOLY) sub = 3
+                else if (it.kind == I_CROSS) sub = 4
                 else if (it.kind == I_WHIP) { whipLong = true; music.powerUp.play() }
                 else if (it.kind == I_MEAT) hp = Math.min(16, hp + 6)
                 hearts = Math.min(99, hearts)
@@ -406,7 +563,7 @@ namespace Night {
             const m = mobs[i]
             if (!m.alive) { mobs.removeAt(i); continue }
             if (!m.awake) { if (m.x < right && m.x > left) m.awake = true; else continue }
-            if (m.kind != M_BOSS && (m.x < left - 60 || m.x > right + 60)) { if (m.kind == M_ZOMBIE || m.kind == M_WISP) mobs.removeAt(i); continue }
+            if (m.kind < M_BOSS && (m.x < left - 60 || m.x > right + 60)) { if (m.kind == M_ZOMBIE || m.kind == M_WISP) mobs.removeAt(i); continue }
             m.t += dt
             if (m.flash > 0) m.flash -= dt
             const dx = px - m.x
@@ -433,29 +590,47 @@ namespace Night {
                 const nx = m.x + m.face * 12 * dt
                 if (solidAt(nx + m.face * 5, m.y + 2) && !solidAt(nx + m.face * 5, m.y - 8)) m.x = nx
             } else if (m.kind == M_BOSS) bossThink(m, dt)
+            else if (m.kind == M_LORD) lordThink(m, dt)
             // contact
-            const hw = m.kind == M_BOSS ? 11 : 5
-            const top = m.kind == M_BOSS ? m.y - 8 : (m.kind == M_BAT || m.kind == M_WISP ? m.y - 4 : m.y - 15)
+            const ghost = m.kind == M_LORD && m.st != 0
+            const hw = m.kind == M_BOSS ? 11 : (m.kind == M_LORD ? 6 : 5)
+            const top = m.kind == M_BOSS ? m.y - 8 : (m.kind == M_BAT || m.kind == M_WISP ? m.y - 4 : (m.kind == M_LORD ? m.y - 21 : m.y - 15))
             const bot = m.kind == M_BOSS ? m.y + 7 : (m.kind == M_BAT || m.kind == M_WISP ? m.y + 4 : m.y)
-            if (!dead && Math.abs(m.x - px) < hw + 3 && top < py && bot > py - (crouch ? 8 : 14)) {
-                if (!(m.kind == M_ZOMBIE && m.t < 0.6)) hurt(m.kind == M_BOSS || m.kind == M_KNIGHT ? 3 : 2, m.x)
+            if (!dead && !ghost && Math.abs(m.x - px) < hw + 3 && top < py && bot > py - (crouch ? 8 : 14)) {
+                if (!(m.kind == M_ZOMBIE && m.t < 0.6)) hurt(m.kind >= M_BOSS || m.kind == M_KNIGHT ? 3 : 2, m.x)
             }
-            if (whipHits(m.x, (top + bot) / 2, hw)) { damageMob(m, 1); }
+            if (!ghost && whipHits(m.x, (top + bot) / 2, hw)) { damageMob(m, 1); }
         }
         // projectiles
         for (let i = 0; i < NP; i++) {
             if (ql[i] <= 0) continue
             ql[i] -= dt
-            if (qk[i] == 0 || qk[i] == 3) qvy[i] += 500 * dt
-            qx[i] += qvx[i] * dt
-            qy[i] += qvy[i] * dt
+            const k = qk[i]
+            if (k == 0 || k == 3 || k == 4) qvy[i] += 500 * dt
+            if (k == 6) {                                      // cross: slows, turns, flies home
+                const dir = px > qx[i] ? 1 : -1
+                if (ql[i] < 2.55) qvx[i] += dir * 300 * dt
+                qvx[i] = Math.max(-160, Math.min(160, qvx[i]))
+                if (ql[i] < 2.2 && Math.abs(qx[i] - px) < 6 && Math.abs(qy[i] - (py - 10)) < 10) { ql[i] = 0; continue }
+            }
+            if (k != 5) {
+                qx[i] += qvx[i] * dt
+                qy[i] += qvy[i] * dt
+            }
+            if (k == 4 && solidAt(qx[i], qy[i])) {               // flask breaks: holy fire on the floor
+                qk[i] = 5; ql[i] = 1.2; qy[i] = Math.floor(qy[i] / TS) * TS; qvx[i] = 0; qvy[i] = 0
+                OS.blip(300, 60)
+            }
             if (qy[i] > 130 || qx[i] < camX - 10 || qx[i] > camX + 170) { ql[i] = 0; continue }
             if (qk[i] >= 2) {
                 for (const m of mobs) {
                     if (!m.alive || !m.awake) continue
                     const hw = m.kind == M_BOSS ? 12 : 6
                     const cy = m.kind == M_BOSS || m.kind == M_BAT || m.kind == M_WISP ? m.y : m.y - 8
-                    if (Math.abs(m.x - qx[i]) < hw && Math.abs(cy - qy[i]) < (m.kind == M_BOSS ? 10 : 9)) {
+                    if (m.kind == M_LORD && m.st != 0) continue
+                    const ry = qk[i] == 5 ? 14 : (m.kind == M_BOSS ? 10 : 9)
+                    const ty = qk[i] == 5 ? qy[i] - 6 : qy[i]
+                    if (Math.abs(m.x - qx[i]) < hw + (qk[i] == 5 ? 4 : 0) && Math.abs((m.kind == M_LORD ? m.y - 10 : cy) - ty) < ry) {
                         damageMob(m, qk[i] == 3 ? 2 : 1)
                         if (qk[i] == 2) ql[i] = 0
                         break
@@ -486,19 +661,47 @@ namespace Night {
                 mobs.push(w)
             }
         }
-        // boss trigger
+        // boss trigger: the Vampire Lord on odd stages, the Night Wyrm on even ones
         if (!bossOn && px > arenaX + 40) {
             bossOn = true
-            boss = new Mob(M_BOSS, arenaX + 130, 30)
-            boss.hp = 14 + stage * 4
+            const lord = stage % 2 == 1
+            boss = new Mob(lord ? M_LORD : M_BOSS, arenaX + 130, lord ? (LH - 2) * TS : 30)
+            boss.hp = bossMax()
             boss.awake = true
             mobs.push(boss)
             music.siren.play()
+            OS.toast(lord ? "THE VAMPIRE LORD" : "THE NIGHT WYRM")
         }
     }
 
+    function bossMax(): number { return 14 + stage * 4 }
+
+    // Vampire Lord: stand and cast, vanish in mist, reappear elsewhere (bats join at half health)
+    function lordThink(m: Mob, dt: number) {
+        const half = m.hp <= bossMax() / 2
+        m.face = px < m.x ? -1 : 1
+        if (m.st == 0) {
+            m.cd -= dt
+            if (m.cd <= 0.5 && m.cd + dt > 0.5) OS.blip(200, 200)
+            if (m.cd <= 0) {
+                for (let k = -1; k <= 1; k++) project(1, m.x + m.face * 6, m.y - 16, m.face * 70, k * 35)
+                m.st = 1
+                m.t = 0
+            }
+        } else if (m.st == 1) {          // fade out
+            if (m.t > 0.7) {
+                let nx = arenaX + 20 + Math.random() * 120
+                if (Math.abs(nx - px) < 40) nx = px < arenaX + 80 ? arenaX + 140 : arenaX + 20
+                m.x = nx
+                m.st = 2
+                m.t = 0
+                if (half) for (let k = 0; k < 2; k++) { const b = new Mob(M_BAT, m.x, m.y - 30 - k * 10); b.awake = true; b.st = 1; mobs.push(b) }
+            }
+        } else if (m.t > 0.5) { m.st = 0; m.cd = half ? 1.1 : 1.6 }
+    }
+
     function bossThink(m: Mob, dt: number) {
-        const half = m.hp <= (14 + stage * 4) / 2
+        const half = m.hp <= bossMax() / 2
         if (m.st == 0) {            // hover and drift towards the player
             m.x += (px - m.x) * 0.6 * dt
             m.y = 30 + Math.sin(m.t * 3) * 10
@@ -535,6 +738,8 @@ namespace Night {
                 OS.submitScore(9, score)
                 stage++
                 newStage()
+                OS.saveLabel = "STAGE " + stage
+                OS.save(true)
             }
             return
         }
@@ -548,82 +753,84 @@ namespace Night {
     }
 
     // ---------- drawing ----------
-    // hero body part, mirrored by facing (namespace-level: MakeCode dislikes nested functions)
-    function HR(t: Image, x: number, y: number, dx: number, dy: number, w: number, h: number, c: number) {
-        t.fillRect(face > 0 ? x + dx : x - dx - w, y + dy, w, h, c)
-    }
-
     function drawHero(t: Image, x: number, y: number) {
-        if (dead) { HR(t, x, y, -8, -4, 14, 4, 7); HR(t, x, y, -11, -5, 4, 4, 6); return }
+        const L = face > 0 ? heroR : heroL
+        if (dead) { t.drawTransparentImage(L[4], x - 6, y - 12); return }
         const air = !onGround
         const cr = crouch && onGround
+        let fr = 0
+        if (cr) fr = 4
+        else if (air) fr = 3
+        else if (vx != 0) fr = 1 + Math.floor(walkT * 8) % 2
+        const im = L[fr]
         const top = cr ? 6 : 0
-        // legs
-        if (air) { HR(t, x, y, -3, -7, 3, 5, 9); HR(t, x, y, 1, -8, 3, 5, 9) }
-        else if (cr) { HR(t, x, y, -4, -6, 3, 6, 9); HR(t, x, y, 1, -6, 3, 6, 9) }
-        else {
-            const s = vx != 0 ? Math.floor(walkT * 8) % 2 * 2 - 1 : 0
-            HR(t, x, y, -3 - s, -6, 3, 6, 9); HR(t, x, y, 1 + s, -6, 3, 6, 9)
-            HR(t, x, y, -3 - s, -1, 3, 1, 15); HR(t, x, y, 1 + s, -1, 3, 1, 15)
-        }
-        // body
-        HR(t, x, y, -3, -13 + top, 7, 7, hurtT > 0 ? 2 : 7)
-        HR(t, x, y, -3, -8 + top, 7, 1, 3)
-        HR(t, x, y, -2, -17 + top, 5, 4, 6)
-        HR(t, x, y, -3, -18 + top, 6, 2, 3)
-        HR(t, x, y, 1, -16 + top, 1, 1, 15)
-        // arm + whip
+        t.drawTransparentImage(im, x - 6, y - im.height)
+        if (hurtT > 0 && Math.floor(hurtT * 20) % 2 == 0) t.fillRect(x - 3, y - 12 + top, 6, 4, 2)
+        // whip: wind-up behind, then a lashing chain with a glowing tip
+        const hx = face > 0 ? x + 3 : x - 3
+        const wy = y - 11 + top
         if (whipT >= 0 && whipT < 0.1) {
-            HR(t, x, y, -6, -15 + top, 4, 2, 6)
-            t.drawLine(face > 0 ? x - 6 : x + 6, y - 15 + top, face > 0 ? x - 14 : x + 14, y - 20 + top, 7)
+            t.drawLine(hx, wy, face > 0 ? x - 10 : x + 10, wy - 7, 7)
         } else if (whipActive()) {
-            HR(t, x, y, 3, -12 + top, 4, 2, 6)
             const len = whipLen()
-            const wy = y - 11 + top
-            t.drawLine(face > 0 ? x + 6 : x - 6, wy, face > 0 ? x + 6 + len : x - 6 - len, wy, whipLong ? 13 : 7)
-            HR(t, x, y, 5 + len, -12 + top, 2, 2, whipLong ? 4 : 13)
-        } else HR(t, x, y, 2, -12 + top, 2, 4, 6)
+            const ex = face > 0 ? hx + len : hx - len
+            t.drawLine(hx, wy, ex, wy, whipLong ? 13 : 7)
+            for (let k = 4; k < len; k += 4) t.setPixel(face > 0 ? hx + k : hx - k, wy - 1, 9)
+            t.fillRect(ex - 1, wy - 1, 3, 3, whipLong ? 4 : 13)
+        }
     }
 
     function drawMob(t: Image, m: Mob, x: number, y: number) {
         const fl = m.flash > 0 && Math.floor(m.flash * 20) % 2 == 0
+        if (fl && m.kind != M_BOSS) {
+            // hit flash: a white silhouette box is enough at this size
+            t.fillRect(x - 3, y - (m.kind == M_BAT || m.kind == M_WISP ? 3 : 14), 6, m.kind == M_BAT || m.kind == M_WISP ? 6 : 14, 1)
+            return
+        }
         if (m.kind == M_ZOMBIE) {
+            // rising from the grave: drawn lower, the floor in front hides the legs
             const rise = Math.min(1, m.t / 0.6)
-            const hgt = Math.floor(15 * rise)
-            t.fillRect(x - 3, y - hgt, 6, hgt, fl ? 1 : 14)
-            if (hgt > 10) { t.fillRect(x - 2, y - hgt, 4, 4, fl ? 1 : 13); t.setPixel(x + m.face, y - hgt + 1, 2) }
-            if (hgt > 8) t.fillRect(m.face > 0 ? x + 2 : x - 6, y - hgt + 5, 4, 2, 14)
+            const off = Math.floor(14 * (1 - rise))
+            t.drawTransparentImage(ghoulImg[m.face > 0 ? 0 : 1], x - 4, y - 14 + off)
+            if (off > 0) {
+                const tx = Math.floor(m.x / TS)
+                const ty = Math.floor(y / TS)
+                for (let k = -1; k <= 1; k++) { const id = getT(tx + k, ty); if (id) t.drawImage(tileImg[id], (tx + k) * TS - Math.floor(camX), ty * TS) }
+            }
         } else if (m.kind == M_BAT) {
-            const flap = m.st == 0 ? 0 : Math.floor(m.t * 10) % 2
-            t.fillRect(x - 2, y - 2, 4, 4, fl ? 1 : 11)
-            if (flap) { t.drawLine(x - 7, y - 3, x - 2, y, 10); t.drawLine(x + 7, y - 3, x + 2, y, 10) }
-            else { t.drawLine(x - 7, y + 3, x - 2, y, 10); t.drawLine(x + 7, y + 3, x + 2, y, 10) }
-            t.setPixel(x - 1, y - 1, 2); t.setPixel(x + 1, y - 1, 2)
+            t.drawTransparentImage(batImg[m.st == 0 ? 0 : Math.floor(m.t * 10) % 2], x - 5, y - 3)
         } else if (m.kind == M_SKEL) {
-            const c = fl ? 2 : 13
-            t.fillRect(x - 2, y - 15, 4, 4, c); t.setPixel(x + m.face, y - 13, 15)
-            t.fillRect(x - 1, y - 11, 2, 6, c); t.drawLine(x - 3, y - 10, x + 3, y - 10, c); t.drawLine(x - 3, y - 8, x + 3, y - 8, c)
-            t.drawLine(x - 1, y - 5, x - 3, y, c); t.drawLine(x + 1, y - 5, x + 3, y, c)
+            t.drawTransparentImage(skelImg[m.face > 0 ? 0 : 1], x - 4, y - 15)
         } else if (m.kind == M_WISP) {
-            t.fillCircle(x, y, 3, fl ? 1 : 12)
-            t.setPixel(x - 1, y - 1, 15); t.setPixel(x + 1, y - 1, 15)
-            t.drawLine(x - Math.floor(m.vx / 15), y, x - Math.floor(m.vx / 8), y + 2, 10)
+            t.fillCircle(x, y, 3, 12)
+            t.fillCircle(x, y, 1, 4)
+            t.drawLine(x - Math.floor(m.vx / 15), y, x - Math.floor(m.vx / 6), y + 2, 3)
         } else if (m.kind == M_KNIGHT) {
-            const c = fl ? 1 : 8
-            t.fillRect(x - 4, y - 16, 8, 10, c); t.fillRect(x - 3, y - 19, 6, 4, c)
-            t.fillRect(x - 1, y - 18, 2, 1, 15); t.fillRect(x - 4, y - 6, 3, 6, 9); t.fillRect(x + 1, y - 6, 3, 6, 9)
-            t.drawLine(m.face > 0 ? x + 4 : x - 4, y - 11, m.face > 0 ? x + 12 : x - 12, y - 11, 13)
+            t.drawTransparentImage(knightImg, x - 5, y - 18)
+            t.drawLine(m.face > 0 ? x + 4 : x - 4, y - 11, m.face > 0 ? x + 13 : x - 13, y - 11, 13)
+            t.setPixel(m.face > 0 ? x + 13 : x - 13, y - 12, 1)
+        } else if (m.kind == M_LORD) {
+            if (m.st != 0 && Math.floor(m.t * 20) % 2 == 0) {
+                for (let k = 0; k < 6; k++) t.setPixel(x - 6 + randint(0, 12), y - randint(0, 22), 3)   // red mist
+                return
+            }
+            const casting = m.st == 0 && m.cd < 0.5
+            const im = m.face > 0 ? (casting ? lordCast : lordImg) : (casting ? lordCastL : lordL)
+            t.drawTransparentImage(im, x - 7, y - 22)
         } else if (m.kind == M_BOSS) {
             const flap = Math.floor(m.t * 8) % 2
             const c = fl ? 1 : 3
-            t.fillRect(x - 5, y - 5, 10, 10, c)
-            t.fillRect(x - 3, y - 8, 6, 3, c)
-            t.setPixel(x - 2, y - 6, 4); t.setPixel(x + 2, y - 6, 4)
+            t.fillRect(x - 6, y - 6, 12, 12, c)
+            t.fillRect(x - 4, y - 10, 8, 4, c)
+            t.fillRect(x - 3, y - 12, 2, 2, c); t.fillRect(x + 1, y - 12, 2, 2, c)
+            t.setPixel(x - 2, y - 8, 4); t.setPixel(x + 2, y - 8, 4)
+            t.fillRect(x - 2, y - 5, 4, 1, 1)
             for (let s = -1; s <= 1; s += 2) {
-                const wy = flap ? -6 : 4
-                t.drawLine(x + s * 5, y - 2, x + s * 13, y + wy, c)
-                t.drawLine(x + s * 13, y + wy, x + s * 18, y + wy + 4, c)
-                t.drawLine(x + s * 5, y + 2, x + s * 18, y + wy + 4, 11)
+                const wy = flap ? -8 : 5
+                t.drawLine(x + s * 6, y - 3, x + s * 14, y + wy, c)
+                t.drawLine(x + s * 14, y + wy, x + s * 20, y + wy + 4, c)
+                t.drawLine(x + s * 6, y + 2, x + s * 20, y + wy + 4, 11)
+                t.drawLine(x + s * 10, y + 1, x + s * 14, y + wy, 2)
             }
         }
     }
@@ -631,9 +838,16 @@ namespace Night {
     function render(t: Image) {
         const cx = Math.floor(camX)
         t.drawImage(sky, 0, 0)
-        // parallax pillars
+        // parallax gothic arcade: pillars, pointed arches, stained glass and red banners
         const po = Math.floor(cx * 0.5) % 48
-        for (let k = -1; k < 5; k++) { t.fillRect(k * 48 - po, 0, 10, 120, 9); t.fillRect(k * 48 - po, 0, 2, 120, 8) }
+        for (let k = -1; k < 5; k++) {
+            const x = k * 48 - po
+            t.fillRect(x, 20, 10, 100, 9); t.fillRect(x, 20, 2, 100, 8)
+            t.drawLine(x + 10, 20, x + 29, 4, 9); t.drawLine(x + 29, 4, x + 48, 20, 9)
+            t.drawLine(x + 10, 21, x + 29, 5, 9); t.drawLine(x + 29, 5, x + 48, 21, 9)
+            t.fillRect(x + 25, 24, 8, 18, 3); t.fillRect(x + 26, 25, 6, 16, 2); t.fillRect(x + 28, 25, 2, 16, 4); t.fillRect(x + 26, 32, 6, 1, 4)
+            t.fillRect(x + 14, 22, 5, 16, 2); t.fillRect(x + 14, 38, 2, 3, 2); t.fillRect(x + 17, 38, 2, 3, 2)
+        }
         const tx0 = cx >> 3
         const ox = cx & 7
         for (let tx = 0; tx <= 20; tx++) {
@@ -644,6 +858,9 @@ namespace Night {
                 if (id) t.drawImage(tileImg[id], tx * TS - ox, ty * TS)
             }
         }
+        // blood-red mist drifting over the floor
+        const mo = Math.floor(control.millis() / 60) % 160
+        for (let k = 0; k < 8; k++) { const fx = (k * 23 + mo) % 176 - 8; t.fillRect(fx, 108 + (k % 3), 12, 1, 3) }
         const flick = Math.floor(control.millis() / 90) % 2
         for (const c of candles) {
             if (c < 0) continue
@@ -665,6 +882,8 @@ namespace Night {
             else if (it.kind == I_DAGGER) { t.drawLine(x - 4, y - 3, x + 4, y - 3, 1); t.fillRect(x - 4, y - 4, 2, 3, 7) }
             else if (it.kind == I_AXE) { t.drawLine(x - 3, y, x + 3, y - 6, 7); t.fillRect(x + 1, y - 7, 3, 4, 8) }
             else if (it.kind == I_WHIP) { t.drawRect(x - 3, y - 6, 7, 6, 4); t.drawLine(x - 2, y - 2, x + 2, y - 4, 13) }
+            else if (it.kind == I_HOLY) { t.fillRect(x - 2, y - 6, 4, 6, 1); t.fillRect(x - 1, y - 5, 2, 4, 2); t.fillRect(x - 1, y - 8, 2, 2, 13) }
+            else if (it.kind == I_CROSS) { t.fillRect(x - 1, y - 8, 2, 8, 4); t.fillRect(x - 3, y - 6, 6, 2, 4) }
             else { t.fillRect(x - 3, y - 4, 6, 4, 5); t.fillRect(x + 3, y - 3, 2, 2, 13) }
         }
         for (const m of mobs) {
@@ -680,17 +899,21 @@ namespace Night {
             if (qk[i] == 0) { t.drawLine(x - 2, y - 2, x + 2, y + 2, 13); t.setPixel(x - 2, y - 2, 1) }
             else if (qk[i] == 1) { t.fillCircle(x, y, 2, 5); t.setPixel(x, y, 4) }
             else if (qk[i] == 2) { t.drawLine(x - 4, y, x + 4, y, 1); t.setPixel(OS.sgn(qvx[i]) > 0 ? x - 4 : x + 4, y, 7) }
-            else { const a = ql[i] * 12; t.drawLine(x - Math.round(Math.cos(a) * 3), y - Math.round(Math.sin(a) * 3), x + Math.round(Math.cos(a) * 3), y + Math.round(Math.sin(a) * 3), 8); t.setPixel(x, y, 7) }
+            else if (qk[i] == 3) { const a = ql[i] * 12; t.drawLine(x - Math.round(Math.cos(a) * 3), y - Math.round(Math.sin(a) * 3), x + Math.round(Math.cos(a) * 3), y + Math.round(Math.sin(a) * 3), 8); t.setPixel(x, y, 7) }
+            else if (qk[i] == 4) { t.fillRect(x - 1, y - 2, 3, 4, 1); t.setPixel(x, y - 1, 2) }
+            else if (qk[i] == 5) { for (let k = -6; k <= 6; k += 3) { const h = 4 + ((k + Math.idiv(control.millis(), 60)) & 3); t.fillRect(x + k, y - h, 2, h, k % 2 == 0 ? 2 : 4) } }
+            else { const a = ql[i] * 16; const ca = Math.round(Math.cos(a) * 4); const sa = Math.round(Math.sin(a) * 4); t.drawLine(x - ca, y - sa, x + ca, y + sa, 4); t.drawLine(x + sa, y - ca, x - sa, y + ca, 4) }
         }
         if (!(inv > 0 && Math.floor(inv * 16) % 2 == 0) && !over) drawHero(t, Math.floor(px) - cx, Math.floor(py))
 
         // HUD
         t.fillRect(0, 0, 160, 13, 15)
+        t.fillRect(0, 13, 160, 1, 3)
         t.print("P", 1, 1, 1, image.font5)
         for (let i = 0; i < 16; i++) t.fillRect(8 + i * 3, 1, 2, 4, i < hp ? 2 : 9)
         if (bossOn && boss) {
             t.print("E", 1, 7, 1, image.font5)
-            const bmax = 14 + stage * 4
+            const bmax = bossMax()
             const segs = Math.ceil(16 * Math.max(0, boss.alive ? boss.hp : 0) / bmax)
             for (let i = 0; i < 16; i++) t.fillRect(8 + i * 3, 7, 2, 4, i < segs ? 5 : 9)
         }
@@ -699,6 +922,8 @@ namespace Night {
         t.drawRect(84, 1, 10, 10, 8)
         if (sub == 1) t.drawLine(86, 6, 92, 6, 1)
         else if (sub == 2) { t.drawLine(86, 9, 91, 3, 7); t.fillRect(89, 2, 3, 3, 8) }
+        else if (sub == 3) { t.fillRect(87, 4, 4, 6, 1); t.fillRect(88, 5, 2, 4, 2) }
+        else if (sub == 4) { t.fillRect(88, 2, 2, 8, 4); t.fillRect(86, 4, 6, 2, 4) }
         t.print("T" + Math.ceil(time), 98, 1, time < 60 ? 2 : 1, image.font5)
         t.print("" + score, 158 - ("" + score).length * 6, 1, 4, image.font5)
         t.print("ST" + stage + " x" + Math.max(0, lives), 60, 7, 13, image.font5)
@@ -729,6 +954,8 @@ namespace Night {
         hearts = 5
         sub = 0
         whipLong = false
+        const st = OS.loadState()
+        if (st && st.length >= 6) { stage = st[0]; lives = st[1]; score = st[2]; hearts = st[3]; sub = st[4]; whipLong = st[5] == 1 }
         dead = false
         over = false
         isNew = false
@@ -737,10 +964,14 @@ namespace Night {
     }
 
     export function start() {
-        image.setPalette(PAL)
+        OS.palette(PAL)
         scene.setBackgroundColor(11)
         buildArt()
         newGame()
+        OS.onSave(function () {
+            OS.saveLabel = "STAGE " + stage
+            return [stage, Math.max(0, lives), score, hearts, sub, whipLong ? 1 : 0]
+        })
         clock = new OS.Clock()
         controller.A.onEvent(ControllerButtonEvent.Pressed, onAttack)
         controller.B.onEvent(ControllerButtonEvent.Pressed, onJump)
@@ -761,5 +992,6 @@ namespace Night {
         return m
     }
 
-    OS.register(9, "NIGHT HUNTER", "Gothic whip action", "GOTHIC", start, icon)
+    OS.register(9, "NIGHT HUNTER", "Vampire-hunting action", "GOTHIC", start, icon,
+        "LEFT/RT=WALK;DOWN=CROUCH;B=JUMP (FIXED ARC);A=CRACK THE WHIP;UP+A=SUB-WEAPON;SUB COST=1 HEART;DAGGER=FAST, STRAIGHT;AXE=HIGH ARC;WATER=FLOOR FLAMES;CROSS=COMES BACK;CANDLES=WHIP FOR ITEMS;CRACKS=HIDDEN MEAT")
 }

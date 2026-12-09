@@ -1,94 +1,118 @@
-# Retro-Bit
+# Retro-Bit · Cytron-Retro (BIT-OS 4)
 
-**BIT-OS** is a retro game console for the **micro:bit V2** with an arcade shield, built in
-**MakeCode Arcade**. It comes as two downloads, each with a home screen and six games:
-12 original games in total, from a raycast FPS to an active-time-battle RPG.
+**Cytron-Retro** is a retro game console for the **micro:bit V2** in the **ARCADE:BIT** shield,
+built in **MakeCode Arcade**. It comes as **three cartridges**, each a home screen and **four games**:
+12 original games in total, from a raycast FPS to an island-hopping RPG. Every game has
+the same title screen, in-game menu, move list and **save game** slot.
 
 <p>
-<img src="docs/screenshots/menu_volume1.png" width="320" alt="BIT-OS home screen, volume 1">
-<img src="docs/screenshots/menu_volume2.png" width="320" alt="BIT-OS home screen, volume 2">
+<img src="docs/screenshots/boot.png" width="320" alt="Cytron-Retro boot screen">
+<img src="docs/screenshots/home_volume1.png" width="320" alt="Home screen, volume 1">
 </p>
 
 ## Quick start
 
 1. Open <https://arcade.makecode.com> and create a new project.
 2. Switch to the **JavaScript** tab and delete what is there.
-3. Paste the whole of [`bit_os_volume1.ts`](bit_os_volume1.ts) **or** [`bit_os_volume2.ts`](bit_os_volume2.ts).
-4. Click **Download**, choose your micro:bit V2 arcade hardware, and copy the file to the board.
+3. Paste the whole of one cartridge file:
+   [`bit_os_volume1.ts`](bit_os_volume1.ts), [`bit_os_volume2.ts`](bit_os_volume2.ts) or
+   [`bit_os_volume3.ts`](bit_os_volume3.ts).
+4. Click **Download**, choose the micro:bit V2 arcade hardware (**N3**), and copy the `.hex` to the board.
 
-Each volume is a complete program. Load one at a time: the micro:bit holds one program.
+The micro:bit holds one program at a time, so load one cartridge at a time. High scores and
+saved games stay in the micro:bit's flash until you flash a different program.
 
-## The games
+## The cartridges
 
-| Volume 1 | | Volume 2 | |
-|---|---|---|---|
-| **Hellbit**: Doom-style FPS | <img src="docs/screenshots/hellbit.png" width="200"> | **Block Drop**: falling-block puzzle | <img src="docs/screenshots/blocks.png" width="200"> |
-| **Nitro Run**: pseudo-3D racer | <img src="docs/screenshots/racer.png" width="200"> | **Fist Clash**: 1-on-1 fighter | <img src="docs/screenshots/fist.png" width="200"> |
-| **Dead Night**: zombie survival | <img src="docs/screenshots/zombie.png" width="200"> | **Iron Storm**: run-and-gun | <img src="docs/screenshots/iron.png" width="200"> |
-| **Maze Munch**: maze chase | <img src="docs/screenshots/maze.png" width="200"> | **Night Hunter**: gothic whip action | <img src="docs/screenshots/night.png" width="200"> |
-| **Pip's Quest**: platformer | <img src="docs/screenshots/pip.png" width="200"> | **Crystal Saga**: turn-based RPG | <img src="docs/screenshots/saga_battle.png" width="200"> |
-| **City Heist**: open-world crime | <img src="docs/screenshots/heist.png" width="200"> | **Dash Rush**: high-speed runner | <img src="docs/screenshots/dash.png" width="200"> |
+| Volume 1: ACTION | Volume 2: ARCADE | Volume 3: RPG |
+|---|---|---|
+| **Hellbit**: Doom-style FPS | **City Heist**: Vice-style open world | **Pip's Quest**: platformer, 5 worlds |
+| **Dead Night**: zombie survival horror | **Nitro Run**: pseudo-3D racer | **Night Hunter**: vampire-hunting action |
+| **Iron Storm**: run-and-gun | **Dash Rush**: high-speed runner | **Crystal Saga**: island-hopping RPG |
+| **Block Drop**: falling blocks | **Fist Clash**: 1-on-1 fighter | **Maze Munch**: maze chase |
+| <img src="docs/screenshots/home_volume1.png" width="240"> | <img src="docs/screenshots/home_volume2.png" width="240"> | <img src="docs/screenshots/home_volume3.png" width="240"> |
 
-Every game, with its controls and tips, is described in **[docs/GAMES.md](docs/GAMES.md)**.
+<p>
+<img src="docs/screenshots/hellbit.png" width="200">
+<img src="docs/screenshots/zombie.png" width="200">
+<img src="docs/screenshots/iron.png" width="200">
+<img src="docs/screenshots/blocks.png" width="200">
+<br>
+<img src="docs/screenshots/heist.png" width="200">
+<img src="docs/screenshots/racer.png" width="200">
+<img src="docs/screenshots/dash.png" width="200">
+<img src="docs/screenshots/fist.png" width="200">
+<br>
+<img src="docs/screenshots/pip.png" width="200">
+<img src="docs/screenshots/night.png" width="200">
+<img src="docs/screenshots/saga.png" width="200">
+<img src="docs/screenshots/maze.png" width="200">
+</p>
 
-## Controls on the console
+Every game, with its full move list, options and tips: **[docs/GAMES.md](docs/GAMES.md)**.
+
+## Using the console
 
 | Where | Control | Action |
 |---|---|---|
-| Home screen | D-pad | choose a game |
-| Home screen | A | play |
-| In any game | hold **A + B** for about half a second | pause: **A** resume, **B** back to the home screen |
-| In any game | **MENU** | Arcade's menu (volume, sleep...); its red **X** exits to BIT-OS |
-| Game over | A / B | play again / back to the home screen |
+| Boot | (wait 2 s) | Cytron logo, then the home screen |
+| Home screen | Left / Right, A | choose a game, open it |
+| Home screen, top right | | battery level bar and percentage (see [HARDWARE.md](docs/HARDWARE.md#battery-gauge)) |
+| Game title screen | Up / Down, A | **NEW GAME**, **CONTINUE** (saved game), **MOVE LIST**, **BIT-OS HOME** |
+| In any game | **MENU** (or hold **A + B**) | game menu: **RESUME**, **MOVE LIST**, **SAVE GAME**, game options, **SOUND**, **EXIT TO BIT-OS** |
+| Exit | A / B | confirm / cancel ("unsaved progress will be lost") |
 
-High scores are saved in the micro:bit's flash, one per game, and survive power-off.
+The game stops completely while its menu is open (enemies can't hurt you). Hellbit, Dead
+Night and City Heist use hold-B for weapon swaps, so in those three only MENU opens the menu.
 
 <p>
-<img src="docs/screenshots/pause.png" width="240" alt="Pause screen">
-<img src="docs/screenshots/menu_exit.png" width="240" alt="MENU card menu with Exit to BIT-OS">
+<img src="docs/screenshots/title.png" width="240" alt="Game title screen">
+<img src="docs/screenshots/game_menu.png" width="240" alt="In-game menu">
+<img src="docs/screenshots/move_list.png" width="240" alt="Move list">
+<img src="docs/screenshots/menu_exit.png" width="240" alt="Exit confirmation">
 </p>
 
 ## Hardware
 
 - **BBC micro:bit V2** (nRF52833, 64 MHz Cortex-M4F, 512 KB flash, 128 KB RAM)
-- A **MakeCode Arcade shield for the micro:bit** with a 160 × 120 colour screen,
-  D-pad, A and B buttons (MENU optional). Hellbit's original header names it **ARCADE:BIT**.
-- Built for MakeCode Arcade's **N3** hardware target (the nRF52833 board).
+- **Cytron ARCADE:BIT** console: 160 × 120 colour LCD, D-pad, A, B and MENU buttons,
+  speaker with mute switch, 4 × AA batteries
+- MakeCode Arcade hardware target **N3**
 
-Details, the measured flash layout and why there are two volumes: **[docs/HARDWARE.md](docs/HARDWARE.md)**.
+Board details, measured flash budget and battery-gauge wiring: **[docs/HARDWARE.md](docs/HARDWARE.md)**.
 
 ## Repository layout
 
 ```
-bit_os_volume1.ts      ready to paste: home screen + 6 games
-bit_os_volume2.ts      ready to paste: home screen + 6 games
+bit_os_volume1.ts      cartridge 1, ready to paste: ACTION  (OS + 4 games)
+bit_os_volume2.ts      cartridge 2, ready to paste: ARCADE  (OS + 4 games)
+bit_os_volume3.ts      cartridge 3, ready to paste: RPG     (OS + 4 games)
 src/                   the same code as separate modules
-  00_os.ts             BIT-OS: launcher, game registry, pause, high scores, shared helpers
+  00_os.ts             Cytron-Retro OS: boot, home, title screen, game menu, saves, battery
   01_hellbit.ts ...    one file per game (12 games)
-  99_boot.ts           OS.boot()
 tools/
-  build_volumes.py     rebuilds the two volume files from src/
+  build_volumes.py     rebuilds the three cartridge files from src/
   convert_tables.py    turns number tables into flash hex buffers (size optimisation)
 docs/
-  GAMES.md             every game: rules, controls, tips
-  HARDWARE.md          board, shield, flash and RAM budget
-  ARCHITECTURE.md      how BIT-OS works inside
-  BUILDING.md          editing, rebuilding and making your own volume
+  GAMES.md             every game: rules, move list, options, saving
+  HARDWARE.md          ARCADE:BIT, flash and RAM budget, battery gauge
+  ARCHITECTURE.md      how the OS works inside, and its API for games
+  BUILDING.md          editing, rebuilding, making your own cartridge
   screenshots/         captured from the MakeCode Arcade simulator
-CHANGELOG.md           how the project evolved
+CHANGELOG.md           version history
 ```
 
 ## Editing the games
 
-Change a module in `src/`, then run:
+Change a module in `src/`, then run
 
 ```
 python3 tools/build_volumes.py
 ```
 
-and paste the regenerated volume file into MakeCode Arcade. See **[docs/BUILDING.md](docs/BUILDING.md)**.
+and paste the regenerated cartridge file into MakeCode Arcade. See **[docs/BUILDING.md](docs/BUILDING.md)**.
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE). All games, characters and art are original. The genres they
-belong to inspired them, but they use no names, characters or assets from other games.
+MIT. See [LICENSE](LICENSE). All games, characters and art are original. The genres
+inspired them, but they use no names, characters or assets from other games.

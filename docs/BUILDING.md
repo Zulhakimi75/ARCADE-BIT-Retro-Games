@@ -2,51 +2,50 @@
 
 ## Just play
 
-Paste [`bit_os_volume1.ts`](../bit_os_volume1.ts) or [`bit_os_volume2.ts`](../bit_os_volume2.ts)
-into a new MakeCode Arcade project (JavaScript tab) and click **Download**. Nothing else is
-needed.
+Paste [`bit_os_volume1.ts`](../bit_os_volume1.ts), [`bit_os_volume2.ts`](../bit_os_volume2.ts) or
+[`bit_os_volume3.ts`](../bit_os_volume3.ts) into a new MakeCode Arcade project (JavaScript tab)
+and click **Download**. Nothing else is needed.
 
 ## Edit a game
 
-1. Edit its module in `src/` (each game is one file, for example `src/11_saga.ts`).
-2. Regenerate the volume files:
+1. Edit its module in `src/` (one file per game, for example `src/11_saga.ts`).
+2. Regenerate the cartridge files:
 
    ```
-   python3 tools/build_volumes.py
+   python3 tools/build_volumes.py        # all three
+   python3 tools/build_volumes.py 2      # only volume 2
    ```
 
-   This writes `bit_os_volume1.ts` and `bit_os_volume2.ts` in the repository root: each is
-   `src/00_os.ts` + six game modules + `src/99_boot.ts`, with a header listing the games.
+   Each output is `src/00_os.ts` + four game modules + `OS.volume("...")` and `OS.boot()`,
+   with a header listing the games.
 3. Paste the regenerated file into MakeCode Arcade, try it in the simulator, then download.
 
-The committed volume files are exactly what the script produces: running it on an unchanged
+The committed cartridge files are exactly what the script produces: running it on an unchanged
 checkout gives byte-identical output.
 
-## Make your own volume
+## Make your own cartridge
 
-Edit the `VOLUMES` list in `tools/build_volumes.py`: choose any games, in any order (that's
-the menu order). The menu turns pages automatically if you add more than six.
+Edit the `VOLUMES` list in `tools/build_volumes.py`: a file name, a title (shown on the boot
+screen and home bar, for example `"VOLUME 1: ACTION"`) and the games, in home-screen order.
 
 ### Flash budget
 
-A volume must fit in the micro:bit V2's **344 KB program area** (see
-[HARDWARE.md](HARDWARE.md)). BIT-OS plus MakeCode's engine library take **147 KB** of it, which
-leaves **196 KB for games**. Each game adds this much on the micro:bit (real N3 builds of BIT-OS
-plus that one game):
+A cartridge must fit in the micro:bit V2's **344 KB program area** (see [HARDWARE.md](HARDWARE.md)).
+MakeCode's engine plus the OS take about 150 KB, which leaves about **193 KB for games**. Each
+game adds roughly this much (measured with real N3 builds, version 4):
 
 | Game | Size | | Game | Size |
 |---|---|---|---|---|
-| Hellbit | 46.2 KB | | Block Drop | 12.5 KB |
-| Nitro Run | 16.6 KB | | Fist Clash | 26.5 KB |
-| Dead Night | 27.8 KB | | Iron Storm | 29.1 KB |
-| Maze Munch | 21.1 KB | | Night Hunter | 34.8 KB |
-| Pip's Quest | 22.5 KB | | Crystal Saga | 45.0 KB |
-| City Heist | 41.7 KB | | Dash Rush | 25.5 KB |
+| Hellbit | 68 KB | | Fist Clash | 41 KB |
+| Crystal Saga | 63 KB | | Iron Storm | 39 KB |
+| City Heist | 61 KB | | Pip's Quest | 34 KB |
+| Dead Night | 50 KB | | Nitro Run | 28 KB |
+| Night Hunter | 47 KB | | Maze Munch | 23 KB |
+| Dash Rush | 42 KB | | Block Drop | 17 KB |
 
-Games share some engine code, so a volume is a little smaller than the sum of its games:
-volume 1 adds up to 176 KB on paper and leaves 26.8 KB free; volume 2 adds up to
-173 KB and leaves 29.6 KB free. Keep a volume's total under about 185 KB. If MakeCode says
-**"program too big by N bytes"**, move a game to the other volume or remove one.
+Games share some engine code, so a cartridge is a little smaller than the sum of its games.
+Current free space: volume 1 **20.7 KB**, volume 2 **21.9 KB**, volume 3 **27.1 KB**.
+If MakeCode says **"program too big by N bytes"**, move a game to another cartridge or remove one.
 
 ## Size tools
 
@@ -57,9 +56,10 @@ volume 1 adds up to 176 KB on paper and leaves 26.8 KB free; volume 2 adds up to
 
 ## Testing checklist before committing
 
-- Compile in MakeCode Arcade with no errors (JavaScript tab, then switch to Blocks and back if
-  you want it to re-check).
-- Play each changed game in the simulator for a minute.
-- Pause (hold A + B), resume (A), pause again and go home (B).
-- Open MENU, move to the red X card and press A: you should land on the BIT-OS home screen.
+- Compiles in MakeCode Arcade with no errors.
+- For each changed game, in the simulator:
+  - NEW GAME, play for a minute;
+  - MENU → SAVE GAME ("GAME SAVED"), MOVE LIST, any options, RESUME;
+  - MENU → EXIT TO BIT-OS → A; back on the home screen;
+  - open the game again → CONTINUE restores the save.
 - Download to the micro:bit and check there is no "program too big" message.

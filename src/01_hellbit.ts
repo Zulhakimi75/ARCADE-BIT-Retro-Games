@@ -1,29 +1,38 @@
 
 // ============================================================
-//  GAME 1: HELLBIT v3 - Doom-style FPS
-//   Up/Down walk, Left/Right turn, A fire, tap B reload, hold B swap weapon
+//  GAME 1: HELLBIT - Doom-style FPS, 4 levels
+//   Up/Down walk, Left/Right turn, A fire, tap B reload,
+//   hold B = weapon wheel (the game freezes while it is open)
+//   Kill every demon on a level to move on to the next one.
+//   MENU: minimap on/off, save, move list.
 // ============================================================
 namespace Hellbit {
 // ---------- tuning ----------
 const MOVE_SPEED = 3.2       // tiles / s forward
 const BACK_SPEED = 2.4       // tiles / s backward
-const ACCEL = 14             // how fast you reach full speed
-const FRICTION = 12          // how fast you stop
+const ACCEL = 14
+const FRICTION = 12
 const TURN_MIN = 1.4         // rad / s when you first press left/right
 const TURN_MAX = 3.8         // rad / s after holding TURN_RAMP seconds
 const TURN_RAMP = 0.3
 const P_R = 0.22             // player radius
-
-const PISTOL_CD = 0.16
-const SHOTGUN_CD = 0.55
-const PISTOL_MAG = 15
-const SHOTGUN_MAG = 6
-const PISTOL_RELOAD = 0.7
-const SHOTGUN_RELOAD = 1.0
 const SWITCH_TIME = 0.3
+const HOLD_WHEEL = 0.3       // hold B this long for the weapon wheel
+const NLEVELS = 4
 
-// ---------- palette: gritty browns, greys and blood red ----------
-const PAL_NORMAL = hex`000000ffffffd01010ff8c1affe0404a2c167a4a26b48454383838686868a0a0a02e4a1e5a8a342418107a0a0a000000`
+// weapons: 0 pistol, 1 shotgun, 2 chaingun, 3 plasma rifle
+const W_NAME = ["PISTOL", "SHOTGUN", "CHAINGUN", "PLASMA"]
+const W_MAG = [15, 8, 40, 30]
+const W_CD = [0.16, 0.55, 0.085, 0.12]
+const W_RELOAD = [0.7, 1.0, 1.1, 0.9]
+const W_AMMO = [0, 1, 0, 2]          // ammo type: 0 bullets, 1 shells, 2 cells
+const AMMO_MAX = [200, 50, 150]
+const AMMO_CH = "BSC"
+
+// ---------- palette: gritty browns, greys, blood red, toxic green ----------
+const PAL_NORMAL = hex`000000ffffffd01010ff8c1affe0404a2c167a4a26b48454383838686868a0a0a02e5a1e60c83c2418107a0a0a000000`
+// 1 white 2 red 3 orange 4 yellow 5 dk brown 6 brown 7 tan 8 dk grey 9 grey 10 lt grey
+// 11 dk green 12 green 13 near-black brown 14 dark red 15 black
 
 function tintPal(r: number, g: number, b: number, amt: number): Buffer {
     const out = Buffer.create(48)
@@ -39,27 +48,27 @@ let PAL_HURT1: Buffer = null
 let PAL_HURT2: Buffer = null
 let PAL_BONUS: Buffer = null
 
-// colour -> one step darker (used for lighting falloff)
-const DARK = [0, 10, 14, 2, 3, 13, 5, 6, 15, 8, 9, 13, 11, 15, 5, 15]
-const SHADE: number[][] = []
+// colour -> one step darker (lighting falloff)
+const DARK = hex`000a0e02030d05060f08090d0b0f050f`
+const SHADE: Buffer[] = []
 function buildShade() {
-    let cur: number[] = []
-    for (let i = 0; i < 16; i++) cur.push(i)
+    let cur = control.createBuffer(16)
+    for (let i = 0; i < 16; i++) cur[i] = i
     for (let l = 0; l < 4; l++) {
         SHADE.push(cur)
-        const nxt: number[] = []
-        for (let i = 0; i < 16; i++) nxt.push(DARK[cur[i]])
+        const nxt = control.createBuffer(16)
+        for (let i = 0; i < 16; i++) nxt[i] = DARK[cur[i]]
         cur = nxt
     }
 }
 
 // ---------- screen layout ----------
 const SCR_W = 160
-const SCR_H = screen.height
+const SCR_H = 120
 const HUD_H = 20
 const VIEW_H = SCR_H - HUD_H
 const HORIZON = VIEW_H >> 1
-const COL_W = 2              // 2 = 80 rays. Set to 4 (40 rays) for even more speed.
+const COL_W = 2              // 80 rays
 const COLS = SCR_W / COL_W
 const PLANE = 0.66
 
@@ -71,35 +80,20 @@ function buildCamX() {
     for (let c = 0; c < COLS; c++) CAMX.push(Math.floor((2 * c / COLS - 1) * ONE))
 }
 
-// ---------- map ----------
-// S stone  # brick  T tech  D door  X exit switch   P player
-// g grunt  f fiend  h medkit  a ammo clip  s shells  G shotgun  r armor
-const MAP = [
-    "SSSSSSSSSSSSSSSSSSSSSSSS",
-    "S.....a..S......g...h.sS",
-    "S.P......S.............S",
-    "S........D....TTTTT....S",
-    "S...g....S....TTXTT....S",
-    "S........S.....f.......S",
-    "SSSSDSSSSS.............S",
-    "#......#...#####D#####.S",
-    "#..G...#...#.........#.S",
-    "#......D...#..g...f..#.S",
-    "#..h...#...#.........#.S",
-    "####D###...###...#####.S",
-    "#......#...............S",
-    "#.g..a.#...TTT...TTT...S",
-    "#......D...T.....r.T.g.S",
-    "#.f....#...T..f....T...S",
-    "#......#...TTT...TTT...S",
-    "#####.###..............S",
-    "#..s.....#....g....a...S",
-    "#.......f#.............S",
-    "#..g.....D...f......h..S",
-    "#.....h..#...........s.S",
-    "#..a.....#....r..g.....S",
-    "########################"
+// ---------- maps (24 x 24, one string per level) ----------
+// S stone  # brick  T tech  R hell rock  D door  X switch panel  P player
+// g grunt  f fiend  b brute  K baron (boss)
+// h medkit  a clip  s shells  c cells  r armor  G shotgun  C chaingun  Z plasma rifle
+const MAPS = [
+    "SSSSSSSSSSSSSSSSSSSSSSSSS.....a..S......g...h.sSS.P......S.............SS........D....TTTTT....SS...g....S....TTXTT....SS........S.....f.......SSSSSDSSSSS.............S#......#...#####D#####.S#..G...#...#.........#.S#......D...#..g...f..#.S#..h...#...#.........#.S####D###...###...#####.S#......#...............S#.g..a.#...TTT...TTT...S#......D...T.....r.T.g.S#.f....#...T..f....T...S#......#...TTT...TTT...S#####.###..............S#..s.....#....g....a...S#.......f#.............S#..g.....D...f......h..S#.....h..#...........s.S#..a.....#....r..g.....S########################",
+    "TTTTTTTTTTTTTTTTTTTTTTTTT......T.......g.......TT.P....D...............TT......T...TTTDTTT..f..TTTTDTTTT...T.....T.....TT......T...T..s..T.....TT..g...T...T..C..T..g..TT......D...TTTTTTT.....TT..a...T...............TTTTTTTTT...SSSSDSSSS...TT..........S......S....TT..f.......S..g...S..h.TT..........S......S....TT.....TTT..SSSSSSSS....TT.g...TcT..............TT.....TDT....g.....b...TT..............TTDTT...TTTTDTTTTTTT....T...T...TT.........T....T.c.T...TT..b...g..D....T...T.g.TT.........T....TTTTT...TT..h...s..T...........aTT.....r...T....f.......TTTTTTTTTTTTTTTTTTTTTTTTT",
+    "SSSSSSSSSSSSSSSSSSSSSSSSS..........S...........SS.P........D.....g.....SS..........S...........SS...####...S..#######..SS...#.h#...S..#..f..#..SS...#..D...S..#.....#..SS...####...S..###D###..SS.g........S...........SSSSSSDSSSSSSSSSSSDSSSSSSS.........b............SS..####.......####..g..SS..#.s#..f....#.c#.....SS..#..D.......D..#.....SS..####...b...####.....SS........RRRR..........SS..g.....RssR.....f....SSSSSDSSSSRRDRSSSSSSSDSSSS.......#.....#........SS.f.....D..Z..D....g...SS.......#.....#........SS..h....#######....b...SS..a......g.........h..SSSSSSSSSSSSSSSSSSSSSSSSS",
+    "RRRRRRRRRRRRRRRRRRRRRRRRR......R.........R..c..RR.P....R...f.....R..f..RR......D.........D.....RR..h...R...RRRRR.R.....RRRRDRRRR...R.s.R.RRRDRRRR..........R...R.......RR...f......RRDRR...b...RR.....................gRR..g....b........f.....RRRRRRRRRRRRDDRRRRRRRRRRRR......................RR..RR..............RR..RR..RR......f.......RR..RR......................RR..h.......K........c..RR......................RR..RR..............RR..RR..RR..b........b..RR..RR......................RR.s..a..............h..RR...r..........c....a..RR......................RRRRRRRRRRRRRRRRRRRRRRRRR"
 ]
+const LNAME = ["THE HANGAR", "TECH BASE", "STONE KEEP", "INFERNO"]
+// ceiling / floor colour bands per level (top to bottom)
+const CEIL = hex`090815150a09080f08090f0f0e0d0f0f`
+const FLOOR = hex`0f0d0505080f0908080d050f0d0d0e0e`
 const MW = 24
 const MH = 24
 
@@ -108,6 +102,7 @@ const T_STONE = 2
 const T_TECH = 3
 const T_DOOR = 4
 const T_EXIT = 5
+const T_HELL = 6
 
 // ---------- procedural wall textures ----------
 function noise(x: number, y: number): number {
@@ -121,21 +116,27 @@ function makeTex(kind: number): Image {
             const n = noise(x, y)
             let c = 0
             if (kind == T_BRICK) {
-                const off = (Math.idiv(y, 4) % 2) * 4
-                if (y % 4 == 3 || (x + off) % 8 == 0) c = 5
+                const row = Math.idiv(y, 4)
+                const off = (row % 2) * 4
+                const bx = (x + off) % 8
+                if (y % 4 == 3) c = 13
+                else if (bx == 0) c = 5
                 else {
                     c = 6
-                    if (y % 4 == 0) c = 7
-                    if (n < 10) c = 7
-                    else if (n > 90) c = 14
+                    if (y % 4 == 0 || bx == 1) c = 7          // lit top/left edge of each brick
+                    if (n < 8) c = 7
+                    else if (n > 88) c = 14
+                    if (y % 4 == 2 && bx == 7) c = 5
                 }
             } else if (kind == T_STONE) {
                 const off = (Math.idiv(y, 5) % 2) * 3
                 if (y % 5 == 4 || (x + off) % 6 == 0) c = 8
                 else {
                     c = 9
-                    if (n < 14) c = 10
+                    if (y % 5 == 0) c = 10
+                    if (n < 12) c = 10
                     else if (n > 84) c = 8
+                    if (n == 40 || n == 41) c = 11            // moss
                 }
             } else if (kind == T_TECH || kind == T_EXIT) {
                 c = 8
@@ -146,15 +147,17 @@ function makeTex(kind: number): Image {
                         c = 9
                         if (x == 3 || y == 2) c = 10
                         if (x == 12 || y == 10) c = 15
+                        if (y >= 4 && y <= 8 && x >= 5 && x <= 10 && (y & 1) == 0) c = 8   // vent slats
                     }
                     if (y == 13 && (x == 4 || x == 7 || x == 10)) c = 12
                     if (y == 13 && x == 13) c = 2
+                    if (x == 1 && y > 1 && y < 14) c = 9
                 } else {
                     if (y == 1 && x >= 2 && x <= 13) c = 2
                     if (y == 2 && x >= 2 && x <= 13) c = 14
                     if (x >= 4 && x <= 11 && y >= 4 && y <= 13) c = 10
                     if (x >= 6 && x <= 9 && y >= 6 && y <= 11) c = 9
-                    if (x >= 7 && x <= 8 && y >= 5 && y <= 9) c = 2
+                    if (x >= 7 && x <= 8 && y >= 5 && y <= 9) c = 12
                 }
             } else if (kind == T_DOOR) {
                 c = 9
@@ -162,6 +165,14 @@ function makeTex(kind: number): Image {
                 if (x == 1 || x == 5 || x == 9 || x == 13) c = 10
                 if (y == 0 || y == 15 || x == 0 || x == 15) c = 5
                 if (y >= 7 && y <= 8) c = ((x + y) % 4 < 2) ? 4 : 15
+            } else {
+                // hell rock: dark red stone with glowing cracks
+                c = 14
+                if (n < 20) c = 2
+                if (n > 80) c = 13
+                const crack = (x * 5 + y * 3) % 23
+                if (crack == 0 || (x == ((y * 7) % 16) && y % 3 == 0)) c = 3
+                if (y % 8 == 7 && (x + Math.idiv(y, 8) * 5) % 9 > 1) c = 13
             }
             im.setPixel(x, y, c)
         }
@@ -169,27 +180,24 @@ function makeTex(kind: number): Image {
     return im
 }
 
-function shadeImage(src: Image, map: number[]): Image {
-    const out = image.create(src.width, src.height)
-    for (let y = 0; y < src.height; y++)
-        for (let x = 0; x < src.width; x++)
-            out.setPixel(x, y, map[src.getPixel(x, y)])
+function shadeImage(src: Image, map: Buffer): Image {
+    const out = src.clone()
+    out.mapRect(0, 0, src.width, src.height, map)
     return out
 }
 
 // TEX[tile][light level 0..3]
 const TEX: Image[][] = [[]]
 function buildTex() {
-for (let k = 1; k <= 5; k++) {
-    const base = makeTex(k)
-    const lv: Image[] = []
-    for (let l = 0; l < 4; l++) lv.push(shadeImage(base, SHADE[l]))
-    TEX.push(lv)
-}
+    for (let k = 1; k <= 6; k++) {
+        const base = makeTex(k)
+        const lv: Image[] = []
+        for (let l = 0; l < 4; l++) lv.push(shadeImage(base, SHADE[l]))
+        TEX.push(lv)
+    }
 }
 
 // ---------- sprites (rows are bottom-aligned in a 16x16 frame) ----------
-const HEX = "0123456789abcdef"
 function spr(rows: string[]): Image {
     const im = image.create(16, 16)
     const top = 16 - rows.length
@@ -197,14 +205,14 @@ function spr(rows: string[]): Image {
         const r = rows[y]
         for (let x = 0; x < 16; x++) {
             const ch = r.charAt(x)
-            if (ch != "." && ch != "") im.setPixel(x, top + y, HEX.indexOf(ch))
+            if (ch != "." && ch != "") im.setPixel(x, top + y, "0123456789abcdef".indexOf(ch))
         }
     }
     return im
 }
 
-// A monster animation frame plus its hitbox: one bit per texture column
-// that holds a solid part of the body (at least 2 opaque pixels).
+// A monster frame plus its hitbox: one bit per texture column that holds
+// a solid part of the body (at least 2 opaque pixels).
 class Frame {
     img: Image
     mask: number
@@ -219,126 +227,63 @@ class Frame {
         this.mask = m
     }
 }
-function frame(rows: string[]): Frame {
-    return new Frame(spr(rows))
-}
 
-let FIEND_W1: Frame = null
-let FIEND_W2: Frame = null
-let FIEND_ATK: Frame = null
-let FIEND_DIE: Frame = null
-let FIEND_DEAD: Frame = null
-let GRUNT_W1: Frame = null
-let GRUNT_W2: Frame = null
-let GRUNT_ATK: Frame = null
-let GRUNT_DIE: Frame = null
-let GRUNT_DEAD: Frame = null
-let SPR_MED: Image = null
-let SPR_CLIP: Image = null
-let SPR_SHELLS: Image = null
-let SPR_SHOTGUN: Image = null
-let SPR_ARMOR: Image = null
+// FR[kind] = [walk1, walk2, attack, dying, dead]
+const FR: Frame[][] = []
+let SPR_ITEM: Image[] = []
 let SPR_FIREBALL: Image = null
+let SPR_PLASMA: Image = null
 let SPR_PUFF: Image = null
 let SPR_BLOOD: Image = null
 
-function buildSprites() {
-    // Fiend: horned brown demon that throws fireballs and claws up close
-    const FIEND_UPPER = [
-        "...5........5...",
-        "...65......56...",
-        "....66666666....",
-        "....63666636....",
-        "....66777766....",
-        "....6e7777e6....",
-        "...5566666655...",
-        "..556666666655.."
-    ]
-    FIEND_W1 = frame(FIEND_UPPER.concat([
-        ".55.66666666.55.",
-        ".5..66655666..5.",
-        ".7..66666666..7.",
-        "....66655666....",
-        "....666..666....",
-        "....55....55....",
-        "....55....55....",
-        "...555....555..."
-    ]))
-    FIEND_W2 = frame(FIEND_UPPER.concat([
-        ".55.66666666.55.",
-        ".5..66655666..5.",
-        ".7..66666666..7.",
-        "....66655666....",
-        "....666..666....",
-        "...55......55...",
-        "..55........55..",
-        ".555........555."
-    ]))
-    FIEND_ATK = frame(FIEND_UPPER.concat([
-        "355.66666666.553",
-        "34..66655666..43",
-        "....66666666....",
-        "....66655666....",
-        "....666..666....",
-        "....55....55....",
-        "....55....55....",
-        "...555....555..."
-    ]))
-    FIEND_DIE = frame([
-        "......5..5......",
-        ".....666666.....",
-        "....63666636....",
-        "...e66666666e...",
-        "..e6666666666e..",
-        "..e2666666662e..",
-        "...ee666666ee...",
-        "....e2e22e2e....",
-        "...e22222222e..."
-    ])
-    FIEND_DEAD = frame([
-        "....5..3...5....",
-        "..e66666666666e.",
-        ".e2e666e66e662e.",
-        "ee222e2222e222ee"
-    ])
+function frames(upper: string[], l1: string[], l2: string[], atk: string[], die: string[], dead: string[]): Frame[] {
+    return [new Frame(spr(upper.concat(l1))), new Frame(spr(upper.concat(l2))),
+        new Frame(spr(atk)), new Frame(spr(die)), new Frame(spr(dead))]
+}
 
+function recolor(src: Frame[], map: Buffer): Frame[] {
+    const out: Frame[] = []
+    for (const f of src) out.push(new Frame(shadeImage(f.img, map)))
+    return out
+}
+
+function buildSprites() {
     // Grunt: possessed soldier with a rifle
-    const GRUNT_UPPER = [
+    const GU = [
         "......777.......",
-        ".....77777......",
+        ".....7a7a7......",
         ".....7f7f7......",
         ".....77e77......",
         "......777.......",
-        "....bbbbbbb....."
-    ]
-    GRUNT_W1 = frame(GRUNT_UPPER.concat([
+        "....bbbbbbb.....",
         "...bbcbbbcbb....",
         "...bbcbbbcbb888.",
-        "...7bbbbbbb7....",
+        "...7bbbbbbb7.9..",
         "...7.bbbbb.7....",
-        ".....55555......",
+        ".....55555......"
+    ]
+    FR.push(frames(GU, [
         ".....bb.bb......",
         ".....bb.bb......",
         ".....bb.bb......",
         ".....55.55......",
         "....555.555....."
-    ]))
-    GRUNT_W2 = frame(GRUNT_UPPER.concat([
-        "...bbcbbbcbb....",
-        "...bbcbbbcbb888.",
-        "...7bbbbbbb7....",
-        "...7.bbbbb.7....",
-        ".....55555......",
+    ], [
         ".....bb..bb.....",
         "....bb...bb.....",
         "....bb....bb....",
         "....55....55....",
         "...555....555..."
-    ]))
-    GRUNT_ATK = frame(GRUNT_UPPER.concat([
+    ], [
+        "......777.......",
+        ".....7a7a7......",
+        ".....7f7f7......",
+        ".....77e77......",
+        "......777.......",
+        "....bbbbbbb.....",
         "...bbcbbbcbb....",
-        "...bbbb888884...",
-        "...7bbb7........",
+        "...bbbb8888843..",
+        "...7bbb7....4...",
         "....bbbbb.......",
         ".....55555......",
         ".....bb.bb......",
@@ -346,8 +291,7 @@ function buildSprites() {
         ".....bb.bb......",
         ".....55.55......",
         "....555.555....."
-    ]))
-    GRUNT_DIE = frame([
+    ], [
         "......777.......",
         ".....7f7f7......",
         "....bbbbbbb.....",
@@ -357,60 +301,201 @@ function buildSprites() {
         "....e55555e.....",
         "...e2e22e2e.....",
         "..e22222222e...."
-    ])
-    GRUNT_DEAD = frame([
+    ], [
         "......7f7.......",
         "..e.bbbbbbbbe...",
         ".e2ebbcbbcb2e5..",
         "ee22e222e2222ee."
-    ])
+    ]))
 
-    // pickups
-    SPR_MED = spr([
+    // Fiend: horned brown demon that throws fireballs and claws up close
+    const FU = [
+        "...5........5...",
+        "...65......56...",
+        "....66666666....",
+        "....63666636....",
+        "....66777766....",
+        "....6e1e1ee6....",
+        "...5566666655...",
+        "..556666666655..",
+        ".55.66666666.55.",
+        ".5..66655666..5.",
+        ".7..66666666..7.",
+        "....66655666....",
+        "....666..666...."
+    ]
+    const fiend = frames(FU, [
+        "....55....55....",
+        "....55....55....",
+        "...555....555..."
+    ], [
+        "...55......55...",
+        "..55........55..",
+        ".555........555."
+    ], [
+        "...5........5...",
+        "...65......56...",
+        "....66666666....",
+        "....63666636....",
+        "....66777766....",
+        "....6e1e1ee6....",
+        "...5566666655...",
+        "..556666666655..",
+        "355.66666666.553",
+        "34..66655666..43",
+        "....66666666....",
+        "....66655666....",
+        "....666..666....",
+        "....55....55....",
+        "....55....55....",
+        "...555....555..."
+    ], [
+        "......5..5......",
+        ".....666666.....",
+        "....63666636....",
+        "...e66666666e...",
+        "..e6666666666e..",
+        "..e2666666662e..",
+        "...ee666666ee...",
+        "....e2e22e2e....",
+        "...e22222222e..."
+    ], [
+        "....5..3...5....",
+        "..e66666666666e.",
+        ".e2e666e66e662e.",
+        "ee222e2222e222ee"
+    ])
+    FR.push(fiend)
+
+    // Brute: hulking red beast that charges and bites
+    const BU = [
+        ".....eeeeee.....",
+        "...ee222222ee...",
+        "..e2224224222e..",
+        "..e2222222222e..",
+        ".e22e111111e22e.",
+        ".e22ee1e1eee22e.",
+        "e222eeeeeeee222e",
+        "e22222222222222e",
+        "e22e22222222e22e",
+        ".ee.e222222e.ee.",
+        "....e222222e...."
+    ]
+    FR.push(frames(BU, [
+        "....e22..22e....",
+        "....e22..22e....",
+        "...ee2e..e2ee...",
+        "..eee......eee.."
+    ], [
+        "...e22....22e...",
+        "..e22......22e..",
+        "..ee2e....e2ee..",
+        ".eee........eee."
+    ], [
+        ".....eeeeee.....",
+        "...ee222222ee...",
+        "..e2224224222e..",
+        "..e2222222222e..",
+        ".e22e1ffff1e22e.",
+        ".e22ef1ff1fe22e.",
+        "e222effffffe222e",
+        "e22222222222222e",
+        "e22e22222222e22e",
+        ".ee.e222222e.ee.",
+        "....e222222e....",
+        "....e22..22e....",
+        "....e22..22e....",
+        "...ee2e..e2ee...",
+        "..eee......eee.."
+    ], [
+        "....eeeeeeee....",
+        "...e22222222e...",
+        "..e2e222222e2e..",
+        "..e22eeeeee22e..",
+        ".e222222222222e.",
+        ".ee2e222222e2ee.",
+        "..ee22e22e22ee..",
+        "..e2222222222e.."
+    ], [
+        "..e22e222e22e...",
+        ".e2222e22e2222e.",
+        "ee222222222222ee",
+        "eeeeeeeeeeeeeeee"
+    ]))
+
+    // Baron (boss): the fiend body in hell-red with burning eyes
+    const bm = control.createBuffer(16)
+    for (let i = 0; i < 16; i++) bm[i] = i
+    bm[6] = 14; bm[5] = 13; bm[7] = 2; bm[3] = 4; bm[14] = 3
+    FR.push(recolor(fiend, bm))
+
+    // pickups: med, clip, shells, shotgun, armor, cells, chaingun, plasma rifle
+    SPR_ITEM = [spr([
         "...1111111111...",
         "..111112211111..",
         "..111222222111..",
         "..111112211111..",
         "..111112211111..",
         "..aaaaaaaaaaaa.."
-    ])
-    SPR_CLIP = spr([
+    ]), spr([
         ".....4.4.4......",
         ".....3.3.3......",
         "....88888888....",
         "....86666668....",
         "....86666668....",
         "....88888888...."
-    ])
-    SPR_SHELLS = spr([
+    ]), spr([
         "...2222222222...",
         "...2e4e4e4e42...",
         "...2222222222...",
         "...2eeeeeeee2...",
         "...2222222222..."
-    ])
-    SPR_SHOTGUN = spr([
-        ".888888888855...",
+    ]), spr([
+        ".a888888888855..",
         ".9999999996655..",
         "..........555..."
-    ])
-    SPR_ARMOR = spr([
+    ]), spr([
         "....cc....cc....",
         "...cccc..cccc...",
         "...cccccccccc...",
-        "...cccbbbbccc...",
+        "...ccc1bb1ccc...",
         "...cccbbbbccc...",
         "....cccccccc....",
         "....cccccccc....",
         ".....cccccc....."
-    ])
+    ]), spr([
+        "......8888......",
+        ".....8cccc8.....",
+        ".....8c11c8.....",
+        ".....8cccc8.....",
+        ".....8bbbb8.....",
+        ".....8cccc8.....",
+        "......8888......"
+    ]), spr([
+        ".a99999999655...",
+        ".8888888886665..",
+        ".a99999999655...",
+        "..........555..."
+    ]), spr([
+        "..ccc8888886....",
+        ".c1c99999996655.",
+        "..ccc8888886555.",
+        "..........55...."
+    ])]
     SPR_FIREBALL = spr([
         ".......44.......",
         ".....334433.....",
-        "....33444433....",
+        "....33414433....",
         "....33444433....",
         ".....334433.....",
         ".......33......."
+    ])
+    SPR_PLASMA = spr([
+        "......bccb......",
+        ".....bc11cb.....",
+        ".....c1111c.....",
+        ".....bc11cb.....",
+        "......bccb......"
     ])
     SPR_PUFF = spr([
         "......a.a.......",
@@ -426,12 +511,17 @@ function buildSprites() {
         ".....2e2e.......",
         "......2.2......."
     ])
-
 }
 
 // ---------- game objects ----------
 const K_GRUNT = 0
 const K_FIEND = 1
+const K_BRUTE = 2
+const K_BARON = 3
+const K_HP = [20, 60, 100, 600]
+const K_SCALE = [0.8, 0.9, 0.85, 1.25]
+const K_SPEED = [1.1, 1.4, 2.4, 1.0]
+const K_SCORE = [100, 200, 300, 3000]
 const S_IDLE = 0
 const S_CHASE = 1
 const S_ATTACK = 2
@@ -454,7 +544,7 @@ class Monster {
         this.kind = kind
         this.x = x
         this.y = y
-        this.hp = kind == K_GRUNT ? 20 : 60
+        this.hp = K_HP[kind]
         this.state = S_IDLE
         this.timer = 0
         this.cd = 1
@@ -469,6 +559,9 @@ const I_CLIP = 1
 const I_SHELLS = 2
 const I_SHOTGUN = 3
 const I_ARMOR = 4
+const I_CELLS = 5
+const I_CHAIN = 6
+const I_PLASMA = 7
 
 class Item {
     kind: number
@@ -498,57 +591,33 @@ class Shot {
     }
 }
 
-// ---------- build world ----------
+// ---------- world state ----------
 let grid: number[] = []
 let doorAmt: number[] = []
 let openingDoors: number[] = []
 let monsters: Monster[] = []
 let items: Item[] = []
 let fireballs: Shot[] = []
+let bolts: Shot[] = []
 let puffs: Shot[] = []
 let bloods: Shot[] = []
 let px = 1.5
 let py = 1.5
 let ang = 0
-
-function buildWorld() {
-for (let y = 0; y < MH; y++) {
-    for (let x = 0; x < MW; x++) {
-        const ch = MAP[y].charAt(x)
-        const cx = x + 0.5
-        const cy = y + 0.5
-        let t = 0
-        if (ch == "#") t = T_BRICK
-        else if (ch == "S") t = T_STONE
-        else if (ch == "T") t = T_TECH
-        else if (ch == "D") t = T_DOOR
-        else if (ch == "X") t = T_EXIT
-        else if (ch == "P") { px = cx; py = cy }
-        else if (ch == "g") monsters.push(new Monster(K_GRUNT, cx, cy))
-        else if (ch == "f") monsters.push(new Monster(K_FIEND, cx, cy))
-        else if (ch == "h") items.push(new Item(I_MED, cx, cy))
-        else if (ch == "a") items.push(new Item(I_CLIP, cx, cy))
-        else if (ch == "s") items.push(new Item(I_SHELLS, cx, cy))
-        else if (ch == "G") items.push(new Item(I_SHOTGUN, cx, cy))
-        else if (ch == "r") items.push(new Item(I_ARMOR, cx, cy))
-        grid.push(t)
-        doorAmt.push(0)
-    }
-}
-totalMonsters = monsters.length
-}
+let level = 0
 let totalMonsters = 0
+let mmImg: Image = null
+let mmOn = false
 
 // ---------- player state ----------
 let health = 100
 let armor = 0
-let bullets = 60        // pistol reserve
-let shells = 0          // shotgun reserve
-let pistolMag = PISTOL_MAG
-let shotMag = 0
-let hasShotgun = false
-let weapon = 0          // 0 pistol, 1 shotgun
+let ammo = [60, 0, 0]
+let mags = [15, 0, 0, 0]
+let owned = 1               // bit per weapon
+let weapon = 0
 let kills = 0
+let score = 0
 let fireCd = 0
 let flashT = 0
 let recoil = 0
@@ -560,6 +629,7 @@ let sway = 0
 let fireAnim = 9
 let flashSeed = 0
 let pumpSnd = true
+let spin = 0
 let reloadT = 0
 let reloadDur = 1
 let switchT = 0
@@ -569,8 +639,15 @@ let hitMarkT = 0
 let aimOnEnemy = false
 let aimT = 0
 let bHeld = 0
-let bSwitchDone = false
-let levelDone = false
+let bLock = false
+let wheelOn = false
+let wheelSel = 0
+let levelDone = false        // run over (death or final victory)
+let clearT = -1              // >= 0 while the LEVEL CLEAR banner shows
+let bannerT = 0
+let faceLook = 0
+let faceT = 0
+let snap: number[] = []      // state at the start of this level (what SAVE stores)
 
 // movement state
 let vx = 0
@@ -578,12 +655,10 @@ let vy = 0
 let turnVel = 0
 let turnHeld = 0
 let lastTurn = 0
-
-// cached view direction (updated once per frame)
 let cosA = 1
 let sinA = 0
 
-let zbuf: number[] = []        // fixed-point perpendicular wall distance per column
+let zbuf: number[] = []      // fixed-point perpendicular wall distance per column
 
 // ---------- helpers ----------
 function tileAt(x: number, y: number): number {
@@ -598,8 +673,8 @@ function canStand(x: number, y: number, r: number): boolean {
         tileAt(x - r, y + r) == 0 && tileAt(x + r, y + r) == 0
 }
 
-// True if moving from (x0,y0) to (x1,y1) would push into a living monster
-// (or into the player, when a monster is moving). Moving apart is always allowed.
+// true if moving from (x0,y0) to (x1,y1) pushes into a living monster
+// (or into the player, when a monster is moving). Moving apart is allowed.
 function crowded(x0: number, y0: number, x1: number, y1: number, self: Monster): boolean {
     for (const o of monsters) {
         if (o == self || o.state >= S_DYING) continue
@@ -630,15 +705,11 @@ let rMY = 0
 let pxF = 0
 let pyF = 0
 
-// rdx, rdy: ray direction * ONE (ints). Uses pxF / pyF as origin.
-// Returns perpendicular distance * ONE (int). All maths stays in small ints.
 function castRayFx(rdx: number, rdy: number): number {
     let mx = pxF >> FP
     let my = pyF >> FP
     const adx = rdx < 0 ? -rdx : rdx
     const ady = rdy < 0 ? -rdy : rdy
-    // a ray (almost) parallel to an axis never crosses that axis' grid lines:
-    // give it a huge side distance so it is never chosen (and nothing overflows)
     const HUGE = 1 << 28
     const ddx = adx < 16 ? HUGE : Math.idiv(1 << 20, adx)
     const ddy = ady < 16 ? HUGE : Math.idiv(1 << 20, ady)
@@ -667,7 +738,6 @@ function castRayFx(rdx: number, rdy: number): number {
     return side == 0 ? sdx - ddx : sdy - ddy
 }
 
-// float wrapper for gameplay code (shooting, exit switch, crosshair)
 function castRay(rdx: number, rdy: number): number {
     pxF = Math.floor(px * ONE)
     pyF = Math.floor(py * ONE)
@@ -685,27 +755,15 @@ function lineOfSight(x0: number, y0: number, x1: number, y1: number): boolean {
 }
 
 function monsterFrame(m: Monster): Frame {
-    const walk = Math.floor(m.anim * 4) % 2 == 0
-    if (m.kind == K_GRUNT) {
-        if (m.state == S_DEAD) return GRUNT_DEAD
-        if (m.state == S_DYING) return GRUNT_DIE
-        if (m.state == S_ATTACK) return GRUNT_ATK
-        if (m.state == S_IDLE) return GRUNT_W1
-        return walk ? GRUNT_W1 : GRUNT_W2
-    }
-    if (m.state == S_DEAD) return FIEND_DEAD
-    if (m.state == S_DYING) return FIEND_DIE
-    if (m.state == S_ATTACK) return FIEND_ATK
-    if (m.state == S_IDLE) return FIEND_W1
-    return walk ? FIEND_W1 : FIEND_W2
+    const f = FR[m.kind]
+    if (m.state == S_DEAD) return f[4]
+    if (m.state == S_DYING) return f[3]
+    if (m.state == S_ATTACK) return f[2]
+    if (m.state == S_IDLE) return f[0]
+    return Math.floor(m.anim * 4) % 2 == 0 ? f[0] : f[1]
 }
 
-function monScale(m: Monster): number {
-    return m.kind == K_GRUNT ? 0.8 : 0.9
-}
-
-// Pixel-accurate hitscan against monsters (see v2 notes).
-// With cosA/sinA: camera-space depth ty = dot(dir, s), lateral tx = cross / PLANE.
+// pixel-accurate hitscan against monsters (uses each frame's column mask)
 function traceMonster(spread: number, maxPerp: number): Monster {
     const hx = (SCR_W / 2) * (1 + Math.tan(spread) / PLANE)
     let best: Monster = null
@@ -718,7 +776,7 @@ function traceMonster(spread: number, maxPerp: number): Monster {
         if (ty <= 0.15 || ty >= bestTy) continue
         const tx = (cosA * sy - sinA * sx) / PLANE
         const screenX = (SCR_W / 2) * (1 + tx / ty)
-        const sprH = VIEW_H / ty * monScale(m)
+        const sprH = VIEW_H / ty * K_SCALE[m.kind]
         const texel = sprH / 16
         const u = Math.floor((hx - (screenX - sprH / 2)) / texel)
         let tol = Math.ceil(2 / texel)
@@ -738,15 +796,16 @@ function traceMonster(spread: number, maxPerp: number): Monster {
 }
 
 function hurtPlayer(dmg: number) {
-    if (levelDone) return
+    if (levelDone || clearT >= 0) return
     const saved = Math.min(armor, Math.idiv(dmg, 3))
     armor -= saved
     health -= dmg - saved
     hurtT = Math.min(0.6, 0.15 + dmg * 0.02)
+    faceT = 0.6
     music.zapped.play()
     if (health <= 0) {
         health = 0
-        finish(false, kills * 100)
+        finish(false)
     }
 }
 
@@ -754,16 +813,18 @@ function damageMonster(m: Monster, dmg: number) {
     m.hp -= dmg
     if (m.hp <= 0) {
         m.state = S_DYING
-        m.timer = 0.35
+        m.timer = m.kind == K_BARON ? 0.8 : 0.35
         kills++
+        score += K_SCORE[m.kind]
         music.smallCrash.play()
         if (m.kind == K_GRUNT) items.push(new Item(I_CLIP, m.x, m.y))
+        else if (m.kind == K_BRUTE) items.push(new Item(I_SHELLS, m.x, m.y))
     } else {
         if (m.state == S_IDLE) {
             m.state = S_CHASE
             m.cd = 0.6 + Math.random()
         }
-        const painChance = m.kind == K_GRUNT ? 0.7 : 0.35
+        const painChance = m.kind == K_GRUNT ? 0.7 : (m.kind == K_BARON ? 0.08 : 0.35)
         if (Math.random() < painChance) {
             m.state = S_PAIN
             m.timer = 0.2
@@ -799,72 +860,197 @@ function wakeMonsters(radius: number) {
     }
 }
 
-// ---------- weapons: magazines, reload, switching ----------
-function magNow(): number { return weapon == 1 ? shotMag : pistolMag }
-function reserveNow(): number { return weapon == 1 ? shells : bullets }
+// ---------- weapons: magazines, reload, switching, wheel ----------
+function magNow(): number { return mags[weapon] }
+function reserveNow(): number { return ammo[W_AMMO[weapon]] }
 function busy(): boolean { return reloadT > 0 || switchT > 0 }
+function hasW(w: number): boolean { return ((owned >> w) & 1) != 0 }
 
 function startReload(): boolean {
     if (busy()) return false
-    const cap = weapon == 1 ? SHOTGUN_MAG : PISTOL_MAG
-    if (magNow() >= cap || reserveNow() <= 0) return false
-    reloadDur = weapon == 1 ? SHOTGUN_RELOAD : PISTOL_RELOAD
+    if (magNow() >= W_MAG[weapon] || reserveNow() <= 0) return false
+    reloadDur = W_RELOAD[weapon]
     reloadT = reloadDur
     music.knock.play()
     return true
 }
 
 function finishReload() {
-    if (weapon == 1) {
-        const n = Math.min(SHOTGUN_MAG - shotMag, shells)
-        shotMag += n
-        shells -= n
-    } else {
-        const n = Math.min(PISTOL_MAG - pistolMag, bullets)
-        pistolMag += n
-        bullets -= n
-    }
+    const a = W_AMMO[weapon]
+    const n = Math.min(W_MAG[weapon] - mags[weapon], ammo[a])
+    mags[weapon] += n
+    ammo[a] -= n
     music.thump.play()
 }
 
 function startSwitch(to: number) {
-    if (busy() || to == weapon) return
-    if (to == 1 && !hasShotgun) return
+    if (switchT > 0 || to == weapon || !hasW(to)) return
+    reloadT = 0
     switchTo = to
     switchT = SWITCH_TIME
     switched = false
 }
 
-// ---------- exit switch ----------
-// End of the run. Uses the light BIT-OS end card instead of the engine's
-// built-in splash/game-over screens, which add a lot of code to the download.
+function giveWeapon(w: number) {
+    const first = !hasW(w)
+    owned |= 1 << w
+    if (first) {
+        mags[w] = W_MAG[w]
+        startSwitch(w)
+        OS.toast("GOT THE " + W_NAME[w] + "!")
+    }
+}
+
+function openWheel() {
+    wheelOn = true
+    wheelSel = weapon
+    OS.blip(660, 30)
+}
+
+function closeWheel() {
+    wheelOn = false
+    bLock = true
+    startSwitch(wheelSel)
+}
+
+function wheelMove(d: number) {
+    if (!wheelOn) return
+    for (let k = 0; k < 4; k++) {
+        wheelSel = (wheelSel + d + 4) % 4
+        if (hasW(wheelSel)) break
+    }
+    OS.blip(880, 20)
+}
+
+// ---------- levels ----------
+function takeSnap() {
+    snap = [level, health, armor, ammo[0], ammo[1], ammo[2], mags[0], mags[1], mags[2], mags[3], owned, score]
+}
+
+function applySnap(a: number[]) {
+    level = a[0]; health = a[1]; armor = a[2]
+    ammo = [a[3], a[4], a[5]]
+    mags = [a[6], a[7], a[8], a[9]]
+    owned = a[10]; score = a[11]
+    weapon = 0
+    for (let w = 3; w >= 0; w--) if (hasW(w) && (mags[w] > 0 || ammo[W_AMMO[w]] > 0)) { weapon = w; break }
+}
+
+function newRun() {
+    level = 0; health = 100; armor = 0
+    ammo = [60, 0, 0]
+    mags = [15, 0, 0, 0]
+    owned = 1; weapon = 0; score = 0
+}
+
+function loadLevel(n: number) {
+    level = n
+    const map = MAPS[n]
+    grid = []
+    doorAmt = []
+    openingDoors = []
+    monsters = []
+    items = []
+    fireballs = []
+    bolts = []
+    puffs = []
+    bloods = []
+    for (let y = 0; y < MH; y++) {
+        for (let x = 0; x < MW; x++) {
+            const ch = map.charAt(y * MW + x)
+            const cx = x + 0.5
+            const cy = y + 0.5
+            let t = 0
+            if (ch == "#") t = T_BRICK
+            else if (ch == "S") t = T_STONE
+            else if (ch == "T") t = T_TECH
+            else if (ch == "D") t = T_DOOR
+            else if (ch == "X") t = T_EXIT
+            else if (ch == "R") t = T_HELL
+            else if (ch == "P") { px = cx; py = cy }
+            else {
+                const mk = "gfbK".indexOf(ch)
+                if (mk >= 0) monsters.push(new Monster(mk, cx, cy))
+                const ik = "hasGrcCZ".indexOf(ch)
+                if (ik >= 0) items.push(new Item(ik, cx, cy))
+            }
+            grid.push(t)
+            doorAmt.push(0)
+        }
+    }
+    totalMonsters = monsters.length
+    kills = 0
+    ang = 0; vx = 0; vy = 0; turnVel = 0
+    reloadT = 0; switchT = 0; fireCd = 0.3
+    wheelOn = false; bHeld = 0; bLock = true
+    clearT = -1
+    bannerT = 2.5
+    hurtT = 0; bonusT = 0
+    buildMinimap()
+    takeSnap()
+}
+
+// ---------- minimap (pre-drawn walls, see-through floor) ----------
+function mmTile(x: number, y: number) {
+    const t = grid[y * MW + x]
+    for (let k = 0; k < 4; k++) {
+        const ix = x * 2 + (k & 1)
+        const iy = y * 2 + (k >> 1)
+        let c = 0
+        if (t == T_DOOR) c = 4
+        else if (t != 0) c = 10
+        else if (((ix + iy) & 1) == 0) c = 15
+        mmImg.setPixel(ix, iy, c)
+    }
+}
+
+function buildMinimap() {
+    mmImg = image.create(MW * 2, MH * 2)
+    for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) mmTile(x, y)
+}
+
+function drawMinimap(t: Image) {
+    t.drawTransparentImage(mmImg, 2, 2)
+    t.drawRect(1, 1, MW * 2 + 2, MH * 2 + 2, 8)
+    for (const m of monsters) {
+        if (m.state >= S_DYING) continue
+        t.fillRect(2 + Math.floor(m.x * 2), 2 + Math.floor(m.y * 2), 1, 1, 2)
+    }
+    const x = 2 + Math.floor(px * 2)
+    const y = 2 + Math.floor(py * 2)
+    t.drawLine(x, y, x + Math.floor(cosA * 4), y + Math.floor(sinA * 4), 1)
+    t.fillRect(x - 1, y - 1, 2, 2, 4)
+}
+
+// ---------- end of the run ----------
 let endWin = false
-let endScore = 0
 let endBest = 0
 let endNew = false
 let endT = 0
-function finish(win: boolean, sc: number) {
+function finish(win: boolean) {
     if (levelDone) return
     levelDone = true
     endWin = win
-    endScore = sc
-    endNew = OS.submitScore(0, sc)
+    if (win) score += health * 10 + armor * 5
+    endNew = OS.submitScore(0, score)
     endBest = OS.hiScore(0)
     endT = control.millis()
-    hurtT = 0                  // stop the damage/bonus tint re-applying this frame
+    hurtT = 0
     bonusT = 0
     image.setPalette(PAL_NORMAL)
     palState = 0
     if (win) music.powerUp.play(); else music.wawawawaa.play()
 }
 
-function onExitPress() {
-    if (levelDone) {
-        if (control.millis() - endT > 800) OS.launch(0)      // A: play again
-        return
+function onA() {
+    if (wheelOn) { closeWheel(); return }
+    if (levelDone && control.millis() - endT > 800) {
+        // A: retry the level you died on (with the stats you entered it with), or a fresh run after the win
+        levelDone = false
+        if (endWin) { newRun(); loadLevel(0) }
+        else { applySnap(snap); loadLevel(level) }
+        lastTime = control.millis()
     }
-    const d = castRay(cosA, sinA)
-    if (rTile == T_EXIT && d < 1.5) finish(true, kills * 100 + health * 10 + 1000)
 }
 
 // ---------- movement (4 arrows) ----------
@@ -876,7 +1062,6 @@ function updateMovement(dt: number) {
     if (controller.up.isPressed()) fwd += 1
     if (controller.down.isPressed()) fwd -= 1
 
-    // turning: starts slow for precise aim, ramps up when held
     if (turn != 0) {
         if (turn != lastTurn) turnHeld = 0
         turnHeld += dt
@@ -895,7 +1080,6 @@ function updateMovement(dt: number) {
     cosA = Math.cos(ang)
     sinA = Math.sin(ang)
 
-    // walking: accelerate toward target velocity, friction when released
     const sp = fwd > 0 ? MOVE_SPEED : BACK_SPEED
     const tvx = cosA * fwd * sp
     const tvy = sinA * fwd * sp
@@ -932,31 +1116,68 @@ function updateMovement(dt: number) {
     sway += (turnVel * 1.8 - sway) * Math.min(1, dt * 10)
 }
 
+// ---------- firing ----------
+function fire() {
+    const w = weapon
+    mags[w]--
+    if (w == 1) {
+        for (let p = 0; p < 7; p++) fireHitscan((Math.random() - 0.5) * 0.2, 5, 15)
+        flashT = 0.07
+        recoil = 10
+        pumpSnd = false
+        music.bigCrash.play()
+        wakeMonsters(12)
+    } else if (w == 2) {
+        fireHitscan((Math.random() - 0.5) * 0.07, 5, 12)
+        flashT = 0.04
+        recoil = 2
+        OS.blip(150 + randint(0, 40), 35)
+        wakeMonsters(12)
+    } else if (w == 3) {
+        if (bolts.length < 10) bolts.push(new Shot(px + cosA * 0.3, py + sinA * 0.3, cosA * 13, sinA * 13, 1.4))
+        flashT = 0.05
+        recoil = 3
+        OS.blip(1200, 40)
+        wakeMonsters(9)
+    } else {
+        fireHitscan((Math.random() - 0.5) * 0.04, 5, 15)
+        flashT = 0.05
+        recoil = 3
+        music.pewPew.play()
+        wakeMonsters(10)
+    }
+    fireCd = W_CD[w]
+    fireAnim = 0
+    flashSeed = Math.random() * 6.28
+}
+
 // ---------- main update ----------
 let lastTime = 0
 
 function mainUpdate() {
-    if (levelDone) return
     const now = control.millis()
     let dt = (now - lastTime) / 1000
     lastTime = now
     if (dt > 0.1) dt = 0.1
     if (dt < 0) dt = 0
+    if (levelDone) return
+
+    // ----- B: tap = reload, hold = weapon wheel (world frozen while open) -----
+    if (controller.B.isPressed()) {
+        if (!bLock) {
+            bHeld += dt
+            if (!wheelOn && bHeld >= HOLD_WHEEL && clearT < 0) openWheel()
+        }
+    } else {
+        if (wheelOn) closeWheel()
+        else if (!bLock && bHeld > 0 && bHeld < HOLD_WHEEL) startReload()
+        bHeld = 0
+        bLock = false
+    }
+    if (wheelOn) return
 
     updateMovement(dt)
-
-    // ----- B: tap = reload, hold = switch weapon -----
-    if (controller.B.isPressed()) {
-        bHeld += dt
-        if (!bSwitchDone && bHeld >= 0.4) {
-            bSwitchDone = true
-            startSwitch(1 - weapon)
-        }
-    } else if (bHeld > 0) {
-        if (bHeld < 0.4) startReload()
-        bHeld = 0
-        bSwitchDone = false
-    }
+    if (bannerT > 0) bannerT -= dt
 
     // ----- doors: open when walked into -----
     const fx = Math.floor(px + cosA * 0.75)
@@ -974,6 +1195,7 @@ function mainUpdate() {
         doorAmt[di] += dt * 3
         if (doorAmt[di] >= 1) {
             grid[di] = 0
+            mmTile(di % MW, Math.idiv(di, MW))
             openingDoors.removeAt(i)
         }
     }
@@ -998,35 +1220,17 @@ function mainUpdate() {
     // ----- firing -----
     fireCd -= dt
     fireAnim += dt
-    if (controller.A.isPressed() && fireCd <= 0 && !busy()) {
-        if (magNow() > 0) {
-            if (weapon == 1) {
-                shotMag--
-                for (let p = 0; p < 7; p++) fireHitscan((Math.random() - 0.5) * 0.2, 5, 15)
-                fireCd = SHOTGUN_CD
-                flashT = 0.07
-                recoil = 10
-                pumpSnd = false
-                music.bigCrash.play()
-                wakeMonsters(12)
-            } else {
-                pistolMag--
-                fireHitscan((Math.random() - 0.5) * 0.04, 5, 15)
-                fireCd = PISTOL_CD
-                flashT = 0.05
-                recoil = 3
-                music.pewPew.play()
-                wakeMonsters(10)
-            }
-            fireAnim = 0
-            flashSeed = Math.random() * 6.28
-        } else if (reserveNow() > 0) {
-            startReload()
-        } else if (weapon == 1) {
-            startSwitch(0)
-        } else {
-            fireCd = 0.3
-            music.knock.play()
+    const firing = controller.A.isPressed() && clearT < 0
+    if (weapon == 2 && firing) spin += dt * 40
+    if (firing && fireCd <= 0 && !busy()) {
+        if (magNow() > 0) fire()
+        else if (reserveNow() > 0) startReload()
+        else {
+            // empty: fall back to the best gun that still has ammo
+            let alt = -1
+            for (let w = 3; w >= 0; w--) if (w != weapon && hasW(w) && (mags[w] > 0 || ammo[W_AMMO[w]] > 0)) { alt = w; break }
+            if (alt >= 0) startSwitch(alt)
+            else { fireCd = 0.3; music.knock.play() }
         }
     }
     if (weapon == 1 && !pumpSnd && fireAnim > 0.15) {
@@ -1049,7 +1253,6 @@ function mainUpdate() {
         if (m.state == S_IDLE && d2 > 196) continue      // far & asleep: no work at all
         const d = Math.sqrt(d2)
 
-        // line of sight is expensive: refresh it ~5 times a second, staggered
         m.losT -= dt
         if (m.losT <= 0) {
             m.losT = 0.15 + Math.random() * 0.1
@@ -1060,6 +1263,7 @@ function mainUpdate() {
             if (m.see) {
                 m.state = S_CHASE
                 m.cd = 0.4 + Math.random()
+                if (m.kind == K_BARON) OS.toast("THE BARON AWAKENS")
             }
             continue
         }
@@ -1071,13 +1275,21 @@ function mainUpdate() {
                     if (m.see && Math.random() < Math.max(0.15, 0.85 - d * 0.07))
                         hurtPlayer(randint(3, 12))
                     m.cd = 1.2 + Math.random() * 1.5
+                } else if (m.kind == K_BRUTE) {
+                    if (d < 1.4) hurtPlayer(randint(10, 22))
+                    m.cd = 0.9 + Math.random() * 0.6
                 } else {
-                    if (d < 1.5) hurtPlayer(randint(6, 18))
-                    else if (fireballs.length < 8) {
-                        fireballs.push(new Shot(m.x, m.y, dx / d * 4.5, dy / d * 4.5, 5))
+                    const big = m.kind == K_BARON
+                    if (d < 1.5) hurtPlayer(big ? randint(18, 32) : randint(6, 18))
+                    else {
+                        const n = big ? 3 : 1
+                        for (let k = 0; k < n && fireballs.length < 10; k++) {
+                            const a = Math.atan2(dy, dx) + (k - (n >> 1)) * 0.22
+                            fireballs.push(new Shot(m.x, m.y, Math.cos(a) * 4.5, Math.sin(a) * 4.5, 5))
+                        }
                         music.jumpDown.play()
                     }
-                    m.cd = 1.4 + Math.random()
+                    m.cd = big ? 1.5 + Math.random() : 1.4 + Math.random()
                 }
                 m.state = S_CHASE
             }
@@ -1086,12 +1298,13 @@ function mainUpdate() {
 
         // chase
         if (m.see && m.cd <= 0) {
-            if (m.kind == K_FIEND && d < 1.3) { m.state = S_ATTACK; m.timer = 0.35; continue }
-            if (d < 10) { m.state = S_ATTACK; m.timer = 0.45; continue }
+            if ((m.kind == K_FIEND || m.kind == K_BARON) && d < 1.4) { m.state = S_ATTACK; m.timer = 0.35; continue }
+            if (m.kind == K_BRUTE) { if (d < 1.3) { m.state = S_ATTACK; m.timer = 0.3; continue } }
+            else if (d < 10) { m.state = S_ATTACK; m.timer = m.kind == K_BARON ? 0.6 : 0.45; continue }
         }
-        const keep = m.kind == K_FIEND ? 0.9 : 1.8
+        const keep = m.kind == K_GRUNT ? 1.8 : 0.9
         if (d > keep && d < 20) {
-            const sp = (m.kind == K_FIEND ? 1.4 : 1.1) * dt
+            const sp = K_SPEED[m.kind] * dt
             const ex = m.x + dx / d * sp
             const ey = m.y + dy / d * sp
             if (canStand(ex, m.y, 0.25) && !crowded(m.x, m.y, ex, m.y, m)) m.x = ex
@@ -1099,7 +1312,7 @@ function mainUpdate() {
         }
     }
 
-    // ----- fireballs & effects -----
+    // ----- projectiles & effects -----
     for (let i = fireballs.length - 1; i >= 0; i--) {
         const f = fireballs[i]
         f.x += f.vx * dt
@@ -1112,6 +1325,31 @@ function mainUpdate() {
             fireballs.removeAt(i)
         } else if (f.life <= 0 || tileAt(f.x, f.y) != 0) {
             fireballs.removeAt(i)
+        }
+    }
+    for (let i = bolts.length - 1; i >= 0; i--) {
+        const b = bolts[i]
+        let gone = false
+        for (let s = 0; s < 2 && !gone; s++) {          // two sub-steps: fast bolts never skip a target
+            b.x += b.vx * dt * 0.5
+            b.y += b.vy * dt * 0.5
+            if (tileAt(b.x, b.y) != 0) { gone = true; break }
+            for (const m of monsters) {
+                if (m.state >= S_DYING) continue
+                const ex = m.x - b.x
+                const ey = m.y - b.y
+                if (ex * ex + ey * ey < 0.14) {
+                    damageMonster(m, randint(12, 22))
+                    hitMarkT = 0.12
+                    gone = true
+                    break
+                }
+            }
+        }
+        b.life -= dt
+        if (gone || b.life <= 0) {
+            if (puffs.length < 10) puffs.push(new Shot(b.x - b.vx * 0.01, b.y - b.vy * 0.01, 0, 0, 0.12))
+            bolts.removeAt(i)
         }
     }
     for (let i = puffs.length - 1; i >= 0; i--) {
@@ -1130,22 +1368,20 @@ function mainUpdate() {
         const ddy = it.y - py
         if (ddx * ddx + ddy * ddy > 0.3) continue
         let got = true
-        if (it.kind == I_MED) { if (health < 100) health = Math.min(100, health + 25); else got = false }
-        else if (it.kind == I_CLIP) { if (bullets < 200) bullets = Math.min(200, bullets + 10); else got = false }
-        else if (it.kind == I_SHELLS) { if (shells < 50) shells = Math.min(50, shells + 4); else got = false }
-        else if (it.kind == I_SHOTGUN) {
-            if (!hasShotgun) {
-                hasShotgun = true
-                shotMag = SHOTGUN_MAG
-                shells = Math.min(50, shells + 4)
-                startSwitch(1)
-            } else shells = Math.min(50, shells + 8)
-        }
-        else if (it.kind == I_ARMOR) { if (armor < 100) armor = 100; else got = false }
+        const k = it.kind
+        if (k == I_MED) { if (health < 100) health = Math.min(100, health + 25); else got = false }
+        else if (k == I_CLIP) { if (ammo[0] < AMMO_MAX[0]) ammo[0] = Math.min(AMMO_MAX[0], ammo[0] + 12); else got = false }
+        else if (k == I_SHELLS) { if (ammo[1] < AMMO_MAX[1]) ammo[1] = Math.min(AMMO_MAX[1], ammo[1] + 6); else got = false }
+        else if (k == I_CELLS) { if (ammo[2] < AMMO_MAX[2]) ammo[2] = Math.min(AMMO_MAX[2], ammo[2] + 30); else got = false }
+        else if (k == I_ARMOR) { if (armor < 100) armor = 100; else got = false }
+        else if (k == I_SHOTGUN) { ammo[1] = Math.min(AMMO_MAX[1], ammo[1] + 8); giveWeapon(1) }
+        else if (k == I_CHAIN) { ammo[0] = Math.min(AMMO_MAX[0], ammo[0] + 40); giveWeapon(2) }
+        else if (k == I_PLASMA) { ammo[2] = Math.min(AMMO_MAX[2], ammo[2] + 40); giveWeapon(3) }
         if (got) {
             it.taken = true
             bonusT = 0.2
-            if (it.kind == I_SHOTGUN) music.powerUp.play()
+            faceT = -0.6
+            if (k == I_SHOTGUN || k == I_CHAIN || k == I_PLASMA) music.powerUp.play()
             else music.baDing.play()
         }
     }
@@ -1157,11 +1393,34 @@ function mainUpdate() {
         aimOnEnemy = traceMonster(0, castRay(cosA, sinA)) != null
     }
 
-    // ----- timers & palette flashes -----
+    // ----- level clear: every demon dead -> next level -----
+    if (clearT < 0 && kills >= totalMonsters && totalMonsters > 0) {
+        clearT = 3
+        score += 500 * (level + 1)
+        fireballs = []
+        music.powerUp.play()
+    }
+    if (clearT >= 0) {
+        clearT -= dt
+        if (clearT < 0) {
+            if (level + 1 >= NLEVELS) finish(true)
+            else {
+                loadLevel(level + 1)
+                OS.saveLabel = "LEVEL " + (level + 1)
+                OS.save(true)
+            }
+        }
+    }
+
+    // ----- timers, face, palette flashes -----
     if (flashT > 0) flashT -= dt
     if (hurtT > 0) hurtT -= dt
     if (bonusT > 0) bonusT -= dt
     if (hitMarkT > 0) hitMarkT -= dt
+    if (faceT > 0) faceT = Math.max(0, faceT - dt)
+    else if (faceT < 0) faceT = Math.min(0, faceT + dt)
+    if (Math.floor(now / 1100) % 3 == 0) faceLook = Math.floor(now / 3300) % 3 - 1
+    else faceLook = 0
     recoil = Math.max(0, recoil - 50 * dt)
     updatePalette()
 }
@@ -1207,7 +1466,7 @@ function addBB(img: Image, x: number, y: number, scale: number, lift: number, fl
     if (bbN >= bbPool.length) return
     const dx = x - px
     const dy = y - py
-    if (dx * cosA + dy * sinA < 0.15) return        // behind the camera: skip early
+    if (dx * cosA + dy * sinA < 0.15) return
     const d = dx * dx + dy * dy
     if (d > 256) return
     const b = bbPool[bbN++]
@@ -1222,13 +1481,16 @@ function addBB(img: Image, x: number, y: number, scale: number, lift: number, fl
 }
 
 function drawWorld(t: Image) {
-    // ceiling and floor, darker toward the horizon
-    t.fillRect(0, 0, SCR_W, 12, 9)
-    t.fillRect(0, 12, SCR_W, 16, 8)
-    t.fillRect(0, 28, SCR_W, HORIZON - 28, 15)
-    t.fillRect(0, HORIZON, SCR_W, 14, 15)
-    t.fillRect(0, HORIZON + 14, SCR_W, 14, 13)
-    t.fillRect(0, HORIZON + 28, SCR_W, VIEW_H - HORIZON - 28, 5)
+    // ceiling and floor: four colour bands each, darkest at the horizon
+    const L4 = level * 4
+    t.fillRect(0, 0, SCR_W, 10, CEIL[L4])
+    t.fillRect(0, 10, SCR_W, 10, CEIL[L4 + 1])
+    t.fillRect(0, 20, SCR_W, 14, CEIL[L4 + 2])
+    t.fillRect(0, 34, SCR_W, HORIZON - 34, CEIL[L4 + 3])
+    t.fillRect(0, HORIZON, SCR_W, 10, FLOOR[L4])
+    t.fillRect(0, HORIZON + 10, SCR_W, 12, FLOOR[L4 + 1])
+    t.fillRect(0, HORIZON + 22, SCR_W, 12, FLOOR[L4 + 2])
+    t.fillRect(0, HORIZON + 34, SCR_W, VIEW_H - HORIZON - 34, FLOOR[L4 + 3])
 
     pxF = Math.floor(px * ONE)
     pyF = Math.floor(py * ONE)
@@ -1237,7 +1499,7 @@ function drawWorld(t: Image) {
     const plXF = Math.floor(-sinA * PLANE * ONE)
     const plYF = Math.floor(cosA * PLANE * ONE)
     const muzzleLight = flashT > 0
-    const FAR1 = (9 * ONE) >> 1     // 4.5 tiles
+    const FAR1 = (9 * ONE) >> 1
     const FAR2 = 8 * ONE
     const VH = VIEW_H << FP
 
@@ -1276,18 +1538,14 @@ function drawWorld(t: Image) {
 function drawBillboards(t: Image) {
     bbN = 0
     for (const m of monsters) {
-        addBB(monsterFrame(m).img, m.x, m.y, monScale(m), 0, m.state == S_PAIN, false)
+        addBB(monsterFrame(m).img, m.x, m.y, K_SCALE[m.kind], 0, m.state == S_PAIN, false)
     }
     for (const it of items) {
         if (it.taken) continue
-        let im = SPR_MED
-        if (it.kind == I_CLIP) im = SPR_CLIP
-        else if (it.kind == I_SHELLS) im = SPR_SHELLS
-        else if (it.kind == I_SHOTGUN) im = SPR_SHOTGUN
-        else if (it.kind == I_ARMOR) im = SPR_ARMOR
-        addBB(im, it.x, it.y, 0.5, 0, false, false)
+        addBB(SPR_ITEM[it.kind], it.x, it.y, 0.5, 0, false, false)
     }
     for (const f of fireballs) addBB(SPR_FIREBALL, f.x, f.y, 0.4, 0.3, false, true)
+    for (const b of bolts) addBB(SPR_PLASMA, b.x, b.y, 0.35, 0.35, false, true)
     for (const p of puffs) addBB(SPR_PUFF, p.x, p.y, 0.3, 0.35, false, true)
     for (const b of bloods) addBB(SPR_BLOOD, b.x, b.y, 0.35, 0.3, false, true)
 
@@ -1334,8 +1592,7 @@ function drawBillboards(t: Image) {
         const tyF = ty * ONE
         const im = b.img
 
-        // walk the columns; neighbouring visible columns that sample the same
-        // texture column are merged into one wide span -> far fewer fillRects
+        // neighbouring visible columns sampling the same texture column merge into one span
         let c = c0
         while (c <= c1) {
             if (tyF >= zbuf[c]) { c++; continue }
@@ -1382,20 +1639,21 @@ function taper(t: Image, cx: number, y0: number, y1: number, h0: number, h1: num
     }
 }
 
-function drawFlash(t: Image, x: number, y: number, r: number) {
+function drawFlash(t: Image, x: number, y: number, r: number, c1: number, c2: number) {
     for (let i = 0; i < 6; i++) {
         const a = flashSeed + i * 1.047
         const len = r * (i % 2 == 0 ? 1.9 : 1.3)
-        t.drawLine(x, y, x + Math.floor(Math.cos(a) * len), y + Math.floor(Math.sin(a) * len * 0.7), 3)
+        t.drawLine(x, y, x + Math.floor(Math.cos(a) * len), y + Math.floor(Math.sin(a) * len * 0.7), c1)
     }
-    t.fillCircle(x, y, r, 3)
-    t.fillCircle(x, y, Math.max(1, r - 2), 4)
+    t.fillCircle(x, y, r, c1)
+    t.fillCircle(x, y, Math.max(1, r - 2), c2)
     if (r > 4) t.fillCircle(x, y, r - 4, 1)
 }
 
 function drawHand(t: Image, cx: number, y: number) {
     t.fillRect(cx - 14, y + 10, 28, 14, 11)
     t.fillRect(cx - 14, y + 10, 28, 1, 12)
+    t.fillRect(cx - 14, y + 13, 2, 11, 12)
     t.fillRect(cx - 10, y, 20, 12, 7)
     t.fillRect(cx - 10, y, 2, 12, 6)
     t.fillRect(cx + 8, y, 2, 12, 6)
@@ -1409,17 +1667,14 @@ function drawHand(t: Image, cx: number, y: number) {
 
 function drawPistol(t: Image, bx: number, by: number, slide: number) {
     const top = by - 46
-    if (fireAnim < 0.035) drawFlash(t, bx, top - 5, 6)
-    else if (fireAnim < 0.07) drawFlash(t, bx, top - 4, 3)
-
+    if (fireAnim < 0.035) drawFlash(t, bx, top - 5, 6, 3, 4)
+    else if (fireAnim < 0.07) drawFlash(t, bx, top - 4, 3, 3, 4)
     const fT = by - 16
     t.fillRect(bx - 6, fT, 12, 10, 8)
     t.fillRect(bx - 6, fT, 1, 10, 15)
     t.fillRect(bx + 5, fT, 1, 10, 15)
-
     t.fillRect(bx - 2, top, 4, slide + 3, 8)
     t.fillRect(bx - 1, top, 2, 1, 15)
-
     const sT = top + slide
     const sB = by - 20 + slide
     t.fillRect(bx - 1, sT - 2, 2, 2, 10)
@@ -1435,15 +1690,13 @@ function drawPistol(t: Image, bx: number, by: number, slide: number) {
     t.fillRect(bx - 7, sB + 3, 14, 1, 15)
     t.fillRect(bx - 6, sB - 2, 3, 2, 15)
     t.fillRect(bx + 3, sB - 2, 3, 2, 15)
-
     drawHand(t, bx, by - 10)
 }
 
 function drawShotgun(t: Image, bx: number, by: number, pump: number) {
     const top = by - 52
-    if (fireAnim < 0.05) drawFlash(t, bx, top - 6, 9)
-    else if (fireAnim < 0.09) drawFlash(t, bx, top - 5, 5)
-
+    if (fireAnim < 0.05) drawFlash(t, bx, top - 6, 9, 3, 4)
+    else if (fireAnim < 0.09) drawFlash(t, bx, top - 5, 5, 3, 4)
     const rT = by - 22
     t.fillRect(bx - 8, rT, 16, 14, 8)
     t.fillRect(bx - 8, rT, 2, 14, 9)
@@ -1451,13 +1704,11 @@ function drawShotgun(t: Image, bx: number, by: number, pump: number) {
     t.fillRect(bx + 7, rT, 1, 14, 15)
     t.fillRect(bx + 2, rT + 3, 4, 4, 15)
     if (pump > 4) t.fillRect(bx + 3, rT + 4, 2, 2, 2)
-
     taper(t, bx, top, rT, 2, 4, 9, 10, 8, 15)
     t.drawLine(bx, top + 2, bx, rT - 1, 8)
     t.fillRect(bx - 2, top, 4, 2, 15)
     t.fillRect(bx - 1, top, 2, 1, 13)
     t.setPixel(bx, top - 1, 4)
-
     const pT = by - 38 + pump
     taper(t, bx, pT, pT + 12, 5, 6, 6, 7, 5, 13)
     for (let y = pT + 2; y < pT + 11; y += 3) t.fillRect(bx - 4, y, 8, 1, 5)
@@ -1465,7 +1716,51 @@ function drawShotgun(t: Image, bx: number, by: number, pump: number) {
     t.fillRect(bx - 8, pT + 3, 1, 8, 6)
     t.fillRect(bx + 5, pT + 4, 3, 6, 7)
     t.fillRect(bx + 7, pT + 4, 1, 6, 6)
+    drawHand(t, bx, by - 8)
+}
 
+function drawChaingun(t: Image, bx: number, by: number) {
+    const top = by - 50
+    const kick = fireAnim < 0.04 ? 2 : 0
+    if (fireAnim < 0.04) drawFlash(t, bx, top - 4 + kick, 6, 3, 4)
+    // three spinning barrels: the bright stripe walks across as they turn
+    const ph = Math.floor(spin) % 3
+    for (let k = 0; k < 3; k++) {
+        const x = bx - 5 + k * 4
+        t.fillRect(x, top + kick, 3, 30, 8)
+        t.fillRect(x + ((k + ph) % 3 == 0 ? 1 : 0), top + kick, 1, 30, 10)
+        t.fillRect(x, top + kick, 3, 1, 15)
+    }
+    t.fillRect(bx - 7, top + 6 + kick, 14, 2, 9)
+    t.fillRect(bx - 7, top + 20 + kick, 14, 2, 9)
+    const bT = by - 22 + kick
+    t.fillRect(bx - 10, bT, 20, 14, 8)
+    t.fillRect(bx - 10, bT, 20, 1, 10)
+    t.fillRect(bx - 10, bT, 2, 14, 9)
+    t.fillRect(bx + 9, bT, 1, 14, 15)
+    t.fillRect(bx - 4, bT + 4, 8, 3, 15)
+    t.fillRect(bx - 3, bT + 5, 6, 1, 4)
+    drawHand(t, bx, by - 8 + kick)
+}
+
+function drawPlasma(t: Image, bx: number, by: number) {
+    const top = by - 48
+    if (fireAnim < 0.05) drawFlash(t, bx, top - 5, 7, 12, 11)
+    taper(t, bx, top, by - 22, 3, 7, 9, 10, 8, 15)
+    // glowing coils pulse while the gun is ready
+    const glow = Math.floor(control.millis() / 120) % 3
+    for (let k = 0; k < 3; k++) {
+        const y = top + 6 + k * 7
+        t.fillRect(bx - 5, y, 10, 3, k == glow ? 12 : 11)
+        t.fillRect(bx - 5, y, 10, 1, k == glow ? 1 : 12)
+    }
+    const bT = by - 22
+    t.fillRect(bx - 11, bT, 22, 14, 8)
+    t.fillRect(bx - 11, bT, 22, 1, 10)
+    t.fillRect(bx - 11, bT, 2, 14, 9)
+    t.fillRect(bx + 10, bT, 1, 14, 15)
+    t.fillRect(bx - 6, bT + 4, 12, 4, 11)
+    t.fillRect(bx - 5, bT + 5, Math.floor(10 * mags[3] / W_MAG[3]), 2, 12)
     drawHand(t, bx, by - 8)
 }
 
@@ -1490,7 +1785,7 @@ function drawWeapon(t: Image) {
     if (weapon == 0) {
         const slide = fireAnim < 0.07 ? Math.floor(4 * (1 - fireAnim / 0.07)) : 0
         drawPistol(t, bx, by, slide)
-    } else {
+    } else if (weapon == 1) {
         let pump = 0
         if (fireAnim > 0.12 && fireAnim < 0.42)
             pump = Math.floor(Math.sin((fireAnim - 0.12) / 0.3 * Math.PI) * 9)
@@ -1499,7 +1794,8 @@ function drawWeapon(t: Image) {
             if (p > 0.7) pump = Math.floor(Math.sin((p - 0.7) / 0.3 * Math.PI) * 9)
         }
         drawShotgun(t, bx, by, pump)
-    }
+    } else if (weapon == 2) drawChaingun(t, bx, by)
+    else drawPlasma(t, bx, by)
 }
 
 // "+" crosshair: yellow normally, red over an enemy, white on hit; opens up when firing
@@ -1533,108 +1829,198 @@ function drawPrompts(t: Image) {
     }
 }
 
-// ----- HUD is rendered into its own image and only redrawn when something changes -----
+// ----- weapon wheel: drawn over the frozen world -----
+function gunIcon(t: Image, w: number, x: number, y: number, c: number) {
+    if (w == 0) { t.fillRect(x + 4, y + 5, 10, 3, c); t.fillRect(x + 4, y + 8, 3, 5, c) }
+    else if (w == 1) { t.fillRect(x, y + 6, 18, 2, c); t.fillRect(x + 12, y + 8, 6, 3, c); t.fillRect(x + 6, y + 8, 4, 2, c) }
+    else if (w == 2) { t.fillRect(x, y + 4, 12, 1, c); t.fillRect(x, y + 6, 12, 1, c); t.fillRect(x, y + 8, 12, 1, c); t.fillRect(x + 11, y + 3, 7, 8, c) }
+    else { t.fillRect(x + 2, y + 5, 14, 4, c); t.fillRect(x + 4, y + 6, 2, 2, 12); t.fillRect(x + 8, y + 6, 2, 2, 12); t.fillRect(x + 12, y + 9, 3, 3, c) }
+}
+
+function drawWheel(t: Image) {
+    t.fillRect(14, 26, 132, 54, 15)
+    t.drawRect(14, 26, 132, 54, 10)
+    t.drawRect(15, 27, 130, 52, 8)
+    OS.center(t, "CHOOSE WEAPON", 30, 4, image.font5)
+    for (let w = 0; w < 4; w++) {
+        const x = 19 + w * 31
+        const on = w == wheelSel
+        const have = hasW(w)
+        t.fillRect(x, 39, 29, 26, on ? 8 : 13)
+        t.drawRect(x, 39, 29, 26, on ? 4 : 5)
+        t.print("" + (w + 1), x + 2, 41, on ? 4 : 9, image.font5)
+        if (have) {
+            gunIcon(t, w, x + 6, 42, on ? 1 : 9)
+            const a = W_AMMO[w]
+            const s = "" + (mags[w] + ammo[a])
+            t.print(s, x + 15 - s.length * 3, 57, on ? 4 : 10, image.font5)
+        } else t.print("--", x + 9, 49, 8, image.font5)
+    }
+    OS.center(t, W_NAME[wheelSel], 69, 1, image.font5)
+}
+
+// ----- HUD: rendered into its own image, only redrawn when something changes -----
 let hudImg: Image = null
-let hMag = -1
-let hHp = -1
-let hAr = -1
-let hW = -1
-let hSG = -1
-let hB = -1
-let hS = -1
+let hudKey = -1
+let hudKey2 = -1
+
+function drawFace(t: Image, x: number, y: number) {
+    // marine face: hair, skin, eyes that glance around, grimace when hurt, grin on pickups
+    const hurt = health < 40
+    t.fillRect(x + 2, y + 1, 14, 16, 7)
+    t.fillRect(x + 2, y + 1, 14, 3, 5)
+    t.fillRect(x + 1, y + 3, 2, 8, 5)
+    t.fillRect(x + 15, y + 3, 2, 8, 5)
+    t.fillRect(x + 2, y + 14, 14, 3, 6)
+    const look = faceT > 0 ? 0 : faceLook
+    const ey = y + 7
+    t.fillRect(x + 4, ey, 4, 3, 1)
+    t.fillRect(x + 10, ey, 4, 3, 1)
+    t.fillRect(x + 5 + look, ey + 1, 2, 2, 15)
+    t.fillRect(x + 11 + look, ey + 1, 2, 2, 15)
+    t.fillRect(x + 4, ey - 2, 4, 1, 5)
+    t.fillRect(x + 10, ey - 2, 4, 1, 5)
+    if (faceT > 0) {
+        t.fillRect(x + 6, y + 12, 6, 3, 15)          // ouch
+        t.fillRect(x + 7, y + 12, 4, 1, 1)
+    } else if (faceT < 0) {
+        t.fillRect(x + 5, y + 12, 8, 2, 1)           // grin
+        t.fillRect(x + 5, y + 14, 8, 1, 15)
+    } else t.fillRect(x + 6, y + 13, 6, 1, 13)
+    if (hurt) { t.fillRect(x + 3, y + 4, 2, 4, 2); t.fillRect(x + 13, y + 10, 2, 3, 2) }
+    if (health < 20) { t.fillRect(x + 8, y + 2, 2, 5, 14); t.fillRect(x + 4, y + 11, 2, 3, 2) }
+}
 
 function renderHud(t: Image, mag: number) {
     t.fill(9)
     t.drawLine(0, 0, SCR_W - 1, 0, 10)
     t.drawLine(0, HUD_H - 1, SCR_W - 1, HUD_H - 1, 8)
-    const seps = [30, 72, 100, 138]
+    const seps = [24, 62, 83, 115]
     for (const sx of seps) {
         t.drawLine(sx, 1, sx, HUD_H - 2, 8)
         t.drawLine(sx + 1, 1, sx + 1, HUD_H - 2, 10)
     }
-    t.print("" + mag, 4, 2, mag > 0 ? 2 : 8, image.font8)
-    t.print("AMMO", 3, 13, 15, image.font5)
-    t.print(health + "%", 35, 2, 2, image.font8)
-    t.print("HEALTH", 34, 13, 15, image.font5)
-    t.print("2", 77, 3, weapon == 0 ? 4 : 10, image.font5)
-    t.print("3", 89, 3, !hasShotgun ? 8 : (weapon == 1 ? 4 : 10), image.font5)
-    t.print("ARMS", 74, 13, 15, image.font5)
-    t.print(armor + "%", 104, 2, 2, image.font8)
-    t.print("ARMOR", 104, 13, 15, image.font5)
-    t.print("B" + bullets, 141, 3, weapon == 0 ? 4 : 10, image.font5)
-    t.print("S" + shells, 141, 11, weapon == 1 ? 4 : 10, image.font5)
+    const ms = "" + mag
+    t.print(ms, 13 - ms.length * 3, 2, mag > 0 ? 2 : 8, image.font8)
+    t.print("AMMO", 1, 13, 15, image.font5)
+    const hs = health + "%"
+    t.print(hs, 44 - hs.length * 3, 2, health > 25 ? 2 : 3, image.font8)
+    t.print("HEALTH", 27, 13, 15, image.font5)
+    t.fillRect(64, 1, 19, 18, 13)
+    drawFace(t, 64, 1)
+    const as = armor + "%"
+    t.print(as, 100 - as.length * 3, 2, 12, image.font8)
+    t.print("ARMOR", 86, 13, 15, image.font5)
+    for (let w = 0; w < 4; w++)
+        t.print("" + (w + 1), 119 + w * 7, 2, !hasW(w) ? 8 : (w == weapon ? 4 : 1), image.font5)
+    t.print("L" + (level + 1), 148, 2, 15, image.font5)
+    const at = W_AMMO[weapon]
+    t.print("B" + ammo[0], 118, 8, at == 0 ? 4 : 10, image.font5)
+    t.print("S" + ammo[1], 142, 8, at == 1 ? 4 : 10, image.font5)
+    t.print("C" + ammo[2], 118, 14, at == 2 ? 4 : 10, image.font5)
 }
 
 function drawHud(t: Image) {
     const mag = magNow()
-    const sg = hasShotgun ? 1 : 0
-    if (mag != hMag || health != hHp || armor != hAr || weapon != hW || sg != hSG || bullets != hB || shells != hS) {
-        hMag = mag
-        hHp = health
-        hAr = armor
-        hW = weapon
-        hSG = sg
-        hB = bullets
-        hS = shells
+    const face = faceT > 0 ? 1 : (faceT < 0 ? 2 : 0)
+    // two packed numbers instead of a string: no garbage made every frame
+    const key = ((mag * 256 + health) * 256 + armor) * 64 + weapon * 16 + owned
+    const key2 = ((ammo[0] * 64 + ammo[1]) * 256 + ammo[2]) * 64 + face * 16 + (faceLook + 1) * 4 + level
+    if (key != hudKey || key2 != hudKey2) {
+        hudKey = key
+        hudKey2 = key2
         renderHud(hudImg, mag)
     }
     t.drawImage(hudImg, 0, VIEW_H)
 }
 
-let titleT = 3
 function render(target: Image) {
     if (levelDone) {
         target.fill(15)
-        OS.endCard(target, endWin ? "LEVEL CLEAR" : "YOU DIED", endScore, endBest, endNew, 15, 1, endWin ? 4 : 2)
-        OS.center(target, "KILLS " + kills + "/" + totalMonsters, 96, 1, image.font5)
+        OS.endCard(target, endWin ? "HELL CONQUERED" : "YOU DIED", score, endBest, endNew, 15, 1, endWin ? 4 : 2)
+        OS.center(target, endWin ? "ALL 4 LEVELS CLEARED" : "LEVEL " + (level + 1) + "  KILLS " + kills + "/" + totalMonsters, 96, 1, image.font5)
+        if (!endWin) OS.center(target, "A RETRIES THIS LEVEL", 105, 9, image.font5)
         return
     }
     drawWorld(target)
     drawBillboards(target)
     drawWeapon(target)
     drawCrosshair(target)
+    if (mmOn) drawMinimap(target)
     drawPrompts(target)
     drawHud(target)
-    if (titleT > 0) {
-        titleT -= 0.033
-        target.fillRect(20, 30, 120, 30, 15)
-        OS.center(target, "HELLBIT", 34, 2, image.font8)
-        OS.center(target, "TAP B RELOAD  HOLD B SWAP", 48, 1, image.font5)
+    // enemies left
+    const left = totalMonsters - kills
+    if (clearT < 0) {
+        const s = "DEMONS " + left
+        target.print(s, 157 - s.length * 6, 3, left <= 3 ? 4 : 10, image.font5)
     }
+    if (bannerT > 0 && (bannerT > 0.4 || Math.floor(bannerT * 10) % 2 == 0)) {
+        target.fillRect(30, 24, 100, 24, 15)
+        target.drawRect(30, 24, 100, 24, 14)
+        OS.center(target, "LEVEL " + (level + 1), 28, 2, image.font8)
+        OS.center(target, LNAME[level], 39, 4, image.font5)
+    }
+    if (clearT >= 0) {
+        target.fillRect(24, 22, 112, 34, 15)
+        target.drawRect(24, 22, 112, 34, 4)
+        OS.center(target, "LEVEL CLEAR!", 26, 4, image.font8)
+        OS.center(target, "ALL " + totalMonsters + " DEMONS DEAD", 38, 1, image.font5)
+        OS.center(target, level + 1 >= NLEVELS ? "FINAL VICTORY..." : "NEXT: " + LNAME[level + 1], 47, 12, image.font5)
+    }
+    if (wheelOn) drawWheel(target)
 }
 
 export function start() {
     PAL_HURT1 = tintPal(255, 0, 0, 0.25)
     PAL_HURT2 = tintPal(255, 0, 0, 0.5)
     PAL_BONUS = tintPal(255, 230, 80, 0.25)
-    image.setPalette(PAL_NORMAL)
+    OS.palette(PAL_NORMAL)
+    OS.noCombo()                     // A + hold B is a normal move here
     buildShade()
     buildCamX()
     buildTex()
     buildSprites()
-    buildWorld()
     for (let i = 0; i < COLS; i++) zbuf.push(99 * ONE)
     for (let i = 0; i < 64; i++) bbPool.push(new Billboard())
     hudImg = image.create(SCR_W, HUD_H)
-    controller.A.onEvent(ControllerButtonEvent.Pressed, onExitPress)
+    mmOn = settings.exists("hb_mm") && settings.readNumber("hb_mm") == 1
+    OS.option(function () { return mmOn ? "MINIMAP: ON" : "MINIMAP: OFF" }, function () {
+        mmOn = !mmOn
+        settings.writeNumber("hb_mm", mmOn ? 1 : 0)
+    })
+    OS.onSave(function () {
+        OS.saveLabel = "LEVEL " + (snap[0] + 1)
+        return snap
+    })
+    const st = OS.loadState()
+    if (st && st.length >= 12) applySnap(st)
+    else newRun()
+    loadLevel(level)
+    controller.A.onEvent(ControllerButtonEvent.Pressed, onA)
+    controller.left.onEvent(ControllerButtonEvent.Pressed, function () { wheelMove(-1) })
+    controller.right.onEvent(ControllerButtonEvent.Pressed, function () { wheelMove(1) })
     controller.B.onEvent(ControllerButtonEvent.Pressed, function () { if (levelDone && control.millis() - endT > 800) OS.toMenu() })
     lastTime = control.millis()
     game.onUpdate(mainUpdate)
     scene.createRenderable(0, function (target: Image, camera: scene.Camera) { render(target) })
 }
 
-    // menu icon (drawn in the default palette; only the menu uses it)
+    // menu icon (default palette)
     export function icon(): Image {
         const m = image.create(24, 24)
         m.fill(15)
         m.drawLine(4, 9, 2, 1, 13); m.drawLine(5, 9, 3, 1, 13)
         m.drawLine(19, 9, 21, 1, 13); m.drawLine(18, 9, 20, 1, 13)
         m.fillCircle(12, 14, 8, 2)
+        m.fillCircle(12, 16, 5, 14)
         m.fillRect(7, 11, 3, 2, 5); m.fillRect(14, 11, 3, 2, 5)
+        m.setPixel(8, 11, 1); m.setPixel(15, 11, 1)
         m.fillRect(8, 17, 8, 3, 15)
         m.setPixel(9, 17, 1); m.setPixel(11, 17, 1); m.setPixel(13, 17, 1); m.setPixel(14, 19, 1); m.setPixel(10, 19, 1)
         return m
     }
 
-    OS.register(0, "HELLBIT", "Demon-blasting FPS", "FPS", start, icon)
+    OS.register(0, "HELLBIT", "Demon-blasting FPS", "FPS", start, icon,
+        "UP/DOWN=WALK;LEFT/RT=TURN;A=FIRE;TAP B=RELOAD;HOLD B=WEAPON WHEEL;WHEEL=L/R, LET GO B;DOORS=WALK INTO;GOAL=KILL DEMONS;CLEAR=NEXT LEVEL;MENU=MINIMAP,SAVE")
 }

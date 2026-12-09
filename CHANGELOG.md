@@ -1,6 +1,35 @@
 # Changelog
 
-## BIT-OS volumes 1 and 2 (current)
+## v4.0 · Cytron-Retro (current)
+
+**Console**
+- Renamed **Cytron-Retro** (BIT-OS 4). New boot screen with the Cytron logo and "CYTRON-RETRO".
+- **Three cartridges of four games**: Volume 1 ACTION, Volume 2 ARCADE, Volume 3 RPG, each
+  checked with a real micro:bit V2 (N3) build (20.7, 21.9 and 27.1 KB free).
+- New home carousel with game cards, the cartridge name, and a **battery bar and percentage**
+  in the top-right corner (analog pin P1, shows "--%" until wired; see docs/HARDWARE.md).
+- Every game has the same **title screen** (NEW GAME, CONTINUE, MOVE LIST, BIT-OS HOME) and
+  **game menu** (RESUME, MOVE LIST, SAVE GAME, options, SOUND, EXIT) over a dimmed, frozen frame.
+- **Save game** in all 12 games, with labels and checkpoint autosaves.
+- **Move list** for every game. Exit confirmation fits its box.
+
+**Games**
+- **Hellbit:** 4 levels (clear all demons to advance), A fire, tap B reload, hold B weapon wheel
+  that freezes the game, 4 weapons, brutes and barons, minimap option.
+- **Dead Night:** 6 zombie types, infection, flashlight battery, supply crates, 10 nights and a helicopter finale.
+- **Iron Storm:** sprite soldiers, parallax jungle, water pits, stage themes, laser weapon.
+- **Block Drop:** T-spins, back-to-back, themed frames, board save.
+- **City Heist:** cars steer with the 4 arrows (DIRECT steering, TANK as an option), drift physics,
+  Vice City-style HUD and radar, visible weapons, day/night, safehouse cassette save, smoother frame rate.
+- **Nitro Run:** 4 tracks, 4 cars, select screen, nitro, lane radar and warning chevrons for cars ahead.
+- **Dash Rush:** 4 zones, item boxes, spin dash, bosses every 3rd stage.
+- **Fist Clash:** 6 fighters, character and stage select, outlined art, special moves and a super meter.
+- **Pip's Quest:** double jump, 5 worlds, moving platforms, springs, new enemies.
+- **Night Hunter:** blood-moon gothic look, Vampire Lord boss, holy water and cross.
+- **Crystal Saga:** 4 islands with sailing, day and night, 34 monsters, status effects, 12 spells, gear tiers.
+- **Maze Munch:** 3 mazes.
+
+## v3 · BIT-OS volumes 1 and 2
 - Two 6-game consoles, each checked with a real micro:bit V2 (N3) build:
   volume 1 leaves 26.8 KB of flash free, volume 2 leaves 29.6 KB.
 - Games balanced between the volumes by measured size (City Heist in volume 1,

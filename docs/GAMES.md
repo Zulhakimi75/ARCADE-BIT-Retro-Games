@@ -1,299 +1,228 @@
 # The games
 
-Every game runs on its own: picking it on the BIT-OS home screen restarts the micro:bit
-straight into that game, so it has all of the memory to itself. In every game:
+Twelve games on three cartridges. Every game has:
 
-- **hold A + B** for about half a second to pause (**A** resume, **B** home screen)
-- **MENU** opens Arcade's card menu; its red **X** exits to BIT-OS
-- on the end screen, **A** plays again and **B** goes back to the home screen
+- a **title screen**: NEW GAME, CONTINUE (shown with the save's label, for example "LEVEL 2"), MOVE LIST, BIT-OS HOME;
+- an **in-game menu** on **MENU** (or by holding **A + B** in games that don't use hold-B):
+  RESUME, MOVE LIST, SAVE GAME, the game's own options, SOUND ON/OFF, EXIT TO BIT-OS;
+- one **save slot** and one **high score**, both kept in flash.
 
-High scores are kept per game in flash.
+The game is frozen while the menu is open. Saving is refused, with a "CAN'T SAVE HERE" message,
+in a few in-between states (a fight in progress, a battle, a select screen). Several games also
+**autosave** at checkpoints, noted below.
 
-| Volume 1 | Volume 2 |
-|---|---|
-| [Hellbit](#hellbit) | [Block Drop](#block-drop) |
-| [Nitro Run](#nitro-run) | [Fist Clash](#fist-clash) |
-| [Dead Night](#dead-night) | [Iron Storm](#iron-storm) |
-| [Maze Munch](#maze-munch) | [Night Hunter](#night-hunter) |
-| [Pip's Quest](#pips-quest) | [Crystal Saga](#crystal-saga) |
-| [City Heist](#city-heist) | [Dash Rush](#dash-rush) |
+Contents: [Volume 1: ACTION](#volume-1-action) · [Volume 2: ARCADE](#volume-2-arcade) · [Volume 3: RPG](#volume-3-rpg)
 
 ---
 
-## Hellbit
-*Volume 1 · `src/01_hellbit.ts` · Doom-style first-person shooter*
+## Volume 1: ACTION
 
-<img src="screenshots/hellbit.png" width="320">
+### Hellbit · Doom-style FPS
 
-Fight through a castle of grunts and fireball-throwing fiends, then press A at the
-red-striped **EXIT** wall.
+<img src="screenshots/hellbit.png" width="240"> <img src="screenshots/hellbit_wheel.png" width="240"> <img src="screenshots/hellbit_minimap.png" width="240">
+
+Fixed-point raycaster with four levels. Kill every demon on a level and you move on to the
+next one; clearing a level autosaves.
 
 | Control | Action |
 |---|---|
-| Up / Down | walk forward / back (with acceleration and friction) |
-| Left / Right | turn: a tap aims finely, holding spins faster |
-| A (hold) | fire (auto-reloads when the magazine is empty) |
-| B (tap) | reload |
-| B (hold) | switch pistol ↔ shotgun |
-| A at the EXIT wall | finish the level |
+| Up / Down | walk |
+| Left / Right | turn |
+| A | fire |
+| tap B | reload |
+| hold B (0.3 s) | **weapon wheel**: Left / Right to pick, release B. The game is frozen while it is open, so nothing can shoot you |
+| walk into a door | open it |
 
-- Pistol: 15-round magazine, about 6 shots a second. Shotgun: 6 shells, 7 pellets a shot.
-- Pick up medkits, ammo clips, shells, armour and the shotgun. Doors open when you walk into them.
-- Enemy hitboxes follow the shape of each sprite, and the **+** crosshair turns red over an enemy.
+- **Weapons:** pistol, shotgun, chaingun, plasma.
+- **Enemies:** grunts, fiends, brutes and the baron boss (plasma bolts); the HUD face reacts to damage.
+- **Menu option:** **MINIMAP: ON/OFF**, a corner map of the level (remembered).
+- Hold-B is the wheel, so only MENU opens the game menu.
 
-**How it's built:** a fixed-point (integer) raycaster, because the micro:bit has no
-hardware for 64-bit floating point. It also uses cached sine/cosine, sprites drawn as merged
-vertical spans, throttled enemy line-of-sight checks, and a HUD that is only redrawn when a
-number changes.
+### Dead Night · zombie survival horror
+
+<img src="screenshots/zombie.png" width="240">
+
+Top-down survival with a flashlight cone in the dark. Survive 10 nights; on night 10 reach the
+rescue helicopter.
+
+| Control | Action |
+|---|---|
+| D-pad | move / aim |
+| A | shoot (bash when out of ammo) |
+| tap B | reload |
+| hold B | swap gun |
+
+- **Six zombie types:** walker, runner, crawler, spitter, tank, abomination.
+- **Infection:** bites raise an infection meter; antidotes take 50 % off.
+- **Flashlight battery** drains; battery pickups recharge it. After each night a supply crate drops: follow its flare to find it.
+- Only MENU opens the game menu.
+
+### Iron Storm · run-and-gun
+
+<img src="screenshots/iron.png" width="240">
+
+Side-scrolling commando through jungle stages with parallax, water pits and a core to destroy at the end.
+
+| Control | Action |
+|---|---|
+| Left / Right | run |
+| B | jump · Down + B drops through a platform |
+| A (hold) | shoot |
+| Up / Up + side | aim up / diagonally |
+| Down | go prone · in the air: shoot down |
+
+- **Weapon pods:** **M** machine gun, **S** spread shot, **L** piercing laser.
+- Saves record the stage.
+
+### Block Drop · falling blocks
+
+<img src="screenshots/blocks.png" width="240">
+
+| Control | Action |
+|---|---|
+| Left / Right (hold) | move |
+| Down / Up | soft drop / hard drop |
+| A | rotate |
+| B | hold piece |
+
+- Scoring: 100–800 × level for lines, **T-spins**, **back-to-back** ×1.5, combos.
+- Level up every 10 lines; each level has its own frame colour theme.
+- SAVE GAME stores the whole board.
 
 ---
 
-## Nitro Run
-*Volume 1 · `src/02_racer.ts` · pseudo-3D arcade racer*
+## Volume 2: ARCADE
 
-<img src="screenshots/racer.png" width="320">
+### City Heist · Vice-style open world
 
-Race the clock: every checkpoint adds time. Avoid traffic, stay on the tarmac and carry
-speed through the corners. Each race gets a new track.
+<img src="screenshots/heist.png" width="240">
+
+Top-down open-world crime with an 80s Vice City-style HUD: clock, money, wanted stars, weapon
+icon and a round radar.
+
+| Control | Action |
+|---|---|
+| D-pad | walk; in a car the car **steers toward the direction you press**, opposite reverses |
+| A | shoot / punch |
+| tap B | enter a car · B when slow: get out |
+| hold B while driving | handbrake (drift) |
+| hold B on foot | swap weapon |
+
+- **Weapons:** fist, pistol, uzi, shotgun. The equipped weapon shows on the HUD and in your hand.
+- **Cars:** Stallion, Infernus, Cheetah, Sentinel, Voodoo, police. Deliver stolen cars to the pink garage for cash.
+- **Wanted stars (1–5):** crimes raise them; get away to lose the cops.
+- **Day and night** palettes follow the in-game clock.
+- **Save:** walk into the cassette at the safehouse, or use SAVE GAME in the menu.
+- **Menu options:** **STEER: DIRECT / TANK** (TANK keeps the old rotate-and-throttle controls), **RADAR: ON / OFF**.
+- Only MENU opens the game menu.
+
+### Nitro Run · pseudo-3D racer
+
+<img src="screenshots/racer.png" width="240"> <img src="screenshots/racer_select.png" width="240">
 
 | Control | Action |
 |---|---|
 | Left / Right | steer |
-| A or Up | accelerate |
-| B or Down | brake |
+| A | gas |
+| B / Down | brake |
+| Up | nitro boost |
 
-- Corners push you outwards; off the road your top speed drops sharply.
-- Traffic changes lanes; hitting a car costs most of your speed.
+- **Tracks:** Sunset Coast, Desert Dunes, Neon City, Alpine Pass. **Cars:** Viper, Bolt, Bruiser, Ghost, each with its own speed, acceleration, grip and armour.
+- Visibility: lane radar, flashing chevrons for cars ahead, tail lights.
+- Checkpoints give time and nitro; passing cars refills nitro; 5 checkpoints unlock the next track.
 
-**How it's built:** the road is drawn one scanline at a time, with curvature added up row by
-row. Depth and scale come from lookup tables, and the cars, trees and signs are pre-scaled
-once at load, so each one is a single blit.
+### Dash Rush · high-speed runner
 
----
-
-## Dead Night
-*Volume 1 · `src/03_zombie.ts` · top-down zombie survival horror*
-
-<img src="screenshots/zombie.png" width="320">
-
-Survive wave after wave in a dark town, with only your flashlight cone.
-
-| Control | Action |
-|---|---|
-| D-pad | move (you face the way you walk) |
-| A | shoot; with no ammo at all, a melee bash |
-| B | reload |
-
-- 12-round magazine. Zombies drop ammo boxes and medkits.
-- Fast pale "runners" appear from wave 3. A heartbeat speeds up as zombies close in, and red
-  eyes glow in the dark.
-
-**How it's built:** lighting is worked out per tile using pre-shaded tile images, so the
-darkness costs nothing per pixel. One breadth-first-search flow field, rebuilt 4 times a
-second, guides every zombie around walls.
-
----
-
-## Maze Munch
-*Volume 1 · `src/04_maze.ts` · maze chase*
-
-<img src="screenshots/maze.png" width="320">
-
-Steer Munch round the maze and eat every pellet. Energy cores turn the bugs blue so you can
-eat them for 200 / 400 / 800 / 1600.
-
-| Control | Action |
-|---|---|
-| D-pad | steer (turns are remembered, so press early) |
-
-- Four bugs, four brains: **Brute** hunts you directly, **Sneak** aims ahead of you,
-  **Flank** pincers with Brute and **Shy** only chases from a distance.
-- Bugs alternate between scattering and chasing; the side tunnels slow them down.
-  Bonus gems appear twice a level, and you get an extra life at 10,000.
-
-**How it's built:** the walls and pellets are drawn once into images; eating a pellet clears
-4 pixels instead of redrawing the maze.
-
----
-
-## Block Drop
-*Volume 2 · `src/05_blocks.ts` · falling-block puzzle*
-
-<img src="screenshots/blocks.png" width="320">
-
-| Control | Action |
-|---|---|
-| Left / Right | move (auto-repeats when held) |
-| Down | soft drop |
-| Up | hard drop |
-| A | rotate |
-| B | hold piece |
-
-- Modern rules: a "7-bag" randomiser so every piece turns up regularly, a ghost piece showing
-  where it will land, a hold slot, 3-piece preview, wall kicks, 0.5 s lock delay and auto-repeat.
-- Scoring 100 / 300 / 500 / 800 × level, plus combo bonuses; the level goes up every 10 lines.
-
----
-
-## Pip's Quest
-*Volume 1 · `src/06_pip.ts` · side-scrolling platformer*
-
-<img src="screenshots/pip.png" width="320">
-
-Run, jump and stomp your way to the flag. Each level is generated from its number, longer and
-harder each time.
+<img src="screenshots/dash.png" width="240"> <img src="screenshots/dash_tech.png" width="240">
 
 | Control | Action |
 |---|---|
 | Left / Right | run |
-| A or Up | jump (hold for higher) |
-| B (hold) | sprint |
+| A (hold) | jump |
+| Down while running | roll attack |
+| Down standing, then A | rev a spin dash · release Down to launch |
 
-- Stomp beetles, bump gem blocks, collect coins (100 = extra life), avoid spikes and pits.
-  There's a checkpoint halfway.
-- Feels tight: acceleration and friction, variable jump height, a short grace period to jump
-  after leaving a ledge, and jumps pressed just before landing still count.
+- **Zones:** Green Hills, Sunset Canyon, Neon Tech, Ice Cap, each with its own terrain and enemies.
+- **Item boxes:** shield, speed shoes. 100 sparks = extra life. Spinning chains double points.
+- Every 3rd stage is a **boss** in a locked arena: bounce on top of it.
 
----
+### Fist Clash · 1-on-1 fighter
 
-## City Heist
-*Volume 1 · `src/07_heist.ts` · top-down open-world crime*
-
-<img src="screenshots/heist.png" width="320">
-
-Steal cars and deliver them to the green garage for cash, without getting wasted or busted.
-
-| On foot | | In a car | |
-|---|---|---|---|
-| D-pad | walk | Up / Down | gas / brake-reverse |
-| A | shoot | Left / Right | steer |
-| B | steal or enter the nearest car | A | shoot ahead |
-| | | B | get out (when slow) |
-
-- Crimes raise your **wanted stars (1–5)**: more police cars, and cops on foot who shoot and
-  can arrest you (**BUSTED**). Stay out of police sight for a while to lose a star.
-- Running out of health is **WASTED**. Either way you respawn and lose some of your cash.
-- A green arrow points to the garage when it's off-screen.
-
-**How it's built:** the city is a 42 × 42 tile grid in a Buffer; cars are pre-rotated to 16
-angles at load; traffic follows right-hand lanes with a simple grid rule; the police share one
-flow field; distant cars and people are recycled around the player.
-
----
-
-## Fist Clash
-*Volume 2 · `src/08_fist.ts` · 1-on-1 fighting*
-
-<img src="screenshots/fist.png" width="320">
-
-Best of three rounds. Beat four rivals (Raza, Tora, Vex and Kage) to become champion.
+<img src="screenshots/fist.png" width="240"> <img src="screenshots/fist_select.png" width="240"> <img src="screenshots/fist_stage.png" width="240">
 
 | Control | Action |
 |---|---|
-| Left / Right | walk; hold **away** from the opponent to block |
+| Left / Right | walk · hold away to block |
 | Up / Down | jump / crouch |
-| A / B | punch / kick |
-| Crouch + A / B | low punch / sweep (knock-down) |
-| A or B in the air | jump attacks |
-| Down, Down-Forward, Forward + A | **Ki Blast** (projectile) |
-| Forward, Down, Down-Forward + A | **Rising Strike** (anti-air, invincible start-up) |
+| A / B | punch / kick (Down + A low punch, Down + B sweep, in the air: jump attacks) |
+| ↓ ↘ → + A | ki blast |
+| → ↓ ↘ + A | rising strike |
+| ↓ ↘ → + B | **super** (full meter; hits fill it) |
 
-- Low attacks must be blocked crouching; jump attacks must be blocked standing.
-- The computer blocks and counters better with each rival.
-
-**How it's built:** fighters are drawn from about 12 rectangles per pose, so new colour
-schemes cost nothing; frame data and hitboxes live in flash tables.
+- **Fighters:** Kai, Raza, Tora, Lin, Bruno, Kage. **Stages:** Rooftop, Dojo, Temple, Harbor, or AUTO.
+- Saving works between fights, not during one.
 
 ---
 
-## Iron Storm
-*Volume 2 · `src/09_iron.ts` · run-and-gun commando*
+## Volume 3: RPG
 
-<img src="screenshots/iron.png" width="320">
+### Pip's Quest · platformer
 
-Fight through the jungle to the fortress and destroy its core.
+<img src="screenshots/pip.png" width="240"> <img src="screenshots/pip_cave.png" width="240">
 
 | Control | Action |
 |---|---|
-| Left / Right | run |
-| B | jump (Down + B drops through bridges) |
-| A (hold) | shoot |
-| Up / Up + side | aim up / diagonally |
-| Down | go prone (aims diagonally down in the air) |
+| Left / Right | run · hold B to sprint |
+| A / Up | jump (hold for higher) · **press again in the air to double jump** |
 
-- Shoot the flying pods for weapons: **M** machine gun, **S** spread shot.
-- One hit costs a life; you get an extra life every 20,000 points.
+- **Worlds:** Grassland, Desert, Cave, Snowfield, Castle, with moving platforms and springs.
+- Stomp beetles, hoppers and bats; never stomp the spiky ones. Head-bump gem blocks.
+- 100 coins = extra life. Reach the flag to clear a level.
 
----
+### Night Hunter · vampire-hunting action
 
-## Night Hunter
-*Volume 2 · `src/10_night.ts` · gothic whip action*
+<img src="screenshots/night.png" width="240"> <img src="screenshots/night_boss.png" width="240">
 
-<img src="screenshots/night.png" width="320">
-
-Whip your way through the castle and defeat the **Night Wyrm** at the end of every stage.
+Gothic whip action under a blood moon.
 
 | Control | Action |
 |---|---|
 | Left / Right | walk |
 | Down | crouch |
-| B | jump: a committed arc, so choose your direction before you leave the ground |
+| B | jump (fixed arc) |
 | A | crack the whip |
-| Up + A | throw your sub-weapon (dagger or axe, 1 heart each) |
+| Up + A | sub-weapon (costs 1 heart) |
 
-- Whip candles for hearts, money bags, sub-weapons and a longer chain whip.
-  Whip cracked blocks for meat.
-- Getting hit knocks you back, so watch for pits. Each stage has a 300-second timer.
+- **Sub-weapons:** dagger (fast), axe (high arc), holy water (floor flames), cross (boomerang).
+- Whip candles for items; cracked walls hide meat.
+- **Bosses:** the **Vampire Lord** on odd stages, the Night Wyrm on even ones.
 
----
+### Crystal Saga · island-hopping RPG
 
-## Crystal Saga
-*Volume 2 · `src/11_saga.ts` · turn-based fantasy RPG with active-time battles*
-
-<p>
-<img src="screenshots/saga.png" width="240">
-<img src="screenshots/saga_battle.png" width="240">
-<img src="screenshots/saga_menu.png" width="240">
-</p>
-
-Explore the island, clear the **cave** in the east, then climb the sealed **tower** in the
-north-west and defeat the **Void King**.
-
-| Where | Control | Action |
-|---|---|---|
-| Map | D-pad | walk |
-| Map | B | party status |
-| Battle | Up / Down, A, B | choose a command, confirm, go back |
-
-- **Party:** Arin the knight (Power strike), Lyra the mage (Fire, Ice, Bolt) and Bram the
-  cleric (Cure, Life, Cura). Spells unlock as they level up.
-- **Battles:** gauges fill by speed, and time waits while you choose. Enemies have elemental
-  weaknesses (double damage).
-- **Town:** the inn (10 G) heals everyone and is where you restart if the party falls. The
-  shop sells Potions, Ethers and Phoenix feathers.
-- The meadows are safe to level in. The east hills are harder, and the dark woods near the
-  tower are for strong parties.
-
----
-
-## Dash Rush
-*Volume 2 · `src/12_dash.ts` · high-speed momentum runner*
-
-<img src="screenshots/dash.png" width="320">
-
-Build speed on the hills and reach the goal sign. The faster you finish, the bigger the bonus.
+<img src="screenshots/saga.png" width="240"> <img src="screenshots/saga_battle.png" width="240"> <img src="screenshots/saga_sail.png" width="240">
+<br><img src="screenshots/saga_night.png" width="240"> <img src="screenshots/saga_status.png" width="240">
 
 | Control | Action |
 |---|---|
-| Left / Right | run (momentum builds downhill) |
-| A | jump (hold for higher) |
-| Down while running | roll |
-| Down while still, tap A, release Down | spin dash |
+| D-pad | walk |
+| B (on the map) | party status |
+| in battle | Up / Down + A to choose, B to go back |
 
-- Jump or roll into drones to smash them.
-- Getting hit scatters your sparks, which you can grab back; a hit with no sparks costs a
-  life. 100 sparks = 1-UP.
-- Springs and arrow pads launch you; ramps throw you into the air.
+- **Party:** Arin, Lyra, Bram. **Islands:** Elm, Sand, Frost, Void; sail between them from the docks.
+- **Day and night:** at night undead roam and give +25 % XP.
+- 34 monster types, 12 spells (including Haste), gear tiers, treasure chests.
+- **Status effects:** poison drains HP each turn, sleep ends when hit; an antidote cures both. Yellow numbers mean you hit a weakness.
+- Collect the crystals from each island's dungeon to win. Towns have an inn (saves) and a shop.
+- Saving works on the map, not in battle.
 
-**How it's built:** the ground is a height-map, one byte per 2-pixel column, so slopes,
-angles and landing are a single lookup; the terrain renders as 2 fill rectangles per column.
+### Maze Munch · maze chase
+
+<img src="screenshots/maze.png" width="240">
+
+| Control | Action |
+|---|---|
+| D-pad | steer (press early to turn at the next junction) |
+
+- Three mazes. Eat every pellet; a big core turns the bugs blue (200–1600 points each). Tunnels wrap around.
+- Bugs: **Brute** hunts you, **Sneak** cuts you off, **Flank** pincers, **Shy** keeps away.
+- Extra life at 10 000 points.

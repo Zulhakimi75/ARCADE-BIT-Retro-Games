@@ -1,30 +1,26 @@
 // ============================================================
-//  BIT-OS  -  game console for MakeCode Arcade
+//  CYTRON-RETRO  (BIT-OS 4)  -  game console for MakeCode Arcade
 //  micro:bit V2 + arcade shield (160 x 120)
 //
 //  Paste into arcade.makecode.com -> JavaScript tab -> Download
 //
-//  VOLUME 1 - six games, sized to fit a micro:bit V2 (checked with a real
-//  micro:bit build: about 27-30 KB of flash left free)
+//  VOLUME 1: ACTION
 //   HELLBIT      Doom-style FPS
-//   NITRO RUN    pseudo-3D racer
-//   DEAD NIGHT   zombie survival
-//   MAZE MUNCH   maze chase
-//   PIP'S QUEST  platformer
-//   CITY HEIST   open-world crime
+//   DEAD NIGHT   zombie survival horror
+//   IRON STORM   run-and-gun
+//   BLOCK DROP   falling blocks
 //
 //  HOW IT WORKS
 //   Every game is a self-contained module that registers itself with
 //   OS.register(). Picking a game stores its id in flash and resets the
 //   board, so the chosen game boots with ALL of the RAM to itself and
-//   nothing is built for games that are not running. Remove any game's
-//   namespace block and the console still works (that is how the
-//   smaller micro:bit volumes are made).
+//   nothing is built for games that are not running.
 //
-//  MENU          D-pad choose (past the edge = next page), A play
-//  IN ANY GAME   hold A + B (0.6 s) to pause: A resume, B home
-//                or press MENU: the red X card exits to the BIT-OS menu
-//  High scores are saved per game.
+//  HOME          Left/Right choose, A open
+//  GAME TITLE    Up/Down + A: NEW GAME, CONTINUE (saved game), MOVE LIST, EXIT
+//  IN ANY GAME   MENU button (or hold A+B in most games) opens the game menu:
+//                RESUME, MOVE LIST, SAVE GAME, game options, SOUND, EXIT
+//  High scores and saved games are kept in flash per game.
 // ============================================================
 
 namespace OS {
@@ -36,15 +32,25 @@ namespace OS {
         tag: string
         start: () => void
         icon: () => Image
-        constructor(id: number, name: string, desc: string, tag: string, start: () => void, icon: () => Image) {
-            this.id = id; this.name = name; this.desc = desc; this.tag = tag; this.start = start; this.icon = icon
+        moves: string
+        constructor(id: number, name: string, desc: string, tag: string, start: () => void, icon: () => Image, moves: string) {
+            this.id = id; this.name = name; this.desc = desc; this.tag = tag; this.start = start; this.icon = icon; this.moves = moves
         }
     }
     export const games: Game[] = []
+    let volName = "BIT-OS"
+    let volShort = "BIT-OS"
 
     // called once by each game module (at the end of its namespace)
-    export function register(id: number, name: string, desc: string, tag: string, start: () => void, icon: () => Image) {
-        games.push(new Game(id, name, desc, tag, start, icon))
+    // moves: "KEY=ACTION;KEY=ACTION;..." shown in the MOVE LIST
+    export function register(id: number, name: string, desc: string, tag: string, start: () => void, icon: () => Image, moves: string) {
+        games.push(new Game(id, name, desc, tag, start, icon, moves))
+    }
+
+    export function volume(name: string) {
+        volName = name
+        const c = name.indexOf(": ")
+        volShort = name.indexOf("VOLUME ") == 0 && c > 0 ? "V" + name.substr(7, c - 7) + " " + name.substr(c + 2) : name
     }
 
     function indexOfId(id: number): number {
@@ -82,8 +88,22 @@ namespace OS {
     export function sgn(v: number): number {
         return v > 0 ? 1 : (v < 0 ? -1 : 0)
     }
+    export function clamp(v: number, a: number, b: number): number {
+        return v < a ? a : (v > b ? b : v)
+    }
     const KEY_LAUNCH = "os_launch"
     const KEY_SEL = "os_sel"
+    const KEY_MUTE = "os_mute"
+
+    // stock Arcade palette: the OS screens always use it, so every game's menus look the same
+    const DEF = hex`000000ffffffff2121ff93c4ff8135fff609249ca378dc52003fad10a6dd8e2ec4a4839f5c406ce5cdc491463d000000`
+    let gamePal: Buffer = null
+
+    // games set their palette through here so the menu can restore it
+    export function palette(p: Buffer) {
+        gamePal = p
+        image.setPalette(p)
+    }
 
     // ---------- shared services ----------
     export function hiScore(id: number): number {
@@ -101,7 +121,7 @@ namespace OS {
     }
 
     export function launch(id: number) {
-        settings.writeNumber(KEY_SEL, id)        // remembered as a game id, so pages can change
+        settings.writeNumber(KEY_SEL, id)        // remembered as a game id
         settings.writeNumber(KEY_LAUNCH, id)
         control.reset()
     }
@@ -113,6 +133,7 @@ namespace OS {
     // short non-blocking beep, rate limited so it can never flood the scheduler
     let lastBlip = 0
     export function blip(freq: number, ms: number) {
+        if (muted) return
         const now = control.millis()
         if (now - lastBlip < 45) return
         lastBlip = now
@@ -121,6 +142,29 @@ namespace OS {
 
     export function center(t: Image, s: string, y: number, c: number, f: image.Font) {
         t.print(s, 80 - ((s.length * f.charWidth) >> 1), y, c, f)
+    }
+
+    // text with a 1-pixel drop shadow
+    export function shadow(t: Image, s: string, x: number, y: number, c: number, sh: number, f: image.Font) {
+        t.print(s, x + 1, y + 1, sh, f)
+        t.print(s, x, y, c, f)
+    }
+
+    // bevelled panel: fill, light top/left edge, dark bottom/right edge
+    export function panel(t: Image, x: number, y: number, w: number, h: number, fill: number, lite: number, dark: number) {
+        t.fillRect(x, y, w, h, fill)
+        t.fillRect(x, y, w, 1, lite)
+        t.fillRect(x, y, 1, h, lite)
+        t.fillRect(x, y + h - 1, w, 1, dark)
+        t.fillRect(x + w - 1, y, 1, h, dark)
+    }
+
+    // horizontal meter
+    export function bar(t: Image, x: number, y: number, w: number, h: number, frac: number, c: number, back: number, edge: number) {
+        t.fillRect(x, y, w, h, edge)
+        t.fillRect(x + 1, y + 1, w - 2, h - 2, back)
+        const f = Math.floor((w - 2) * clamp(frac, 0, 1))
+        if (f > 0) t.fillRect(x + 1, y + 1, f, h - 2, c)
     }
 
     // image from rows of hex digits ('.' = transparent)
@@ -137,102 +181,254 @@ namespace OS {
         return im
     }
 
-    // standard end-of-game card; returns nothing, games call it from their renderer
+    // standard end-of-game card; games call it from their renderer
     export function endCard(t: Image, title: string, score: number, best: number, isNew: boolean,
         bg: number, fg: number, accent: number) {
-        t.fillRect(20, 30, 120, 60, bg)
-        t.drawRect(20, 30, 120, 60, fg)
-        t.drawRect(22, 32, 116, 56, accent)
-        center(t, title, 37, accent, image.font8)
+        t.fillRect(18, 28, 124, 64, bg)
+        t.drawRect(18, 28, 124, 64, fg)
+        t.drawRect(20, 30, 120, 60, accent)
+        t.fillRect(20, 30, 120, 16, accent)
+        center(t, title, 34, bg, image.font8)
         center(t, "SCORE " + score, 51, fg, image.font5)
-        center(t, isNew ? "NEW RECORD!" : "BEST " + best, 60, isNew ? accent : fg, image.font5)
-        if (Math.floor(control.millis() / 400) % 2 == 0) center(t, "A RETRY   B MENU", 76, fg, image.font5)
+        center(t, isNew ? "NEW RECORD!" : "BEST " + best, 61, isNew ? accent : fg, image.font5)
+        if (Math.floor(control.millis() / 400) % 2 == 0) center(t, "A RETRY   B MENU", 77, fg, image.font5)
     }
 
-    // ---------- in-game pause screen ----------
-    // Hold A + B for 0.6 s (or pick "HOME" in the MENU-button system menu).
-    // The game is frozen with game.pushScene(), so nothing keeps running
-    // behind the overlay, and A resumes exactly where you left off.
+    // ---------- saved games ----------
+    // A game calls onSave() in start() with a function that returns its state
+    // as a number array (or null when it can't be saved right now) and sets
+    // saveLabel (e.g. "LEVEL 3"). CONTINUE on the title screen hands that
+    // array back through loadState().
+    let saveHook: () => number[] = null
+    let loaded: number[] = null
+    export let saveLabel = ""
+
+    export function onSave(f: () => number[]) { saveHook = f }
+    export function hasSave(id: number): boolean { return settings.exists("sv" + id) }
+    // the saved state when the player chose CONTINUE, otherwise null (only returned once)
+    export function loadState(): number[] {
+        const l = loaded
+        loaded = null
+        return l
+    }
+    // save now; quiet = no banner (used for autosaves at checkpoints)
+    export function save(quiet: boolean): boolean {
+        if (!saveHook) return false
+        const a = saveHook()
+        if (!a) { if (!quiet) toast("CAN'T SAVE HERE"); return false }
+        const id = games[curGame].id
+        settings.writeNumberArray("sv" + id, a)
+        settings.writeString("sl" + id, saveLabel)
+        toast(quiet ? "AUTOSAVED" : "GAME SAVED")
+        return true
+    }
+    export function clearSave() {
+        const id = games[curGame].id
+        settings.remove("sv" + id)
+        settings.remove("sl" + id)
+    }
+
+    // ---------- banner messages ----------
+    let toastMsg = ""
+    let toastT = 0
+    export function toast(s: string) {
+        toastMsg = s
+        toastT = control.millis() + 1600
+    }
+
+    // ---------- game options shown in the game menu ----------
+    let optLabel: (() => string)[] = []
+    let optAct: (() => void)[] = []
+    export function option(label: () => string, act: () => void) {
+        optLabel.push(label)
+        optAct.push(act)
+    }
+
+    // the A+B hold also opens the menu, unless a game needs that combo
+    let combo = true
+    export function noCombo() { combo = false }
+
+    let muted = false
+    export function isMuted(): boolean { return muted }
+    function applySound() {
+        music.setVolume(muted ? 0 : 128)
+    }
+
+    // ---------- move list (shared by the title screen and the game menu) ----------
+    let mvKeys: string[] = []
+    let mvActs: string[] = []
+    let mvScroll = 0
+    function loadMoves(g: Game) {
+        mvKeys = []
+        mvActs = []
+        const parts = g.moves.split(";")
+        for (let p of parts) {
+            const e = p.indexOf("=")
+            if (e < 0) continue
+            mvKeys.push(p.substr(0, e))
+            mvActs.push(p.substr(e + 1))
+        }
+        mvScroll = 0
+    }
+
+    function drawMoves(t: Image, name: string) {
+        panel(t, 8, 8, 144, 104, 15, 8, 12)
+        t.fillRect(9, 9, 142, 14, 8)
+        shadow(t, "MOVE LIST", 12, 12, 1, 12, image.font8)
+        t.print(name, 148 - name.length * 6, 13, 9, image.font5)
+        const rows = 8
+        for (let i = 0; i < rows; i++) {
+            const k = i + mvScroll
+            if (k >= mvKeys.length) break
+            const y = 28 + i * 9
+            if (i & 1) t.fillRect(10, y - 2, 140, 9, 12)
+            t.print(mvKeys[k], 13, y, 5, image.font5)
+            t.print(mvActs[k], 60, y, 1, image.font5)
+        }
+        if (mvKeys.length > rows) {
+            const h = Math.max(6, Math.idiv(72 * rows, mvKeys.length))
+            const y = 26 + Math.idiv((72 - h) * mvScroll, mvKeys.length - rows)
+            t.fillRect(148, 26, 2, 72, 12)
+            t.fillRect(148, y, 2, h, 9)
+        }
+        t.print("UP/DOWN SCROLL   B BACK", 12, 102, 11, image.font5)
+    }
+
+    function scrollMoves(d: number) {
+        mvScroll = clamp(mvScroll + d, 0, Math.max(0, mvKeys.length - 8))
+    }
+
+    function drawList(t: Image, items: string[], sel: number, x: number, y: number, w: number, step: number) {
+        const blink = Math.floor(control.millis() / 250) % 2 == 0
+        for (let i = 0; i < items.length; i++) {
+            const yy = y + i * step
+            if (i == sel) {
+                t.fillRect(x, yy - 2, w, step - 1, 8)
+                t.fillRect(x, yy - 2, 2, step - 1, 5)
+                t.print((blink ? ">" : " ") + items[i], x + 4, yy, 1, image.font5)
+            } else t.print(" " + items[i], x + 4, yy, 11, image.font5)
+        }
+    }
+
+    // ---------- in-game menu ----------
+    // MENU button (or holding A+B). The game is frozen with game.pushScene(),
+    // the stock palette is switched in so this screen is identical in every
+    // game, and the frozen frame is shown dimmed grey behind it.
     let exitHeld = 0
     let exitLast = 0
     let hintLeft = 4
-    let paused = false
-    let pauseBg: Image = null
-    let pauseT = 0
+    let menuOn = false
+    let menuBg: Image = null
     let curGame = 0
+    let mItems: string[] = []
+    let mSel = 0
+    let mView = 0           // 0 list, 1 move list, 2 confirm exit
 
-    function resumeGame() {
-        if (!paused) return
-        paused = false
-        exitHeld = 0
+    function dimMap(): Buffer {
+        const p = gamePal ? gamePal : DEF
+        const m = control.createBuffer(16)
+        for (let i = 1; i < 16; i++) {
+            const l = (p[i * 3] * 3 + p[i * 3 + 1] * 6 + p[i * 3 + 2]) / 10
+            m[i] = l < 45 ? 15 : (l < 120 ? 12 : 11)
+        }
+        return m
+    }
+
+    function buildItems() {
+        mItems = ["RESUME", "MOVE LIST"]
+        if (saveHook) mItems.push("SAVE GAME")
+        for (let f of optLabel) mItems.push(f())
+        mItems.push(muted ? "SOUND: OFF" : "SOUND: ON")
+        mItems.push("EXIT TO BIT-OS")
+    }
+
+    function closeMenu() {
+        if (!menuOn) return
+        menuOn = false
+        menuBg = null
         game.popScene()
+        if (gamePal) image.setPalette(gamePal)
+        exitHeld = 0
         exitLast = control.millis()
     }
 
-    function openPause() {
-        if (paused) return
-        paused = true
+    function menuPick() {
+        if (mView == 1) return
+        if (mView == 2) { toMenu(); return }
+        const it = mItems[mSel]
+        blip(988, 30)
+        if (it == "RESUME") closeMenu()
+        else if (it == "MOVE LIST") { mView = 1; mvScroll = 0 }
+        else if (it == "SAVE GAME") { save(false); }
+        else if (it == "EXIT TO BIT-OS") mView = 2
+        else if (it.indexOf("SOUND") == 0) {
+            muted = !muted
+            settings.writeNumber(KEY_MUTE, muted ? 1 : 0)
+            applySound()
+        } else {
+            const base = saveHook ? 3 : 2
+            const k = mSel - base
+            if (k >= 0 && k < optAct.length) optAct[k]()
+        }
+        buildItems()
+    }
+
+    function menuBack() {
+        if (mView != 0) { mView = 0; return }
+        closeMenu()
+    }
+
+    function menuUpDown(d: number) {
+        if (mView == 1) { scrollMoves(d); return }
+        if (mView == 2) return
+        mSel = (mSel + d + mItems.length) % mItems.length
+        blip(660, 20)
+    }
+
+    export function openMenu() {
+        if (menuOn) return
+        menuOn = true
         exitHeld = 0
-        // snapshot the frozen frame and dim it once (checkerboard), not every frame
-        pauseBg = screen.clone()
-        for (let y = 0; y < 120; y++)
-            for (let x = y & 1; x < 160; x += 2) pauseBg.setPixel(x, y, 15)
+        mSel = 0
+        mView = 0
+        loadMoves(games[curGame])
+        buildItems()
+        menuBg = screen.clone()
+        menuBg.mapRect(0, 0, 160, 120, dimMap())
+        image.setPalette(DEF)
         game.pushScene()
-        pauseT = 0
-        let pl = control.millis()
-        controller.A.onEvent(ControllerButtonEvent.Pressed, resumeGame)
-        controller.B.onEvent(ControllerButtonEvent.Pressed, toMenu)
-        controller.menu.onEvent(ControllerButtonEvent.Pressed, resumeGame)
-        game.onUpdate(function () {
-            const now = control.millis()
-            pauseT += (now - pl) / 1000
-            pl = now
-        })
+        controller.up.onEvent(ControllerButtonEvent.Pressed, function () { menuUpDown(-1) })
+        controller.down.onEvent(ControllerButtonEvent.Pressed, function () { menuUpDown(1) })
+        controller.A.onEvent(ControllerButtonEvent.Pressed, menuPick)
+        controller.B.onEvent(ControllerButtonEvent.Pressed, menuBack)
+        controller.menu.onEvent(ControllerButtonEvent.Pressed, closeMenu)
         scene.createRenderable(0, function (t: Image, c: scene.Camera) {
-            t.drawImage(pauseBg, 0, 0)
-            t.fillRect(28, 30, 104, 60, 15)
-            t.drawRect(28, 30, 104, 60, 1)
-            t.drawRect(30, 32, 100, 56, 2)
-            center(t, "PAUSED", 37, 1, image.font8)
-            center(t, games[curGame].name, 49, 2, image.font5)
-            const blink = Math.floor(pauseT * 3) % 2 == 0
-            t.print((blink ? ">" : " ") + " A  RESUME", 44, 62, 1, image.font5)
-            t.print((blink ? ">" : " ") + " B  HOME", 44, 74, 1, image.font5)
+            t.drawImage(menuBg, 0, 0)
+            if (mView == 1) { drawMoves(t, games[curGame].name); return }
+            if (mView == 2) {
+                // quit confirmation: every line is at most 16 characters so it stays inside the box
+                panel(t, 16, 30, 128, 60, 15, 8, 12)
+                t.fillRect(17, 31, 126, 15, 8)
+                center(t, "QUIT TO BIT-OS?", 35, 1, image.font8)
+                if (saveHook) {
+                    center(t, "UNSAVED PROGRESS", 52, 2, image.font5)
+                    center(t, "WILL BE LOST", 60, 2, image.font5)
+                } else center(t, "BACK TO THE MENU", 56, 11, image.font5)
+                center(t, "A: YES    B: NO", 76, 5, image.font5)
+                return
+            }
+            const h = 34 + mItems.length * 10
+            const y0 = 60 - (h >> 1)
+            panel(t, 24, y0, 112, h, 15, 8, 12)
+            t.fillRect(25, y0 + 1, 110, 15, 8)
+            const n = games[curGame].name
+            shadow(t, n, 80 - n.length * 4, y0 + 5, 1, 12, image.font8)
+            drawList(t, mItems, mSel, 28, y0 + 21, 104, 10)
+            if (toastT > control.millis()) {
+                t.fillRect(24, y0 + h + 2, 112, 10, 7)
+                center(t, toastMsg, y0 + h + 4, 15, image.font5)
+            }
         })
-    }
-
-    // ---------- MENU button: Arcade's own card menu, but the X exits the game ----------
-    // The built-in menu's CLOSE card can't be changed, so in games we open the
-    // same PauseMenu ourselves with our own card list. B / MENU still resume.
-    let gameMenu: scene.systemMenu.PauseMenu = null
-
-    function buildGameMenu(): scene.systemMenu.MenuOption[] {
-        const opts = scene.systemMenu.buildOptionList()
-        opts.pop()      // the stock CLOSE card
-        opts.push(new scene.systemMenu.MenuOption(scene.systemMenu.CLOSE_MENU_ICON,
-            function () { return "EXIT TO BIT-OS" }, toMenu))
-        return opts
-    }
-
-    function closeGameMenu() {
-        if (!gameMenu) return
-        gameMenu.dispose()
-        gameMenu = null
-        controller._setUserEventsEnabled(true)
-        game.popScene()
-        exitHeld = 0
-        exitLast = control.millis()
-    }
-
-    function showGameMenu() {
-        if (gameMenu || paused) return
-        game.pushScene()
-        gameMenu = new scene.systemMenu.PauseMenu(buildGameMenu)
-        gameMenu.show()
-        // show() points B and MENU at the built-in closeMenu(), which only knows
-        // the built-in menu; point them at ours so they resume the game
-        controller.B.onEvent(SYSTEM_KEY_DOWN, closeGameMenu)
-        controller.menu.onEvent(SYSTEM_KEY_DOWN, closeGameMenu)
     }
 
     function installExit() {
@@ -242,89 +438,251 @@ namespace OS {
             const dt = Math.max(0, Math.min(0.1, (now - exitLast) / 1000))
             exitLast = now
             if (hintLeft > 0) hintLeft -= dt
-            if (controller.A.isPressed() && controller.B.isPressed()) {
+            if (combo && controller.A.isPressed() && controller.B.isPressed()) {
                 exitHeld += dt
-                if (exitHeld >= 0.6) openPause()
+                if (exitHeld >= 0.6) openMenu()
             } else exitHeld = 0
         })
-        // MENU button opens the card menu whose X exits to BIT-OS
-        controller.menu.onEvent(ControllerButtonEvent.Pressed, showGameMenu)
-        // first seconds of every game: tell the player how to get out
+        controller.menu.onEvent(ControllerButtonEvent.Pressed, openMenu)
+        // first seconds of every game: where the menu is; then banners
         scene.createRenderable(1000, function (t: Image, c: scene.Camera) {
-            if (hintLeft <= 0 || paused) return
+            if (menuOn) return
+            if (toastT > control.millis()) {
+                t.fillRect(0, 0, 160, 10, 15)
+                t.fillRect(0, 10, 160, 1, 1)
+                center(t, toastMsg, 2, 1, image.font5)
+            }
+            if (hintLeft <= 0) return
             if (hintLeft < 0.5 && Math.floor(hintLeft * 10) % 2 == 0) return
             t.fillRect(0, 111, 160, 9, 15)
-            center(t, "HOLD A+B: PAUSE / HOME", 113, 1, image.font5)
+            center(t, "MENU: PAUSE, MOVES, SAVE", 113, 1, image.font5)
+        })
+    }
+
+    // ---------- title screen (same layout for every game) ----------
+    let tItems: string[] = []
+    let tSel = 0
+    let tView = 0
+    let tIcon: Image = null
+    let tHas = false
+    let tLabel = ""
+
+    function startGame(cont: boolean) {
+        const g = games[curGame]
+        loaded = null
+        if (cont) {
+            const a = settings.readNumberArray("sv" + g.id)
+            if (a && a.length > 0) loaded = a
+        }
+        tIcon = null
+        game.popScene()
+        installExit()
+        g.start()
+    }
+
+    function titlePick() {
+        if (tView == 1) return
+        const it = tItems[tSel]
+        if (it == "CONTINUE" && !tHas) { blip(220, 60); return }
+        music.powerUp.play()
+        if (it == "NEW GAME") startGame(false)
+        else if (it == "CONTINUE") startGame(true)
+        else if (it == "MOVE LIST") { tView = 1; mvScroll = 0 }
+        else toMenu()
+    }
+
+    function title() {
+        const g = games[curGame]
+        loadMoves(g)
+        tHas = hasSave(g.id)
+        tLabel = tHas && settings.exists("sl" + g.id) ? settings.readString("sl" + g.id) : ""
+        tItems = ["NEW GAME", "CONTINUE", "MOVE LIST", "BIT-OS HOME"]
+        tSel = tHas ? 1 : 0
+        tIcon = g.icon().doubled()
+        const hs = hiScore(g.id)
+        image.setPalette(DEF)
+        game.pushScene()
+        scene.setBackgroundColor(15)
+        controller.up.onEvent(ControllerButtonEvent.Pressed, function () {
+            if (tView == 1) scrollMoves(-1); else { tSel = (tSel + 3) % 4; blip(660, 20) }
+        })
+        controller.down.onEvent(ControllerButtonEvent.Pressed, function () {
+            if (tView == 1) scrollMoves(1); else { tSel = (tSel + 1) % 4; blip(660, 20) }
+        })
+        controller.A.onEvent(ControllerButtonEvent.Pressed, titlePick)
+        controller.B.onEvent(ControllerButtonEvent.Pressed, function () {
+            if (tView == 1) tView = 0; else toMenu()
+        })
+        scene.createRenderable(0, function (t: Image, c: scene.Camera) {
+            if (!tIcon) return
+            const ms = control.millis()
+            // diagonal light stripes drifting across the backdrop
+            const o = Math.idiv(ms, 60) % 16
+            for (let x = -120 + o; x < 160; x += 16) t.drawLine(x, 119, x + 119, 0, 12)
+            if (tView == 1) { drawMoves(t, g.name); return }
+            t.fillRect(0, 0, 160, 25, 8)
+            t.fillRect(0, 25, 160, 1, 9)
+            shadow(t, g.name, 80 - g.name.length * 4, 4, 1, 12, image.font8)
+            center(t, g.desc, 15, 9, image.font5)
+            // cover art
+            const bob = Math.floor(Math.sin(ms / 400) * 2)
+            panel(t, 6, 32 + bob, 54, 54, 12, 11, 15)
+            t.drawTransparentImage(tIcon, 9, 35 + bob)
+            panel(t, 66, 32, 88, 54, 15, 12, 12)
+            for (let i = 0; i < 4; i++) {
+                const dim = i == 1 && !tHas
+                const yy = 38 + i * 12
+                if (i == tSel) {
+                    t.fillRect(68, yy - 3, 84, 11, 8)
+                    t.fillRect(68, yy - 3, 2, 11, 5)
+                }
+                t.print(tItems[i], 74, yy, dim ? 12 : (i == tSel ? 1 : 11), image.font5)
+            }
+            // footer
+            t.fillRect(0, 96, 160, 24, 15)
+            t.fillRect(0, 96, 160, 1, 8)
+            t.print("BEST " + hs, 6, 101, 5, image.font5)
+            t.print(g.tag, 154 - g.tag.length * 6, 101, 11, image.font5)
+            t.print(tHas ? "SAVE: " + tLabel : "NO SAVED GAME", 6, 111, tHas ? 7 : 12, image.font5)
+            if (Math.floor(ms / 400) % 2 == 0) t.print("A OK", 130, 111, 1, image.font5)
         })
     }
 
     // ---------- boot ----------
     export function boot() {
+        muted = settings.exists(KEY_MUTE) && settings.readNumber(KEY_MUTE) == 1
+        applySound()
         const id = settings.exists(KEY_LAUNCH) ? settings.readNumber(KEY_LAUNCH) : -1
         const gi = indexOfId(id)
         if (gi >= 0) {
             settings.remove(KEY_LAUNCH)     // removed first: a crash always lands back in the menu
             curGame = gi
-            installExit()
-            games[gi].start()
+            title()
         } else {
-            menu()
+            home()
         }
     }
 
-    // menu state lives at namespace level: MakeCode's compiler crashes
+    // ---------- home screen ----------
+    // state lives at namespace level: MakeCode's compiler crashes
     // ("calling non-function") when a button handler calls a function that
     // was declared inside another function, so nothing here is nested.
     let sel = 0
     let icons: Image[] = []
+    let big: Image[] = []
     let his: number[] = []
+    let saved: boolean[] = []
     let sx: number[] = []
     let sy: number[] = []
     let sv: number[] = []
-    let t = 0                    // time since boot
+    let t = 0
     let bootDone = false
-    let launching = -1           // -1 or launch progress 0..1
+    let launching = -1
     let last = 0
-    let slide = 0                // page-turn animation offset (-1..1)
+    let slide = 0
 
-    // sel is an index into games[]; 6 tiles per page, moving past a side edge turns the page
-    function menuMove(dc: number, dr: number) {
+    const BOOT_T = 1.8
+
+    // ---------- battery (top-right of the home screen) ----------
+    // The micro:bit V2 has no battery sensor, so the level is read from an edge pin.
+    // Wire the battery to BATT_PIN through a voltage divider and set the two raw
+    // readings (0-1023, 3.3 V = 1023) for a full and an empty battery.
+    // Defaults: a 3.7 V LiPo through a 1:2 divider (4.2 V full -> 651, 3.3 V empty -> 512).
+    const BATT_PIN = DAL.CFG_PIN_P1
+    const BATT_FULL = 651
+    const BATT_EMPTY = 512
+    const BATT_MIN_VALID = 300      // below this nothing is connected: show "--%"
+    let battPct = -1
+    let battRaw = -1
+    let battNext = 0
+    let battStr = "--%"
+
+    function readBattery() {
+        const now = control.millis()
+        if (now < battNext) return
+        battNext = now + 1000                       // once a second is plenty
+        let raw = -1
+        const pin = pins.pinByCfg(BATT_PIN) as AnalogInPin
+        if (pin) raw = pin.analogRead()
+        if (raw < BATT_MIN_VALID) { battPct = -1; battStr = "--%"; return }
+        battRaw = battRaw < 0 ? raw : battRaw + (raw - battRaw) * 0.3   // smooth out noise
+        const p = clamp(Math.round((battRaw - BATT_EMPTY) * 100 / (BATT_FULL - BATT_EMPTY)), 0, 100)
+        if (p != battPct) { battPct = p; battStr = p + "%" }
+    }
+
+    function drawBattery(s: Image) {
+        // icon: 13 x 7 body with a tip, level bar inside, percentage to its left
+        const x = 142
+        const y = 3
+        s.drawRect(x, y, 13, 7, 1)
+        s.fillRect(x + 13, y + 2, 2, 3, 1)
+        if (battPct >= 0) {
+            const w = Math.ceil(11 * battPct / 100)
+            const c = battPct > 50 ? 7 : (battPct > 20 ? 5 : 2)
+            if (w > 0) s.fillRect(x + 1, y + 1, w, 5, c)
+        }
+        s.print(battStr, x - 2 - battStr.length * 6, 3, battPct >= 0 && battPct <= 20 ? 2 : 1, image.font5)
+    }
+
+    // boot screen: the Cytron logo (blue disc, white stepped C) with CYTRON-RETRO under it
+    function drawBoot(s: Image) {
+        s.fill(1)
+        const pop = Math.min(1, t / 0.35)
+        const cx = 80
+        const cy = 40
+        const r = Math.floor(24 * pop)
+        if (r > 0) s.fillCircle(cx, cy, r, 9)
+        if (pop >= 1) {
+            s.fillRect(cx - 7, cy - 17, 20, 7, 1)        // top bar
+            s.fillRect(cx - 14, cy - 10, 7, 20, 1)       // stem
+            s.fillRect(cx - 7, cy + 10, 20, 7, 1)        // bottom bar
+            s.fillRect(cx - 8, cy - 11, 2, 2, 1)         // the curved joins
+            s.fillRect(cx - 8, cy + 9, 2, 2, 1)
+            s.setPixel(cx + 12, cy - 17, 9); s.setPixel(cx + 12, cy - 11, 9)   // rounded corners
+            s.setPixel(cx + 12, cy + 10, 9); s.setPixel(cx + 12, cy + 16, 9)
+            s.setPixel(cx - 14, cy - 10, 9); s.setPixel(cx - 14, cy + 9, 9)
+            s.setPixel(cx - 7, cy - 17, 9); s.setPixel(cx - 7, cy + 16, 9)
+        }
+        if (t > 0.45) {
+            center(s, "CYTRON-RETRO", 72, 9, image.font8)
+            center(s, volName, 85, 12, image.font5)
+        }
+        const p = Math.min(1, t / (BOOT_T - 0.1))
+        s.drawRect(40, 100, 80, 6, 9)
+        s.fillRect(42, 102, Math.floor(76 * p), 2, 9)
+    }
+
+    function homeMove(d: number) {
         if (!bootDone || launching >= 0) return
-        const n = games.length
-        const pages = Math.idiv(n + 5, 6)
-        let page = Math.idiv(sel, 6)
-        let c = (sel % 6) % 3 + dc
-        let r = Math.idiv(sel % 6, 3)
-        if (c < 0) { c = 2; if (pages > 1) { page = (page + pages - 1) % pages; slide = -1 } }
-        else if (c > 2) { c = 0; if (pages > 1) { page = (page + 1) % pages; slide = 1 } }
-        if (dr != 0) r = 1 - r
-        let ni = page * 6 + r * 3 + c
-        if (ni >= n) ni = n - 1                  // empty slot: snap to the last game
-        sel = ni
+        sel = (sel + d + games.length) % games.length
+        slide = d
         blip(880, 25)
     }
 
-    function menu() {
+    function home() {
+        image.setPalette(DEF)
         scene.setBackgroundColor(15)
         sel = indexOfId(settings.exists(KEY_SEL) ? settings.readNumber(KEY_SEL) : -1)
         if (sel < 0) sel = 0
         for (let i = 0; i < games.length; i++) {
             icons.push(games[i].icon())
+            big.push(icons[i].doubled())
             his.push(hiScore(games[i].id))
+            saved.push(hasSave(games[i].id))
         }
-        for (let i = 0; i < 36; i++) {
+        for (let i = 0; i < 40; i++) {
             sx.push(randint(0, 159))
-            sy.push(randint(12, 97))
-            sv.push(randint(6, 30))
+            sy.push(randint(13, 96))
+            sv.push(randint(6, 34))
         }
         last = control.millis()
 
-        controller.left.onEvent(ControllerButtonEvent.Pressed, function () { menuMove(-1, 0) })
-        controller.right.onEvent(ControllerButtonEvent.Pressed, function () { menuMove(1, 0) })
-        controller.up.onEvent(ControllerButtonEvent.Pressed, function () { menuMove(0, -1) })
-        controller.down.onEvent(ControllerButtonEvent.Pressed, function () { menuMove(0, 1) })
+        controller.left.onEvent(ControllerButtonEvent.Pressed, function () { homeMove(-1) })
+        controller.right.onEvent(ControllerButtonEvent.Pressed, function () { homeMove(1) })
+        controller.up.onEvent(ControllerButtonEvent.Pressed, function () { homeMove(-1) })
+        controller.down.onEvent(ControllerButtonEvent.Pressed, function () { homeMove(1) })
         controller.A.onEvent(ControllerButtonEvent.Pressed, function () {
-            if (!bootDone) { t = 1.2; return }
+            if (!bootDone) { t = BOOT_T; return }
             if (launching < 0) {
                 launching = 0
                 music.powerUp.play()
@@ -336,11 +694,12 @@ namespace OS {
             const dt = Math.max(0, Math.min(0.1, (now - last) / 1000))
             last = now
             t += dt
-            if (t >= 1.2) bootDone = true
-            slide -= OS.sgn(slide) * Math.min(Math.abs(slide), dt * 6)
+            if (t >= BOOT_T) bootDone = true
+            readBattery()
+            slide -= sgn(slide) * Math.min(Math.abs(slide), dt * 7)
             for (let i = 0; i < sx.length; i++) {
                 sx[i] -= sv[i] * dt
-                if (sx[i] < 0) { sx[i] += 160; sy[i] = randint(12, 97) }
+                if (sx[i] < 0) { sx[i] += 160; sy[i] = randint(13, 96) }
             }
             if (launching >= 0) {
                 launching += dt / 0.45
@@ -349,65 +708,62 @@ namespace OS {
         })
 
         scene.createRenderable(0, function (s: Image, cam: scene.Camera) {
-            // boot splash
             if (!bootDone) {
-                s.fill(15)
-                const p = Math.min(1, t / 1.0)
-                center(s, "BIT-OS", 44, 1, image.font8)
-                center(s, games.length + " GAMES IN 1", 56, 11, image.font5)
-                s.drawRect(40, 70, 80, 6, 11)
-                s.fillRect(42, 72, Math.floor(76 * p), 2, 5)
+                drawBoot(s)
                 return
             }
-            for (let i = 0; i < sx.length; i++) s.setPixel(Math.floor(sx[i]), sy[i], sv[i] > 20 ? 1 : 12)
+            for (let i = 0; i < sx.length; i++) s.setPixel(Math.floor(sx[i]), sy[i], sv[i] > 22 ? 1 : 12)
 
             // top bar
-            s.fillRect(0, 0, 160, 11, 12)
-            s.drawLine(0, 11, 159, 11, 11)
-            s.print("BIT-OS", 4, 3, 1, image.font5)
-            const pages = Math.idiv(games.length + 5, 6)
-            s.print("SELECT GAME", 52, 3, 11, image.font5)
-            for (let p = 0; p < pages; p++) s.fillRect(130 + p * 6, 4, 4, 4, p == Math.idiv(sel, 6) ? 5 : 11)
+            s.fillRect(0, 0, 160, 12, 8)
+            s.fillRect(0, 12, 160, 1, 9)
+            shadow(s, "BIT-OS", 4, 3, 1, 12, image.font5)
+            s.print(volShort, 46, 3, 5, image.font5)
+            const n = games.length
+            drawBattery(s)
 
-            // tiles
-            const page = Math.idiv(sel, 6)
-            const shift = Math.floor(slide * 160)
-            for (let k = 0; k < 6; k++) {
-                const i = page * 6 + k
-                if (i >= games.length) break
-                const c = k % 3
-                const r = Math.idiv(k, 3)
-                let x = 8 + c * 50 + shift
-                let y = 16 + r * 41
-                const on = i == sel
-                if (on) y -= Math.floor(Math.abs(Math.sin(t * 6)) * 2)
-                s.fillRect(x, y, 44, 37, on ? 8 : 12)
-                const border = on ? (Math.floor(t * 8) % 2 == 0 ? 5 : 4) : 11
-                s.drawRect(x, y, 44, 37, border)
-                if (on) s.drawRect(x - 1, y - 1, 46, 39, border)
-                s.drawTransparentImage(icons[i], x + 10, y + 3)
-                const tag = games[i].tag
-                s.print(tag, x + 22 - tag.length * 3, y + 29, on ? 1 : 11, image.font5)
+            // carousel: selected game in the middle, neighbours at the sides
+            const sh = Math.floor(slide * 44)
+            if (n > 1) {
+                const L = (sel + n - 1) % n
+                const R = (sel + 1) % n
+                panel(s, 2 + sh, 30, 40, 50, 12, 11, 15)
+                s.drawTransparentImage(icons[L], 10 + sh, 36)
+                s.print("<", 4, 76, 11, image.font5)
+                panel(s, 118 + sh, 30, 40, 50, 12, 11, 15)
+                s.drawTransparentImage(icons[R], 126 + sh, 36)
+                s.print(">", 151, 76, 11, image.font5)
+            }
+            const bob = Math.floor(Math.abs(Math.sin(t * 4)) * 2)
+            const x = 50 + sh
+            const y = 17 - bob
+            panel(s, x, y, 60, 76, 8, 9, 12)
+            const border = Math.floor(t * 8) % 2 == 0 ? 5 : 4
+            s.drawRect(x - 1, y - 1, 62, 78, border)
+            s.drawTransparentImage(big[sel], x + 6, y + 6)
+            const tag = games[sel].tag
+            s.print(tag, x + 30 - tag.length * 3, y + 60, 1, image.font5)
+            if (saved[sel]) {
+                s.fillRect(x + 36, y + 2, 22, 8, 7)
+                s.print("SAVE", x + 37, y + 3, 15, image.font5)
             }
 
             // info panel
-            s.fillRect(0, 99, 160, 21, 12)
-            s.drawLine(0, 99, 159, 99, 11)
-            s.print(games[sel].name, 4, 101, 1, image.font8)
-            s.print(games[sel].desc, 4, 112, 11, image.font5)
+            s.fillRect(0, 97, 160, 23, 12)
+            s.fillRect(0, 97, 160, 1, 8)
+            shadow(s, games[sel].name, 4, 100, 1, 15, image.font8)
+            s.print(games[sel].desc, 4, 111, 13, image.font5)
             const hs = "HI " + his[sel]
-            s.print(hs, 156 - hs.length * 6, 102, 5, image.font5)
-            if (Math.floor(t * 2.5) % 2 == 0) s.print("A:PLAY", 120, 112, 7, image.font5)
+            s.print(hs, 156 - hs.length * 6, 101, 5, image.font5)
+            if (Math.floor(t * 2.5) % 2 == 0) { s.fillRect(x + 45, y + 67, 13, 8, 7); s.print("A", x + 49, y + 68, 15, image.font5) }
 
-            // launch transition: tile zooms to full screen
+            // launch transition: the card zooms to full screen
             if (launching >= 0) {
-                const c = (sel % 6) % 3
-                const r = Math.idiv(sel % 6, 3)
                 const k = Math.min(1, launching)
-                const x0 = (8 + c * 50) * (1 - k)
-                const y0 = (16 + r * 41) * (1 - k)
-                const w = 44 + (160 - 44) * k
-                const h = 37 + (120 - 37) * k
+                const x0 = 50 * (1 - k)
+                const y0 = 17 * (1 - k)
+                const w = 60 + 100 * k
+                const h = 76 + 44 * k
                 s.fillRect(Math.floor(x0), Math.floor(y0), Math.floor(w), Math.floor(h), 15)
                 s.drawRect(Math.floor(x0), Math.floor(y0), Math.floor(w), Math.floor(h), 5)
                 if (k > 0.6) center(s, "LOADING " + games[sel].name, 56, 1, image.font5)
@@ -417,30 +773,39 @@ namespace OS {
 }
 
 // ============================================================
-//  GAME 1: HELLBIT v3 - Doom-style FPS
-//   Up/Down walk, Left/Right turn, A fire, tap B reload, hold B swap weapon
+//  GAME 1: HELLBIT - Doom-style FPS, 4 levels
+//   Up/Down walk, Left/Right turn, A fire, tap B reload,
+//   hold B = weapon wheel (the game freezes while it is open)
+//   Kill every demon on a level to move on to the next one.
+//   MENU: minimap on/off, save, move list.
 // ============================================================
 namespace Hellbit {
 // ---------- tuning ----------
 const MOVE_SPEED = 3.2       // tiles / s forward
 const BACK_SPEED = 2.4       // tiles / s backward
-const ACCEL = 14             // how fast you reach full speed
-const FRICTION = 12          // how fast you stop
+const ACCEL = 14
+const FRICTION = 12
 const TURN_MIN = 1.4         // rad / s when you first press left/right
 const TURN_MAX = 3.8         // rad / s after holding TURN_RAMP seconds
 const TURN_RAMP = 0.3
 const P_R = 0.22             // player radius
-
-const PISTOL_CD = 0.16
-const SHOTGUN_CD = 0.55
-const PISTOL_MAG = 15
-const SHOTGUN_MAG = 6
-const PISTOL_RELOAD = 0.7
-const SHOTGUN_RELOAD = 1.0
 const SWITCH_TIME = 0.3
+const HOLD_WHEEL = 0.3       // hold B this long for the weapon wheel
+const NLEVELS = 4
 
-// ---------- palette: gritty browns, greys and blood red ----------
-const PAL_NORMAL = hex`000000ffffffd01010ff8c1affe0404a2c167a4a26b48454383838686868a0a0a02e4a1e5a8a342418107a0a0a000000`
+// weapons: 0 pistol, 1 shotgun, 2 chaingun, 3 plasma rifle
+const W_NAME = ["PISTOL", "SHOTGUN", "CHAINGUN", "PLASMA"]
+const W_MAG = [15, 8, 40, 30]
+const W_CD = [0.16, 0.55, 0.085, 0.12]
+const W_RELOAD = [0.7, 1.0, 1.1, 0.9]
+const W_AMMO = [0, 1, 0, 2]          // ammo type: 0 bullets, 1 shells, 2 cells
+const AMMO_MAX = [200, 50, 150]
+const AMMO_CH = "BSC"
+
+// ---------- palette: gritty browns, greys, blood red, toxic green ----------
+const PAL_NORMAL = hex`000000ffffffd01010ff8c1affe0404a2c167a4a26b48454383838686868a0a0a02e5a1e60c83c2418107a0a0a000000`
+// 1 white 2 red 3 orange 4 yellow 5 dk brown 6 brown 7 tan 8 dk grey 9 grey 10 lt grey
+// 11 dk green 12 green 13 near-black brown 14 dark red 15 black
 
 function tintPal(r: number, g: number, b: number, amt: number): Buffer {
     const out = Buffer.create(48)
@@ -456,27 +821,27 @@ let PAL_HURT1: Buffer = null
 let PAL_HURT2: Buffer = null
 let PAL_BONUS: Buffer = null
 
-// colour -> one step darker (used for lighting falloff)
-const DARK = [0, 10, 14, 2, 3, 13, 5, 6, 15, 8, 9, 13, 11, 15, 5, 15]
-const SHADE: number[][] = []
+// colour -> one step darker (lighting falloff)
+const DARK = hex`000a0e02030d05060f08090d0b0f050f`
+const SHADE: Buffer[] = []
 function buildShade() {
-    let cur: number[] = []
-    for (let i = 0; i < 16; i++) cur.push(i)
+    let cur = control.createBuffer(16)
+    for (let i = 0; i < 16; i++) cur[i] = i
     for (let l = 0; l < 4; l++) {
         SHADE.push(cur)
-        const nxt: number[] = []
-        for (let i = 0; i < 16; i++) nxt.push(DARK[cur[i]])
+        const nxt = control.createBuffer(16)
+        for (let i = 0; i < 16; i++) nxt[i] = DARK[cur[i]]
         cur = nxt
     }
 }
 
 // ---------- screen layout ----------
 const SCR_W = 160
-const SCR_H = screen.height
+const SCR_H = 120
 const HUD_H = 20
 const VIEW_H = SCR_H - HUD_H
 const HORIZON = VIEW_H >> 1
-const COL_W = 2              // 2 = 80 rays. Set to 4 (40 rays) for even more speed.
+const COL_W = 2              // 80 rays
 const COLS = SCR_W / COL_W
 const PLANE = 0.66
 
@@ -488,35 +853,20 @@ function buildCamX() {
     for (let c = 0; c < COLS; c++) CAMX.push(Math.floor((2 * c / COLS - 1) * ONE))
 }
 
-// ---------- map ----------
-// S stone  # brick  T tech  D door  X exit switch   P player
-// g grunt  f fiend  h medkit  a ammo clip  s shells  G shotgun  r armor
-const MAP = [
-    "SSSSSSSSSSSSSSSSSSSSSSSS",
-    "S.....a..S......g...h.sS",
-    "S.P......S.............S",
-    "S........D....TTTTT....S",
-    "S...g....S....TTXTT....S",
-    "S........S.....f.......S",
-    "SSSSDSSSSS.............S",
-    "#......#...#####D#####.S",
-    "#..G...#...#.........#.S",
-    "#......D...#..g...f..#.S",
-    "#..h...#...#.........#.S",
-    "####D###...###...#####.S",
-    "#......#...............S",
-    "#.g..a.#...TTT...TTT...S",
-    "#......D...T.....r.T.g.S",
-    "#.f....#...T..f....T...S",
-    "#......#...TTT...TTT...S",
-    "#####.###..............S",
-    "#..s.....#....g....a...S",
-    "#.......f#.............S",
-    "#..g.....D...f......h..S",
-    "#.....h..#...........s.S",
-    "#..a.....#....r..g.....S",
-    "########################"
+// ---------- maps (24 x 24, one string per level) ----------
+// S stone  # brick  T tech  R hell rock  D door  X switch panel  P player
+// g grunt  f fiend  b brute  K baron (boss)
+// h medkit  a clip  s shells  c cells  r armor  G shotgun  C chaingun  Z plasma rifle
+const MAPS = [
+    "SSSSSSSSSSSSSSSSSSSSSSSSS.....a..S......g...h.sSS.P......S.............SS........D....TTTTT....SS...g....S....TTXTT....SS........S.....f.......SSSSSDSSSSS.............S#......#...#####D#####.S#..G...#...#.........#.S#......D...#..g...f..#.S#..h...#...#.........#.S####D###...###...#####.S#......#...............S#.g..a.#...TTT...TTT...S#......D...T.....r.T.g.S#.f....#...T..f....T...S#......#...TTT...TTT...S#####.###..............S#..s.....#....g....a...S#.......f#.............S#..g.....D...f......h..S#.....h..#...........s.S#..a.....#....r..g.....S########################",
+    "TTTTTTTTTTTTTTTTTTTTTTTTT......T.......g.......TT.P....D...............TT......T...TTTDTTT..f..TTTTDTTTT...T.....T.....TT......T...T..s..T.....TT..g...T...T..C..T..g..TT......D...TTTTTTT.....TT..a...T...............TTTTTTTTT...SSSSDSSSS...TT..........S......S....TT..f.......S..g...S..h.TT..........S......S....TT.....TTT..SSSSSSSS....TT.g...TcT..............TT.....TDT....g.....b...TT..............TTDTT...TTTTDTTTTTTT....T...T...TT.........T....T.c.T...TT..b...g..D....T...T.g.TT.........T....TTTTT...TT..h...s..T...........aTT.....r...T....f.......TTTTTTTTTTTTTTTTTTTTTTTTT",
+    "SSSSSSSSSSSSSSSSSSSSSSSSS..........S...........SS.P........D.....g.....SS..........S...........SS...####...S..#######..SS...#.h#...S..#..f..#..SS...#..D...S..#.....#..SS...####...S..###D###..SS.g........S...........SSSSSSDSSSSSSSSSSSDSSSSSSS.........b............SS..####.......####..g..SS..#.s#..f....#.c#.....SS..#..D.......D..#.....SS..####...b...####.....SS........RRRR..........SS..g.....RssR.....f....SSSSSDSSSSRRDRSSSSSSSDSSSS.......#.....#........SS.f.....D..Z..D....g...SS.......#.....#........SS..h....#######....b...SS..a......g.........h..SSSSSSSSSSSSSSSSSSSSSSSSS",
+    "RRRRRRRRRRRRRRRRRRRRRRRRR......R.........R..c..RR.P....R...f.....R..f..RR......D.........D.....RR..h...R...RRRRR.R.....RRRRDRRRR...R.s.R.RRRDRRRR..........R...R.......RR...f......RRDRR...b...RR.....................gRR..g....b........f.....RRRRRRRRRRRRDDRRRRRRRRRRRR......................RR..RR..............RR..RR..RR......f.......RR..RR......................RR..h.......K........c..RR......................RR..RR..............RR..RR..RR..b........b..RR..RR......................RR.s..a..............h..RR...r..........c....a..RR......................RRRRRRRRRRRRRRRRRRRRRRRRR"
 ]
+const LNAME = ["THE HANGAR", "TECH BASE", "STONE KEEP", "INFERNO"]
+// ceiling / floor colour bands per level (top to bottom)
+const CEIL = hex`090815150a09080f08090f0f0e0d0f0f`
+const FLOOR = hex`0f0d0505080f0908080d050f0d0d0e0e`
 const MW = 24
 const MH = 24
 
@@ -525,6 +875,7 @@ const T_STONE = 2
 const T_TECH = 3
 const T_DOOR = 4
 const T_EXIT = 5
+const T_HELL = 6
 
 // ---------- procedural wall textures ----------
 function noise(x: number, y: number): number {
@@ -538,21 +889,27 @@ function makeTex(kind: number): Image {
             const n = noise(x, y)
             let c = 0
             if (kind == T_BRICK) {
-                const off = (Math.idiv(y, 4) % 2) * 4
-                if (y % 4 == 3 || (x + off) % 8 == 0) c = 5
+                const row = Math.idiv(y, 4)
+                const off = (row % 2) * 4
+                const bx = (x + off) % 8
+                if (y % 4 == 3) c = 13
+                else if (bx == 0) c = 5
                 else {
                     c = 6
-                    if (y % 4 == 0) c = 7
-                    if (n < 10) c = 7
-                    else if (n > 90) c = 14
+                    if (y % 4 == 0 || bx == 1) c = 7          // lit top/left edge of each brick
+                    if (n < 8) c = 7
+                    else if (n > 88) c = 14
+                    if (y % 4 == 2 && bx == 7) c = 5
                 }
             } else if (kind == T_STONE) {
                 const off = (Math.idiv(y, 5) % 2) * 3
                 if (y % 5 == 4 || (x + off) % 6 == 0) c = 8
                 else {
                     c = 9
-                    if (n < 14) c = 10
+                    if (y % 5 == 0) c = 10
+                    if (n < 12) c = 10
                     else if (n > 84) c = 8
+                    if (n == 40 || n == 41) c = 11            // moss
                 }
             } else if (kind == T_TECH || kind == T_EXIT) {
                 c = 8
@@ -563,15 +920,17 @@ function makeTex(kind: number): Image {
                         c = 9
                         if (x == 3 || y == 2) c = 10
                         if (x == 12 || y == 10) c = 15
+                        if (y >= 4 && y <= 8 && x >= 5 && x <= 10 && (y & 1) == 0) c = 8   // vent slats
                     }
                     if (y == 13 && (x == 4 || x == 7 || x == 10)) c = 12
                     if (y == 13 && x == 13) c = 2
+                    if (x == 1 && y > 1 && y < 14) c = 9
                 } else {
                     if (y == 1 && x >= 2 && x <= 13) c = 2
                     if (y == 2 && x >= 2 && x <= 13) c = 14
                     if (x >= 4 && x <= 11 && y >= 4 && y <= 13) c = 10
                     if (x >= 6 && x <= 9 && y >= 6 && y <= 11) c = 9
-                    if (x >= 7 && x <= 8 && y >= 5 && y <= 9) c = 2
+                    if (x >= 7 && x <= 8 && y >= 5 && y <= 9) c = 12
                 }
             } else if (kind == T_DOOR) {
                 c = 9
@@ -579,6 +938,14 @@ function makeTex(kind: number): Image {
                 if (x == 1 || x == 5 || x == 9 || x == 13) c = 10
                 if (y == 0 || y == 15 || x == 0 || x == 15) c = 5
                 if (y >= 7 && y <= 8) c = ((x + y) % 4 < 2) ? 4 : 15
+            } else {
+                // hell rock: dark red stone with glowing cracks
+                c = 14
+                if (n < 20) c = 2
+                if (n > 80) c = 13
+                const crack = (x * 5 + y * 3) % 23
+                if (crack == 0 || (x == ((y * 7) % 16) && y % 3 == 0)) c = 3
+                if (y % 8 == 7 && (x + Math.idiv(y, 8) * 5) % 9 > 1) c = 13
             }
             im.setPixel(x, y, c)
         }
@@ -586,27 +953,24 @@ function makeTex(kind: number): Image {
     return im
 }
 
-function shadeImage(src: Image, map: number[]): Image {
-    const out = image.create(src.width, src.height)
-    for (let y = 0; y < src.height; y++)
-        for (let x = 0; x < src.width; x++)
-            out.setPixel(x, y, map[src.getPixel(x, y)])
+function shadeImage(src: Image, map: Buffer): Image {
+    const out = src.clone()
+    out.mapRect(0, 0, src.width, src.height, map)
     return out
 }
 
 // TEX[tile][light level 0..3]
 const TEX: Image[][] = [[]]
 function buildTex() {
-for (let k = 1; k <= 5; k++) {
-    const base = makeTex(k)
-    const lv: Image[] = []
-    for (let l = 0; l < 4; l++) lv.push(shadeImage(base, SHADE[l]))
-    TEX.push(lv)
-}
+    for (let k = 1; k <= 6; k++) {
+        const base = makeTex(k)
+        const lv: Image[] = []
+        for (let l = 0; l < 4; l++) lv.push(shadeImage(base, SHADE[l]))
+        TEX.push(lv)
+    }
 }
 
 // ---------- sprites (rows are bottom-aligned in a 16x16 frame) ----------
-const HEX = "0123456789abcdef"
 function spr(rows: string[]): Image {
     const im = image.create(16, 16)
     const top = 16 - rows.length
@@ -614,14 +978,14 @@ function spr(rows: string[]): Image {
         const r = rows[y]
         for (let x = 0; x < 16; x++) {
             const ch = r.charAt(x)
-            if (ch != "." && ch != "") im.setPixel(x, top + y, HEX.indexOf(ch))
+            if (ch != "." && ch != "") im.setPixel(x, top + y, "0123456789abcdef".indexOf(ch))
         }
     }
     return im
 }
 
-// A monster animation frame plus its hitbox: one bit per texture column
-// that holds a solid part of the body (at least 2 opaque pixels).
+// A monster frame plus its hitbox: one bit per texture column that holds
+// a solid part of the body (at least 2 opaque pixels).
 class Frame {
     img: Image
     mask: number
@@ -636,126 +1000,63 @@ class Frame {
         this.mask = m
     }
 }
-function frame(rows: string[]): Frame {
-    return new Frame(spr(rows))
-}
 
-let FIEND_W1: Frame = null
-let FIEND_W2: Frame = null
-let FIEND_ATK: Frame = null
-let FIEND_DIE: Frame = null
-let FIEND_DEAD: Frame = null
-let GRUNT_W1: Frame = null
-let GRUNT_W2: Frame = null
-let GRUNT_ATK: Frame = null
-let GRUNT_DIE: Frame = null
-let GRUNT_DEAD: Frame = null
-let SPR_MED: Image = null
-let SPR_CLIP: Image = null
-let SPR_SHELLS: Image = null
-let SPR_SHOTGUN: Image = null
-let SPR_ARMOR: Image = null
+// FR[kind] = [walk1, walk2, attack, dying, dead]
+const FR: Frame[][] = []
+let SPR_ITEM: Image[] = []
 let SPR_FIREBALL: Image = null
+let SPR_PLASMA: Image = null
 let SPR_PUFF: Image = null
 let SPR_BLOOD: Image = null
 
-function buildSprites() {
-    // Fiend: horned brown demon that throws fireballs and claws up close
-    const FIEND_UPPER = [
-        "...5........5...",
-        "...65......56...",
-        "....66666666....",
-        "....63666636....",
-        "....66777766....",
-        "....6e7777e6....",
-        "...5566666655...",
-        "..556666666655.."
-    ]
-    FIEND_W1 = frame(FIEND_UPPER.concat([
-        ".55.66666666.55.",
-        ".5..66655666..5.",
-        ".7..66666666..7.",
-        "....66655666....",
-        "....666..666....",
-        "....55....55....",
-        "....55....55....",
-        "...555....555..."
-    ]))
-    FIEND_W2 = frame(FIEND_UPPER.concat([
-        ".55.66666666.55.",
-        ".5..66655666..5.",
-        ".7..66666666..7.",
-        "....66655666....",
-        "....666..666....",
-        "...55......55...",
-        "..55........55..",
-        ".555........555."
-    ]))
-    FIEND_ATK = frame(FIEND_UPPER.concat([
-        "355.66666666.553",
-        "34..66655666..43",
-        "....66666666....",
-        "....66655666....",
-        "....666..666....",
-        "....55....55....",
-        "....55....55....",
-        "...555....555..."
-    ]))
-    FIEND_DIE = frame([
-        "......5..5......",
-        ".....666666.....",
-        "....63666636....",
-        "...e66666666e...",
-        "..e6666666666e..",
-        "..e2666666662e..",
-        "...ee666666ee...",
-        "....e2e22e2e....",
-        "...e22222222e..."
-    ])
-    FIEND_DEAD = frame([
-        "....5..3...5....",
-        "..e66666666666e.",
-        ".e2e666e66e662e.",
-        "ee222e2222e222ee"
-    ])
+function frames(upper: string[], l1: string[], l2: string[], atk: string[], die: string[], dead: string[]): Frame[] {
+    return [new Frame(spr(upper.concat(l1))), new Frame(spr(upper.concat(l2))),
+        new Frame(spr(atk)), new Frame(spr(die)), new Frame(spr(dead))]
+}
 
+function recolor(src: Frame[], map: Buffer): Frame[] {
+    const out: Frame[] = []
+    for (const f of src) out.push(new Frame(shadeImage(f.img, map)))
+    return out
+}
+
+function buildSprites() {
     // Grunt: possessed soldier with a rifle
-    const GRUNT_UPPER = [
+    const GU = [
         "......777.......",
-        ".....77777......",
+        ".....7a7a7......",
         ".....7f7f7......",
         ".....77e77......",
         "......777.......",
-        "....bbbbbbb....."
-    ]
-    GRUNT_W1 = frame(GRUNT_UPPER.concat([
+        "....bbbbbbb.....",
         "...bbcbbbcbb....",
         "...bbcbbbcbb888.",
-        "...7bbbbbbb7....",
+        "...7bbbbbbb7.9..",
         "...7.bbbbb.7....",
-        ".....55555......",
+        ".....55555......"
+    ]
+    FR.push(frames(GU, [
         ".....bb.bb......",
         ".....bb.bb......",
         ".....bb.bb......",
         ".....55.55......",
         "....555.555....."
-    ]))
-    GRUNT_W2 = frame(GRUNT_UPPER.concat([
-        "...bbcbbbcbb....",
-        "...bbcbbbcbb888.",
-        "...7bbbbbbb7....",
-        "...7.bbbbb.7....",
-        ".....55555......",
+    ], [
         ".....bb..bb.....",
         "....bb...bb.....",
         "....bb....bb....",
         "....55....55....",
         "...555....555..."
-    ]))
-    GRUNT_ATK = frame(GRUNT_UPPER.concat([
+    ], [
+        "......777.......",
+        ".....7a7a7......",
+        ".....7f7f7......",
+        ".....77e77......",
+        "......777.......",
+        "....bbbbbbb.....",
         "...bbcbbbcbb....",
-        "...bbbb888884...",
-        "...7bbb7........",
+        "...bbbb8888843..",
+        "...7bbb7....4...",
         "....bbbbb.......",
         ".....55555......",
         ".....bb.bb......",
@@ -763,8 +1064,7 @@ function buildSprites() {
         ".....bb.bb......",
         ".....55.55......",
         "....555.555....."
-    ]))
-    GRUNT_DIE = frame([
+    ], [
         "......777.......",
         ".....7f7f7......",
         "....bbbbbbb.....",
@@ -774,60 +1074,201 @@ function buildSprites() {
         "....e55555e.....",
         "...e2e22e2e.....",
         "..e22222222e...."
-    ])
-    GRUNT_DEAD = frame([
+    ], [
         "......7f7.......",
         "..e.bbbbbbbbe...",
         ".e2ebbcbbcb2e5..",
         "ee22e222e2222ee."
-    ])
+    ]))
 
-    // pickups
-    SPR_MED = spr([
+    // Fiend: horned brown demon that throws fireballs and claws up close
+    const FU = [
+        "...5........5...",
+        "...65......56...",
+        "....66666666....",
+        "....63666636....",
+        "....66777766....",
+        "....6e1e1ee6....",
+        "...5566666655...",
+        "..556666666655..",
+        ".55.66666666.55.",
+        ".5..66655666..5.",
+        ".7..66666666..7.",
+        "....66655666....",
+        "....666..666...."
+    ]
+    const fiend = frames(FU, [
+        "....55....55....",
+        "....55....55....",
+        "...555....555..."
+    ], [
+        "...55......55...",
+        "..55........55..",
+        ".555........555."
+    ], [
+        "...5........5...",
+        "...65......56...",
+        "....66666666....",
+        "....63666636....",
+        "....66777766....",
+        "....6e1e1ee6....",
+        "...5566666655...",
+        "..556666666655..",
+        "355.66666666.553",
+        "34..66655666..43",
+        "....66666666....",
+        "....66655666....",
+        "....666..666....",
+        "....55....55....",
+        "....55....55....",
+        "...555....555..."
+    ], [
+        "......5..5......",
+        ".....666666.....",
+        "....63666636....",
+        "...e66666666e...",
+        "..e6666666666e..",
+        "..e2666666662e..",
+        "...ee666666ee...",
+        "....e2e22e2e....",
+        "...e22222222e..."
+    ], [
+        "....5..3...5....",
+        "..e66666666666e.",
+        ".e2e666e66e662e.",
+        "ee222e2222e222ee"
+    ])
+    FR.push(fiend)
+
+    // Brute: hulking red beast that charges and bites
+    const BU = [
+        ".....eeeeee.....",
+        "...ee222222ee...",
+        "..e2224224222e..",
+        "..e2222222222e..",
+        ".e22e111111e22e.",
+        ".e22ee1e1eee22e.",
+        "e222eeeeeeee222e",
+        "e22222222222222e",
+        "e22e22222222e22e",
+        ".ee.e222222e.ee.",
+        "....e222222e...."
+    ]
+    FR.push(frames(BU, [
+        "....e22..22e....",
+        "....e22..22e....",
+        "...ee2e..e2ee...",
+        "..eee......eee.."
+    ], [
+        "...e22....22e...",
+        "..e22......22e..",
+        "..ee2e....e2ee..",
+        ".eee........eee."
+    ], [
+        ".....eeeeee.....",
+        "...ee222222ee...",
+        "..e2224224222e..",
+        "..e2222222222e..",
+        ".e22e1ffff1e22e.",
+        ".e22ef1ff1fe22e.",
+        "e222effffffe222e",
+        "e22222222222222e",
+        "e22e22222222e22e",
+        ".ee.e222222e.ee.",
+        "....e222222e....",
+        "....e22..22e....",
+        "....e22..22e....",
+        "...ee2e..e2ee...",
+        "..eee......eee.."
+    ], [
+        "....eeeeeeee....",
+        "...e22222222e...",
+        "..e2e222222e2e..",
+        "..e22eeeeee22e..",
+        ".e222222222222e.",
+        ".ee2e222222e2ee.",
+        "..ee22e22e22ee..",
+        "..e2222222222e.."
+    ], [
+        "..e22e222e22e...",
+        ".e2222e22e2222e.",
+        "ee222222222222ee",
+        "eeeeeeeeeeeeeeee"
+    ]))
+
+    // Baron (boss): the fiend body in hell-red with burning eyes
+    const bm = control.createBuffer(16)
+    for (let i = 0; i < 16; i++) bm[i] = i
+    bm[6] = 14; bm[5] = 13; bm[7] = 2; bm[3] = 4; bm[14] = 3
+    FR.push(recolor(fiend, bm))
+
+    // pickups: med, clip, shells, shotgun, armor, cells, chaingun, plasma rifle
+    SPR_ITEM = [spr([
         "...1111111111...",
         "..111112211111..",
         "..111222222111..",
         "..111112211111..",
         "..111112211111..",
         "..aaaaaaaaaaaa.."
-    ])
-    SPR_CLIP = spr([
+    ]), spr([
         ".....4.4.4......",
         ".....3.3.3......",
         "....88888888....",
         "....86666668....",
         "....86666668....",
         "....88888888...."
-    ])
-    SPR_SHELLS = spr([
+    ]), spr([
         "...2222222222...",
         "...2e4e4e4e42...",
         "...2222222222...",
         "...2eeeeeeee2...",
         "...2222222222..."
-    ])
-    SPR_SHOTGUN = spr([
-        ".888888888855...",
+    ]), spr([
+        ".a888888888855..",
         ".9999999996655..",
         "..........555..."
-    ])
-    SPR_ARMOR = spr([
+    ]), spr([
         "....cc....cc....",
         "...cccc..cccc...",
         "...cccccccccc...",
-        "...cccbbbbccc...",
+        "...ccc1bb1ccc...",
         "...cccbbbbccc...",
         "....cccccccc....",
         "....cccccccc....",
         ".....cccccc....."
-    ])
+    ]), spr([
+        "......8888......",
+        ".....8cccc8.....",
+        ".....8c11c8.....",
+        ".....8cccc8.....",
+        ".....8bbbb8.....",
+        ".....8cccc8.....",
+        "......8888......"
+    ]), spr([
+        ".a99999999655...",
+        ".8888888886665..",
+        ".a99999999655...",
+        "..........555..."
+    ]), spr([
+        "..ccc8888886....",
+        ".c1c99999996655.",
+        "..ccc8888886555.",
+        "..........55...."
+    ])]
     SPR_FIREBALL = spr([
         ".......44.......",
         ".....334433.....",
-        "....33444433....",
+        "....33414433....",
         "....33444433....",
         ".....334433.....",
         ".......33......."
+    ])
+    SPR_PLASMA = spr([
+        "......bccb......",
+        ".....bc11cb.....",
+        ".....c1111c.....",
+        ".....bc11cb.....",
+        "......bccb......"
     ])
     SPR_PUFF = spr([
         "......a.a.......",
@@ -843,12 +1284,17 @@ function buildSprites() {
         ".....2e2e.......",
         "......2.2......."
     ])
-
 }
 
 // ---------- game objects ----------
 const K_GRUNT = 0
 const K_FIEND = 1
+const K_BRUTE = 2
+const K_BARON = 3
+const K_HP = [20, 60, 100, 600]
+const K_SCALE = [0.8, 0.9, 0.85, 1.25]
+const K_SPEED = [1.1, 1.4, 2.4, 1.0]
+const K_SCORE = [100, 200, 300, 3000]
 const S_IDLE = 0
 const S_CHASE = 1
 const S_ATTACK = 2
@@ -871,7 +1317,7 @@ class Monster {
         this.kind = kind
         this.x = x
         this.y = y
-        this.hp = kind == K_GRUNT ? 20 : 60
+        this.hp = K_HP[kind]
         this.state = S_IDLE
         this.timer = 0
         this.cd = 1
@@ -886,6 +1332,9 @@ const I_CLIP = 1
 const I_SHELLS = 2
 const I_SHOTGUN = 3
 const I_ARMOR = 4
+const I_CELLS = 5
+const I_CHAIN = 6
+const I_PLASMA = 7
 
 class Item {
     kind: number
@@ -915,57 +1364,33 @@ class Shot {
     }
 }
 
-// ---------- build world ----------
+// ---------- world state ----------
 let grid: number[] = []
 let doorAmt: number[] = []
 let openingDoors: number[] = []
 let monsters: Monster[] = []
 let items: Item[] = []
 let fireballs: Shot[] = []
+let bolts: Shot[] = []
 let puffs: Shot[] = []
 let bloods: Shot[] = []
 let px = 1.5
 let py = 1.5
 let ang = 0
-
-function buildWorld() {
-for (let y = 0; y < MH; y++) {
-    for (let x = 0; x < MW; x++) {
-        const ch = MAP[y].charAt(x)
-        const cx = x + 0.5
-        const cy = y + 0.5
-        let t = 0
-        if (ch == "#") t = T_BRICK
-        else if (ch == "S") t = T_STONE
-        else if (ch == "T") t = T_TECH
-        else if (ch == "D") t = T_DOOR
-        else if (ch == "X") t = T_EXIT
-        else if (ch == "P") { px = cx; py = cy }
-        else if (ch == "g") monsters.push(new Monster(K_GRUNT, cx, cy))
-        else if (ch == "f") monsters.push(new Monster(K_FIEND, cx, cy))
-        else if (ch == "h") items.push(new Item(I_MED, cx, cy))
-        else if (ch == "a") items.push(new Item(I_CLIP, cx, cy))
-        else if (ch == "s") items.push(new Item(I_SHELLS, cx, cy))
-        else if (ch == "G") items.push(new Item(I_SHOTGUN, cx, cy))
-        else if (ch == "r") items.push(new Item(I_ARMOR, cx, cy))
-        grid.push(t)
-        doorAmt.push(0)
-    }
-}
-totalMonsters = monsters.length
-}
+let level = 0
 let totalMonsters = 0
+let mmImg: Image = null
+let mmOn = false
 
 // ---------- player state ----------
 let health = 100
 let armor = 0
-let bullets = 60        // pistol reserve
-let shells = 0          // shotgun reserve
-let pistolMag = PISTOL_MAG
-let shotMag = 0
-let hasShotgun = false
-let weapon = 0          // 0 pistol, 1 shotgun
+let ammo = [60, 0, 0]
+let mags = [15, 0, 0, 0]
+let owned = 1               // bit per weapon
+let weapon = 0
 let kills = 0
+let score = 0
 let fireCd = 0
 let flashT = 0
 let recoil = 0
@@ -977,6 +1402,7 @@ let sway = 0
 let fireAnim = 9
 let flashSeed = 0
 let pumpSnd = true
+let spin = 0
 let reloadT = 0
 let reloadDur = 1
 let switchT = 0
@@ -986,8 +1412,15 @@ let hitMarkT = 0
 let aimOnEnemy = false
 let aimT = 0
 let bHeld = 0
-let bSwitchDone = false
-let levelDone = false
+let bLock = false
+let wheelOn = false
+let wheelSel = 0
+let levelDone = false        // run over (death or final victory)
+let clearT = -1              // >= 0 while the LEVEL CLEAR banner shows
+let bannerT = 0
+let faceLook = 0
+let faceT = 0
+let snap: number[] = []      // state at the start of this level (what SAVE stores)
 
 // movement state
 let vx = 0
@@ -995,12 +1428,10 @@ let vy = 0
 let turnVel = 0
 let turnHeld = 0
 let lastTurn = 0
-
-// cached view direction (updated once per frame)
 let cosA = 1
 let sinA = 0
 
-let zbuf: number[] = []        // fixed-point perpendicular wall distance per column
+let zbuf: number[] = []      // fixed-point perpendicular wall distance per column
 
 // ---------- helpers ----------
 function tileAt(x: number, y: number): number {
@@ -1015,8 +1446,8 @@ function canStand(x: number, y: number, r: number): boolean {
         tileAt(x - r, y + r) == 0 && tileAt(x + r, y + r) == 0
 }
 
-// True if moving from (x0,y0) to (x1,y1) would push into a living monster
-// (or into the player, when a monster is moving). Moving apart is always allowed.
+// true if moving from (x0,y0) to (x1,y1) pushes into a living monster
+// (or into the player, when a monster is moving). Moving apart is allowed.
 function crowded(x0: number, y0: number, x1: number, y1: number, self: Monster): boolean {
     for (const o of monsters) {
         if (o == self || o.state >= S_DYING) continue
@@ -1047,15 +1478,11 @@ let rMY = 0
 let pxF = 0
 let pyF = 0
 
-// rdx, rdy: ray direction * ONE (ints). Uses pxF / pyF as origin.
-// Returns perpendicular distance * ONE (int). All maths stays in small ints.
 function castRayFx(rdx: number, rdy: number): number {
     let mx = pxF >> FP
     let my = pyF >> FP
     const adx = rdx < 0 ? -rdx : rdx
     const ady = rdy < 0 ? -rdy : rdy
-    // a ray (almost) parallel to an axis never crosses that axis' grid lines:
-    // give it a huge side distance so it is never chosen (and nothing overflows)
     const HUGE = 1 << 28
     const ddx = adx < 16 ? HUGE : Math.idiv(1 << 20, adx)
     const ddy = ady < 16 ? HUGE : Math.idiv(1 << 20, ady)
@@ -1084,7 +1511,6 @@ function castRayFx(rdx: number, rdy: number): number {
     return side == 0 ? sdx - ddx : sdy - ddy
 }
 
-// float wrapper for gameplay code (shooting, exit switch, crosshair)
 function castRay(rdx: number, rdy: number): number {
     pxF = Math.floor(px * ONE)
     pyF = Math.floor(py * ONE)
@@ -1102,27 +1528,15 @@ function lineOfSight(x0: number, y0: number, x1: number, y1: number): boolean {
 }
 
 function monsterFrame(m: Monster): Frame {
-    const walk = Math.floor(m.anim * 4) % 2 == 0
-    if (m.kind == K_GRUNT) {
-        if (m.state == S_DEAD) return GRUNT_DEAD
-        if (m.state == S_DYING) return GRUNT_DIE
-        if (m.state == S_ATTACK) return GRUNT_ATK
-        if (m.state == S_IDLE) return GRUNT_W1
-        return walk ? GRUNT_W1 : GRUNT_W2
-    }
-    if (m.state == S_DEAD) return FIEND_DEAD
-    if (m.state == S_DYING) return FIEND_DIE
-    if (m.state == S_ATTACK) return FIEND_ATK
-    if (m.state == S_IDLE) return FIEND_W1
-    return walk ? FIEND_W1 : FIEND_W2
+    const f = FR[m.kind]
+    if (m.state == S_DEAD) return f[4]
+    if (m.state == S_DYING) return f[3]
+    if (m.state == S_ATTACK) return f[2]
+    if (m.state == S_IDLE) return f[0]
+    return Math.floor(m.anim * 4) % 2 == 0 ? f[0] : f[1]
 }
 
-function monScale(m: Monster): number {
-    return m.kind == K_GRUNT ? 0.8 : 0.9
-}
-
-// Pixel-accurate hitscan against monsters (see v2 notes).
-// With cosA/sinA: camera-space depth ty = dot(dir, s), lateral tx = cross / PLANE.
+// pixel-accurate hitscan against monsters (uses each frame's column mask)
 function traceMonster(spread: number, maxPerp: number): Monster {
     const hx = (SCR_W / 2) * (1 + Math.tan(spread) / PLANE)
     let best: Monster = null
@@ -1135,7 +1549,7 @@ function traceMonster(spread: number, maxPerp: number): Monster {
         if (ty <= 0.15 || ty >= bestTy) continue
         const tx = (cosA * sy - sinA * sx) / PLANE
         const screenX = (SCR_W / 2) * (1 + tx / ty)
-        const sprH = VIEW_H / ty * monScale(m)
+        const sprH = VIEW_H / ty * K_SCALE[m.kind]
         const texel = sprH / 16
         const u = Math.floor((hx - (screenX - sprH / 2)) / texel)
         let tol = Math.ceil(2 / texel)
@@ -1155,15 +1569,16 @@ function traceMonster(spread: number, maxPerp: number): Monster {
 }
 
 function hurtPlayer(dmg: number) {
-    if (levelDone) return
+    if (levelDone || clearT >= 0) return
     const saved = Math.min(armor, Math.idiv(dmg, 3))
     armor -= saved
     health -= dmg - saved
     hurtT = Math.min(0.6, 0.15 + dmg * 0.02)
+    faceT = 0.6
     music.zapped.play()
     if (health <= 0) {
         health = 0
-        finish(false, kills * 100)
+        finish(false)
     }
 }
 
@@ -1171,16 +1586,18 @@ function damageMonster(m: Monster, dmg: number) {
     m.hp -= dmg
     if (m.hp <= 0) {
         m.state = S_DYING
-        m.timer = 0.35
+        m.timer = m.kind == K_BARON ? 0.8 : 0.35
         kills++
+        score += K_SCORE[m.kind]
         music.smallCrash.play()
         if (m.kind == K_GRUNT) items.push(new Item(I_CLIP, m.x, m.y))
+        else if (m.kind == K_BRUTE) items.push(new Item(I_SHELLS, m.x, m.y))
     } else {
         if (m.state == S_IDLE) {
             m.state = S_CHASE
             m.cd = 0.6 + Math.random()
         }
-        const painChance = m.kind == K_GRUNT ? 0.7 : 0.35
+        const painChance = m.kind == K_GRUNT ? 0.7 : (m.kind == K_BARON ? 0.08 : 0.35)
         if (Math.random() < painChance) {
             m.state = S_PAIN
             m.timer = 0.2
@@ -1216,72 +1633,197 @@ function wakeMonsters(radius: number) {
     }
 }
 
-// ---------- weapons: magazines, reload, switching ----------
-function magNow(): number { return weapon == 1 ? shotMag : pistolMag }
-function reserveNow(): number { return weapon == 1 ? shells : bullets }
+// ---------- weapons: magazines, reload, switching, wheel ----------
+function magNow(): number { return mags[weapon] }
+function reserveNow(): number { return ammo[W_AMMO[weapon]] }
 function busy(): boolean { return reloadT > 0 || switchT > 0 }
+function hasW(w: number): boolean { return ((owned >> w) & 1) != 0 }
 
 function startReload(): boolean {
     if (busy()) return false
-    const cap = weapon == 1 ? SHOTGUN_MAG : PISTOL_MAG
-    if (magNow() >= cap || reserveNow() <= 0) return false
-    reloadDur = weapon == 1 ? SHOTGUN_RELOAD : PISTOL_RELOAD
+    if (magNow() >= W_MAG[weapon] || reserveNow() <= 0) return false
+    reloadDur = W_RELOAD[weapon]
     reloadT = reloadDur
     music.knock.play()
     return true
 }
 
 function finishReload() {
-    if (weapon == 1) {
-        const n = Math.min(SHOTGUN_MAG - shotMag, shells)
-        shotMag += n
-        shells -= n
-    } else {
-        const n = Math.min(PISTOL_MAG - pistolMag, bullets)
-        pistolMag += n
-        bullets -= n
-    }
+    const a = W_AMMO[weapon]
+    const n = Math.min(W_MAG[weapon] - mags[weapon], ammo[a])
+    mags[weapon] += n
+    ammo[a] -= n
     music.thump.play()
 }
 
 function startSwitch(to: number) {
-    if (busy() || to == weapon) return
-    if (to == 1 && !hasShotgun) return
+    if (switchT > 0 || to == weapon || !hasW(to)) return
+    reloadT = 0
     switchTo = to
     switchT = SWITCH_TIME
     switched = false
 }
 
-// ---------- exit switch ----------
-// End of the run. Uses the light BIT-OS end card instead of the engine's
-// built-in splash/game-over screens, which add a lot of code to the download.
+function giveWeapon(w: number) {
+    const first = !hasW(w)
+    owned |= 1 << w
+    if (first) {
+        mags[w] = W_MAG[w]
+        startSwitch(w)
+        OS.toast("GOT THE " + W_NAME[w] + "!")
+    }
+}
+
+function openWheel() {
+    wheelOn = true
+    wheelSel = weapon
+    OS.blip(660, 30)
+}
+
+function closeWheel() {
+    wheelOn = false
+    bLock = true
+    startSwitch(wheelSel)
+}
+
+function wheelMove(d: number) {
+    if (!wheelOn) return
+    for (let k = 0; k < 4; k++) {
+        wheelSel = (wheelSel + d + 4) % 4
+        if (hasW(wheelSel)) break
+    }
+    OS.blip(880, 20)
+}
+
+// ---------- levels ----------
+function takeSnap() {
+    snap = [level, health, armor, ammo[0], ammo[1], ammo[2], mags[0], mags[1], mags[2], mags[3], owned, score]
+}
+
+function applySnap(a: number[]) {
+    level = a[0]; health = a[1]; armor = a[2]
+    ammo = [a[3], a[4], a[5]]
+    mags = [a[6], a[7], a[8], a[9]]
+    owned = a[10]; score = a[11]
+    weapon = 0
+    for (let w = 3; w >= 0; w--) if (hasW(w) && (mags[w] > 0 || ammo[W_AMMO[w]] > 0)) { weapon = w; break }
+}
+
+function newRun() {
+    level = 0; health = 100; armor = 0
+    ammo = [60, 0, 0]
+    mags = [15, 0, 0, 0]
+    owned = 1; weapon = 0; score = 0
+}
+
+function loadLevel(n: number) {
+    level = n
+    const map = MAPS[n]
+    grid = []
+    doorAmt = []
+    openingDoors = []
+    monsters = []
+    items = []
+    fireballs = []
+    bolts = []
+    puffs = []
+    bloods = []
+    for (let y = 0; y < MH; y++) {
+        for (let x = 0; x < MW; x++) {
+            const ch = map.charAt(y * MW + x)
+            const cx = x + 0.5
+            const cy = y + 0.5
+            let t = 0
+            if (ch == "#") t = T_BRICK
+            else if (ch == "S") t = T_STONE
+            else if (ch == "T") t = T_TECH
+            else if (ch == "D") t = T_DOOR
+            else if (ch == "X") t = T_EXIT
+            else if (ch == "R") t = T_HELL
+            else if (ch == "P") { px = cx; py = cy }
+            else {
+                const mk = "gfbK".indexOf(ch)
+                if (mk >= 0) monsters.push(new Monster(mk, cx, cy))
+                const ik = "hasGrcCZ".indexOf(ch)
+                if (ik >= 0) items.push(new Item(ik, cx, cy))
+            }
+            grid.push(t)
+            doorAmt.push(0)
+        }
+    }
+    totalMonsters = monsters.length
+    kills = 0
+    ang = 0; vx = 0; vy = 0; turnVel = 0
+    reloadT = 0; switchT = 0; fireCd = 0.3
+    wheelOn = false; bHeld = 0; bLock = true
+    clearT = -1
+    bannerT = 2.5
+    hurtT = 0; bonusT = 0
+    buildMinimap()
+    takeSnap()
+}
+
+// ---------- minimap (pre-drawn walls, see-through floor) ----------
+function mmTile(x: number, y: number) {
+    const t = grid[y * MW + x]
+    for (let k = 0; k < 4; k++) {
+        const ix = x * 2 + (k & 1)
+        const iy = y * 2 + (k >> 1)
+        let c = 0
+        if (t == T_DOOR) c = 4
+        else if (t != 0) c = 10
+        else if (((ix + iy) & 1) == 0) c = 15
+        mmImg.setPixel(ix, iy, c)
+    }
+}
+
+function buildMinimap() {
+    mmImg = image.create(MW * 2, MH * 2)
+    for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) mmTile(x, y)
+}
+
+function drawMinimap(t: Image) {
+    t.drawTransparentImage(mmImg, 2, 2)
+    t.drawRect(1, 1, MW * 2 + 2, MH * 2 + 2, 8)
+    for (const m of monsters) {
+        if (m.state >= S_DYING) continue
+        t.fillRect(2 + Math.floor(m.x * 2), 2 + Math.floor(m.y * 2), 1, 1, 2)
+    }
+    const x = 2 + Math.floor(px * 2)
+    const y = 2 + Math.floor(py * 2)
+    t.drawLine(x, y, x + Math.floor(cosA * 4), y + Math.floor(sinA * 4), 1)
+    t.fillRect(x - 1, y - 1, 2, 2, 4)
+}
+
+// ---------- end of the run ----------
 let endWin = false
-let endScore = 0
 let endBest = 0
 let endNew = false
 let endT = 0
-function finish(win: boolean, sc: number) {
+function finish(win: boolean) {
     if (levelDone) return
     levelDone = true
     endWin = win
-    endScore = sc
-    endNew = OS.submitScore(0, sc)
+    if (win) score += health * 10 + armor * 5
+    endNew = OS.submitScore(0, score)
     endBest = OS.hiScore(0)
     endT = control.millis()
-    hurtT = 0                  // stop the damage/bonus tint re-applying this frame
+    hurtT = 0
     bonusT = 0
     image.setPalette(PAL_NORMAL)
     palState = 0
     if (win) music.powerUp.play(); else music.wawawawaa.play()
 }
 
-function onExitPress() {
-    if (levelDone) {
-        if (control.millis() - endT > 800) OS.launch(0)      // A: play again
-        return
+function onA() {
+    if (wheelOn) { closeWheel(); return }
+    if (levelDone && control.millis() - endT > 800) {
+        // A: retry the level you died on (with the stats you entered it with), or a fresh run after the win
+        levelDone = false
+        if (endWin) { newRun(); loadLevel(0) }
+        else { applySnap(snap); loadLevel(level) }
+        lastTime = control.millis()
     }
-    const d = castRay(cosA, sinA)
-    if (rTile == T_EXIT && d < 1.5) finish(true, kills * 100 + health * 10 + 1000)
 }
 
 // ---------- movement (4 arrows) ----------
@@ -1293,7 +1835,6 @@ function updateMovement(dt: number) {
     if (controller.up.isPressed()) fwd += 1
     if (controller.down.isPressed()) fwd -= 1
 
-    // turning: starts slow for precise aim, ramps up when held
     if (turn != 0) {
         if (turn != lastTurn) turnHeld = 0
         turnHeld += dt
@@ -1312,7 +1853,6 @@ function updateMovement(dt: number) {
     cosA = Math.cos(ang)
     sinA = Math.sin(ang)
 
-    // walking: accelerate toward target velocity, friction when released
     const sp = fwd > 0 ? MOVE_SPEED : BACK_SPEED
     const tvx = cosA * fwd * sp
     const tvy = sinA * fwd * sp
@@ -1349,31 +1889,68 @@ function updateMovement(dt: number) {
     sway += (turnVel * 1.8 - sway) * Math.min(1, dt * 10)
 }
 
+// ---------- firing ----------
+function fire() {
+    const w = weapon
+    mags[w]--
+    if (w == 1) {
+        for (let p = 0; p < 7; p++) fireHitscan((Math.random() - 0.5) * 0.2, 5, 15)
+        flashT = 0.07
+        recoil = 10
+        pumpSnd = false
+        music.bigCrash.play()
+        wakeMonsters(12)
+    } else if (w == 2) {
+        fireHitscan((Math.random() - 0.5) * 0.07, 5, 12)
+        flashT = 0.04
+        recoil = 2
+        OS.blip(150 + randint(0, 40), 35)
+        wakeMonsters(12)
+    } else if (w == 3) {
+        if (bolts.length < 10) bolts.push(new Shot(px + cosA * 0.3, py + sinA * 0.3, cosA * 13, sinA * 13, 1.4))
+        flashT = 0.05
+        recoil = 3
+        OS.blip(1200, 40)
+        wakeMonsters(9)
+    } else {
+        fireHitscan((Math.random() - 0.5) * 0.04, 5, 15)
+        flashT = 0.05
+        recoil = 3
+        music.pewPew.play()
+        wakeMonsters(10)
+    }
+    fireCd = W_CD[w]
+    fireAnim = 0
+    flashSeed = Math.random() * 6.28
+}
+
 // ---------- main update ----------
 let lastTime = 0
 
 function mainUpdate() {
-    if (levelDone) return
     const now = control.millis()
     let dt = (now - lastTime) / 1000
     lastTime = now
     if (dt > 0.1) dt = 0.1
     if (dt < 0) dt = 0
+    if (levelDone) return
+
+    // ----- B: tap = reload, hold = weapon wheel (world frozen while open) -----
+    if (controller.B.isPressed()) {
+        if (!bLock) {
+            bHeld += dt
+            if (!wheelOn && bHeld >= HOLD_WHEEL && clearT < 0) openWheel()
+        }
+    } else {
+        if (wheelOn) closeWheel()
+        else if (!bLock && bHeld > 0 && bHeld < HOLD_WHEEL) startReload()
+        bHeld = 0
+        bLock = false
+    }
+    if (wheelOn) return
 
     updateMovement(dt)
-
-    // ----- B: tap = reload, hold = switch weapon -----
-    if (controller.B.isPressed()) {
-        bHeld += dt
-        if (!bSwitchDone && bHeld >= 0.4) {
-            bSwitchDone = true
-            startSwitch(1 - weapon)
-        }
-    } else if (bHeld > 0) {
-        if (bHeld < 0.4) startReload()
-        bHeld = 0
-        bSwitchDone = false
-    }
+    if (bannerT > 0) bannerT -= dt
 
     // ----- doors: open when walked into -----
     const fx = Math.floor(px + cosA * 0.75)
@@ -1391,6 +1968,7 @@ function mainUpdate() {
         doorAmt[di] += dt * 3
         if (doorAmt[di] >= 1) {
             grid[di] = 0
+            mmTile(di % MW, Math.idiv(di, MW))
             openingDoors.removeAt(i)
         }
     }
@@ -1415,35 +1993,17 @@ function mainUpdate() {
     // ----- firing -----
     fireCd -= dt
     fireAnim += dt
-    if (controller.A.isPressed() && fireCd <= 0 && !busy()) {
-        if (magNow() > 0) {
-            if (weapon == 1) {
-                shotMag--
-                for (let p = 0; p < 7; p++) fireHitscan((Math.random() - 0.5) * 0.2, 5, 15)
-                fireCd = SHOTGUN_CD
-                flashT = 0.07
-                recoil = 10
-                pumpSnd = false
-                music.bigCrash.play()
-                wakeMonsters(12)
-            } else {
-                pistolMag--
-                fireHitscan((Math.random() - 0.5) * 0.04, 5, 15)
-                fireCd = PISTOL_CD
-                flashT = 0.05
-                recoil = 3
-                music.pewPew.play()
-                wakeMonsters(10)
-            }
-            fireAnim = 0
-            flashSeed = Math.random() * 6.28
-        } else if (reserveNow() > 0) {
-            startReload()
-        } else if (weapon == 1) {
-            startSwitch(0)
-        } else {
-            fireCd = 0.3
-            music.knock.play()
+    const firing = controller.A.isPressed() && clearT < 0
+    if (weapon == 2 && firing) spin += dt * 40
+    if (firing && fireCd <= 0 && !busy()) {
+        if (magNow() > 0) fire()
+        else if (reserveNow() > 0) startReload()
+        else {
+            // empty: fall back to the best gun that still has ammo
+            let alt = -1
+            for (let w = 3; w >= 0; w--) if (w != weapon && hasW(w) && (mags[w] > 0 || ammo[W_AMMO[w]] > 0)) { alt = w; break }
+            if (alt >= 0) startSwitch(alt)
+            else { fireCd = 0.3; music.knock.play() }
         }
     }
     if (weapon == 1 && !pumpSnd && fireAnim > 0.15) {
@@ -1466,7 +2026,6 @@ function mainUpdate() {
         if (m.state == S_IDLE && d2 > 196) continue      // far & asleep: no work at all
         const d = Math.sqrt(d2)
 
-        // line of sight is expensive: refresh it ~5 times a second, staggered
         m.losT -= dt
         if (m.losT <= 0) {
             m.losT = 0.15 + Math.random() * 0.1
@@ -1477,6 +2036,7 @@ function mainUpdate() {
             if (m.see) {
                 m.state = S_CHASE
                 m.cd = 0.4 + Math.random()
+                if (m.kind == K_BARON) OS.toast("THE BARON AWAKENS")
             }
             continue
         }
@@ -1488,13 +2048,21 @@ function mainUpdate() {
                     if (m.see && Math.random() < Math.max(0.15, 0.85 - d * 0.07))
                         hurtPlayer(randint(3, 12))
                     m.cd = 1.2 + Math.random() * 1.5
+                } else if (m.kind == K_BRUTE) {
+                    if (d < 1.4) hurtPlayer(randint(10, 22))
+                    m.cd = 0.9 + Math.random() * 0.6
                 } else {
-                    if (d < 1.5) hurtPlayer(randint(6, 18))
-                    else if (fireballs.length < 8) {
-                        fireballs.push(new Shot(m.x, m.y, dx / d * 4.5, dy / d * 4.5, 5))
+                    const big = m.kind == K_BARON
+                    if (d < 1.5) hurtPlayer(big ? randint(18, 32) : randint(6, 18))
+                    else {
+                        const n = big ? 3 : 1
+                        for (let k = 0; k < n && fireballs.length < 10; k++) {
+                            const a = Math.atan2(dy, dx) + (k - (n >> 1)) * 0.22
+                            fireballs.push(new Shot(m.x, m.y, Math.cos(a) * 4.5, Math.sin(a) * 4.5, 5))
+                        }
                         music.jumpDown.play()
                     }
-                    m.cd = 1.4 + Math.random()
+                    m.cd = big ? 1.5 + Math.random() : 1.4 + Math.random()
                 }
                 m.state = S_CHASE
             }
@@ -1503,12 +2071,13 @@ function mainUpdate() {
 
         // chase
         if (m.see && m.cd <= 0) {
-            if (m.kind == K_FIEND && d < 1.3) { m.state = S_ATTACK; m.timer = 0.35; continue }
-            if (d < 10) { m.state = S_ATTACK; m.timer = 0.45; continue }
+            if ((m.kind == K_FIEND || m.kind == K_BARON) && d < 1.4) { m.state = S_ATTACK; m.timer = 0.35; continue }
+            if (m.kind == K_BRUTE) { if (d < 1.3) { m.state = S_ATTACK; m.timer = 0.3; continue } }
+            else if (d < 10) { m.state = S_ATTACK; m.timer = m.kind == K_BARON ? 0.6 : 0.45; continue }
         }
-        const keep = m.kind == K_FIEND ? 0.9 : 1.8
+        const keep = m.kind == K_GRUNT ? 1.8 : 0.9
         if (d > keep && d < 20) {
-            const sp = (m.kind == K_FIEND ? 1.4 : 1.1) * dt
+            const sp = K_SPEED[m.kind] * dt
             const ex = m.x + dx / d * sp
             const ey = m.y + dy / d * sp
             if (canStand(ex, m.y, 0.25) && !crowded(m.x, m.y, ex, m.y, m)) m.x = ex
@@ -1516,7 +2085,7 @@ function mainUpdate() {
         }
     }
 
-    // ----- fireballs & effects -----
+    // ----- projectiles & effects -----
     for (let i = fireballs.length - 1; i >= 0; i--) {
         const f = fireballs[i]
         f.x += f.vx * dt
@@ -1529,6 +2098,31 @@ function mainUpdate() {
             fireballs.removeAt(i)
         } else if (f.life <= 0 || tileAt(f.x, f.y) != 0) {
             fireballs.removeAt(i)
+        }
+    }
+    for (let i = bolts.length - 1; i >= 0; i--) {
+        const b = bolts[i]
+        let gone = false
+        for (let s = 0; s < 2 && !gone; s++) {          // two sub-steps: fast bolts never skip a target
+            b.x += b.vx * dt * 0.5
+            b.y += b.vy * dt * 0.5
+            if (tileAt(b.x, b.y) != 0) { gone = true; break }
+            for (const m of monsters) {
+                if (m.state >= S_DYING) continue
+                const ex = m.x - b.x
+                const ey = m.y - b.y
+                if (ex * ex + ey * ey < 0.14) {
+                    damageMonster(m, randint(12, 22))
+                    hitMarkT = 0.12
+                    gone = true
+                    break
+                }
+            }
+        }
+        b.life -= dt
+        if (gone || b.life <= 0) {
+            if (puffs.length < 10) puffs.push(new Shot(b.x - b.vx * 0.01, b.y - b.vy * 0.01, 0, 0, 0.12))
+            bolts.removeAt(i)
         }
     }
     for (let i = puffs.length - 1; i >= 0; i--) {
@@ -1547,22 +2141,20 @@ function mainUpdate() {
         const ddy = it.y - py
         if (ddx * ddx + ddy * ddy > 0.3) continue
         let got = true
-        if (it.kind == I_MED) { if (health < 100) health = Math.min(100, health + 25); else got = false }
-        else if (it.kind == I_CLIP) { if (bullets < 200) bullets = Math.min(200, bullets + 10); else got = false }
-        else if (it.kind == I_SHELLS) { if (shells < 50) shells = Math.min(50, shells + 4); else got = false }
-        else if (it.kind == I_SHOTGUN) {
-            if (!hasShotgun) {
-                hasShotgun = true
-                shotMag = SHOTGUN_MAG
-                shells = Math.min(50, shells + 4)
-                startSwitch(1)
-            } else shells = Math.min(50, shells + 8)
-        }
-        else if (it.kind == I_ARMOR) { if (armor < 100) armor = 100; else got = false }
+        const k = it.kind
+        if (k == I_MED) { if (health < 100) health = Math.min(100, health + 25); else got = false }
+        else if (k == I_CLIP) { if (ammo[0] < AMMO_MAX[0]) ammo[0] = Math.min(AMMO_MAX[0], ammo[0] + 12); else got = false }
+        else if (k == I_SHELLS) { if (ammo[1] < AMMO_MAX[1]) ammo[1] = Math.min(AMMO_MAX[1], ammo[1] + 6); else got = false }
+        else if (k == I_CELLS) { if (ammo[2] < AMMO_MAX[2]) ammo[2] = Math.min(AMMO_MAX[2], ammo[2] + 30); else got = false }
+        else if (k == I_ARMOR) { if (armor < 100) armor = 100; else got = false }
+        else if (k == I_SHOTGUN) { ammo[1] = Math.min(AMMO_MAX[1], ammo[1] + 8); giveWeapon(1) }
+        else if (k == I_CHAIN) { ammo[0] = Math.min(AMMO_MAX[0], ammo[0] + 40); giveWeapon(2) }
+        else if (k == I_PLASMA) { ammo[2] = Math.min(AMMO_MAX[2], ammo[2] + 40); giveWeapon(3) }
         if (got) {
             it.taken = true
             bonusT = 0.2
-            if (it.kind == I_SHOTGUN) music.powerUp.play()
+            faceT = -0.6
+            if (k == I_SHOTGUN || k == I_CHAIN || k == I_PLASMA) music.powerUp.play()
             else music.baDing.play()
         }
     }
@@ -1574,11 +2166,34 @@ function mainUpdate() {
         aimOnEnemy = traceMonster(0, castRay(cosA, sinA)) != null
     }
 
-    // ----- timers & palette flashes -----
+    // ----- level clear: every demon dead -> next level -----
+    if (clearT < 0 && kills >= totalMonsters && totalMonsters > 0) {
+        clearT = 3
+        score += 500 * (level + 1)
+        fireballs = []
+        music.powerUp.play()
+    }
+    if (clearT >= 0) {
+        clearT -= dt
+        if (clearT < 0) {
+            if (level + 1 >= NLEVELS) finish(true)
+            else {
+                loadLevel(level + 1)
+                OS.saveLabel = "LEVEL " + (level + 1)
+                OS.save(true)
+            }
+        }
+    }
+
+    // ----- timers, face, palette flashes -----
     if (flashT > 0) flashT -= dt
     if (hurtT > 0) hurtT -= dt
     if (bonusT > 0) bonusT -= dt
     if (hitMarkT > 0) hitMarkT -= dt
+    if (faceT > 0) faceT = Math.max(0, faceT - dt)
+    else if (faceT < 0) faceT = Math.min(0, faceT + dt)
+    if (Math.floor(now / 1100) % 3 == 0) faceLook = Math.floor(now / 3300) % 3 - 1
+    else faceLook = 0
     recoil = Math.max(0, recoil - 50 * dt)
     updatePalette()
 }
@@ -1624,7 +2239,7 @@ function addBB(img: Image, x: number, y: number, scale: number, lift: number, fl
     if (bbN >= bbPool.length) return
     const dx = x - px
     const dy = y - py
-    if (dx * cosA + dy * sinA < 0.15) return        // behind the camera: skip early
+    if (dx * cosA + dy * sinA < 0.15) return
     const d = dx * dx + dy * dy
     if (d > 256) return
     const b = bbPool[bbN++]
@@ -1639,13 +2254,16 @@ function addBB(img: Image, x: number, y: number, scale: number, lift: number, fl
 }
 
 function drawWorld(t: Image) {
-    // ceiling and floor, darker toward the horizon
-    t.fillRect(0, 0, SCR_W, 12, 9)
-    t.fillRect(0, 12, SCR_W, 16, 8)
-    t.fillRect(0, 28, SCR_W, HORIZON - 28, 15)
-    t.fillRect(0, HORIZON, SCR_W, 14, 15)
-    t.fillRect(0, HORIZON + 14, SCR_W, 14, 13)
-    t.fillRect(0, HORIZON + 28, SCR_W, VIEW_H - HORIZON - 28, 5)
+    // ceiling and floor: four colour bands each, darkest at the horizon
+    const L4 = level * 4
+    t.fillRect(0, 0, SCR_W, 10, CEIL[L4])
+    t.fillRect(0, 10, SCR_W, 10, CEIL[L4 + 1])
+    t.fillRect(0, 20, SCR_W, 14, CEIL[L4 + 2])
+    t.fillRect(0, 34, SCR_W, HORIZON - 34, CEIL[L4 + 3])
+    t.fillRect(0, HORIZON, SCR_W, 10, FLOOR[L4])
+    t.fillRect(0, HORIZON + 10, SCR_W, 12, FLOOR[L4 + 1])
+    t.fillRect(0, HORIZON + 22, SCR_W, 12, FLOOR[L4 + 2])
+    t.fillRect(0, HORIZON + 34, SCR_W, VIEW_H - HORIZON - 34, FLOOR[L4 + 3])
 
     pxF = Math.floor(px * ONE)
     pyF = Math.floor(py * ONE)
@@ -1654,7 +2272,7 @@ function drawWorld(t: Image) {
     const plXF = Math.floor(-sinA * PLANE * ONE)
     const plYF = Math.floor(cosA * PLANE * ONE)
     const muzzleLight = flashT > 0
-    const FAR1 = (9 * ONE) >> 1     // 4.5 tiles
+    const FAR1 = (9 * ONE) >> 1
     const FAR2 = 8 * ONE
     const VH = VIEW_H << FP
 
@@ -1693,18 +2311,14 @@ function drawWorld(t: Image) {
 function drawBillboards(t: Image) {
     bbN = 0
     for (const m of monsters) {
-        addBB(monsterFrame(m).img, m.x, m.y, monScale(m), 0, m.state == S_PAIN, false)
+        addBB(monsterFrame(m).img, m.x, m.y, K_SCALE[m.kind], 0, m.state == S_PAIN, false)
     }
     for (const it of items) {
         if (it.taken) continue
-        let im = SPR_MED
-        if (it.kind == I_CLIP) im = SPR_CLIP
-        else if (it.kind == I_SHELLS) im = SPR_SHELLS
-        else if (it.kind == I_SHOTGUN) im = SPR_SHOTGUN
-        else if (it.kind == I_ARMOR) im = SPR_ARMOR
-        addBB(im, it.x, it.y, 0.5, 0, false, false)
+        addBB(SPR_ITEM[it.kind], it.x, it.y, 0.5, 0, false, false)
     }
     for (const f of fireballs) addBB(SPR_FIREBALL, f.x, f.y, 0.4, 0.3, false, true)
+    for (const b of bolts) addBB(SPR_PLASMA, b.x, b.y, 0.35, 0.35, false, true)
     for (const p of puffs) addBB(SPR_PUFF, p.x, p.y, 0.3, 0.35, false, true)
     for (const b of bloods) addBB(SPR_BLOOD, b.x, b.y, 0.35, 0.3, false, true)
 
@@ -1751,8 +2365,7 @@ function drawBillboards(t: Image) {
         const tyF = ty * ONE
         const im = b.img
 
-        // walk the columns; neighbouring visible columns that sample the same
-        // texture column are merged into one wide span -> far fewer fillRects
+        // neighbouring visible columns sampling the same texture column merge into one span
         let c = c0
         while (c <= c1) {
             if (tyF >= zbuf[c]) { c++; continue }
@@ -1799,20 +2412,21 @@ function taper(t: Image, cx: number, y0: number, y1: number, h0: number, h1: num
     }
 }
 
-function drawFlash(t: Image, x: number, y: number, r: number) {
+function drawFlash(t: Image, x: number, y: number, r: number, c1: number, c2: number) {
     for (let i = 0; i < 6; i++) {
         const a = flashSeed + i * 1.047
         const len = r * (i % 2 == 0 ? 1.9 : 1.3)
-        t.drawLine(x, y, x + Math.floor(Math.cos(a) * len), y + Math.floor(Math.sin(a) * len * 0.7), 3)
+        t.drawLine(x, y, x + Math.floor(Math.cos(a) * len), y + Math.floor(Math.sin(a) * len * 0.7), c1)
     }
-    t.fillCircle(x, y, r, 3)
-    t.fillCircle(x, y, Math.max(1, r - 2), 4)
+    t.fillCircle(x, y, r, c1)
+    t.fillCircle(x, y, Math.max(1, r - 2), c2)
     if (r > 4) t.fillCircle(x, y, r - 4, 1)
 }
 
 function drawHand(t: Image, cx: number, y: number) {
     t.fillRect(cx - 14, y + 10, 28, 14, 11)
     t.fillRect(cx - 14, y + 10, 28, 1, 12)
+    t.fillRect(cx - 14, y + 13, 2, 11, 12)
     t.fillRect(cx - 10, y, 20, 12, 7)
     t.fillRect(cx - 10, y, 2, 12, 6)
     t.fillRect(cx + 8, y, 2, 12, 6)
@@ -1826,17 +2440,14 @@ function drawHand(t: Image, cx: number, y: number) {
 
 function drawPistol(t: Image, bx: number, by: number, slide: number) {
     const top = by - 46
-    if (fireAnim < 0.035) drawFlash(t, bx, top - 5, 6)
-    else if (fireAnim < 0.07) drawFlash(t, bx, top - 4, 3)
-
+    if (fireAnim < 0.035) drawFlash(t, bx, top - 5, 6, 3, 4)
+    else if (fireAnim < 0.07) drawFlash(t, bx, top - 4, 3, 3, 4)
     const fT = by - 16
     t.fillRect(bx - 6, fT, 12, 10, 8)
     t.fillRect(bx - 6, fT, 1, 10, 15)
     t.fillRect(bx + 5, fT, 1, 10, 15)
-
     t.fillRect(bx - 2, top, 4, slide + 3, 8)
     t.fillRect(bx - 1, top, 2, 1, 15)
-
     const sT = top + slide
     const sB = by - 20 + slide
     t.fillRect(bx - 1, sT - 2, 2, 2, 10)
@@ -1852,15 +2463,13 @@ function drawPistol(t: Image, bx: number, by: number, slide: number) {
     t.fillRect(bx - 7, sB + 3, 14, 1, 15)
     t.fillRect(bx - 6, sB - 2, 3, 2, 15)
     t.fillRect(bx + 3, sB - 2, 3, 2, 15)
-
     drawHand(t, bx, by - 10)
 }
 
 function drawShotgun(t: Image, bx: number, by: number, pump: number) {
     const top = by - 52
-    if (fireAnim < 0.05) drawFlash(t, bx, top - 6, 9)
-    else if (fireAnim < 0.09) drawFlash(t, bx, top - 5, 5)
-
+    if (fireAnim < 0.05) drawFlash(t, bx, top - 6, 9, 3, 4)
+    else if (fireAnim < 0.09) drawFlash(t, bx, top - 5, 5, 3, 4)
     const rT = by - 22
     t.fillRect(bx - 8, rT, 16, 14, 8)
     t.fillRect(bx - 8, rT, 2, 14, 9)
@@ -1868,13 +2477,11 @@ function drawShotgun(t: Image, bx: number, by: number, pump: number) {
     t.fillRect(bx + 7, rT, 1, 14, 15)
     t.fillRect(bx + 2, rT + 3, 4, 4, 15)
     if (pump > 4) t.fillRect(bx + 3, rT + 4, 2, 2, 2)
-
     taper(t, bx, top, rT, 2, 4, 9, 10, 8, 15)
     t.drawLine(bx, top + 2, bx, rT - 1, 8)
     t.fillRect(bx - 2, top, 4, 2, 15)
     t.fillRect(bx - 1, top, 2, 1, 13)
     t.setPixel(bx, top - 1, 4)
-
     const pT = by - 38 + pump
     taper(t, bx, pT, pT + 12, 5, 6, 6, 7, 5, 13)
     for (let y = pT + 2; y < pT + 11; y += 3) t.fillRect(bx - 4, y, 8, 1, 5)
@@ -1882,7 +2489,51 @@ function drawShotgun(t: Image, bx: number, by: number, pump: number) {
     t.fillRect(bx - 8, pT + 3, 1, 8, 6)
     t.fillRect(bx + 5, pT + 4, 3, 6, 7)
     t.fillRect(bx + 7, pT + 4, 1, 6, 6)
+    drawHand(t, bx, by - 8)
+}
 
+function drawChaingun(t: Image, bx: number, by: number) {
+    const top = by - 50
+    const kick = fireAnim < 0.04 ? 2 : 0
+    if (fireAnim < 0.04) drawFlash(t, bx, top - 4 + kick, 6, 3, 4)
+    // three spinning barrels: the bright stripe walks across as they turn
+    const ph = Math.floor(spin) % 3
+    for (let k = 0; k < 3; k++) {
+        const x = bx - 5 + k * 4
+        t.fillRect(x, top + kick, 3, 30, 8)
+        t.fillRect(x + ((k + ph) % 3 == 0 ? 1 : 0), top + kick, 1, 30, 10)
+        t.fillRect(x, top + kick, 3, 1, 15)
+    }
+    t.fillRect(bx - 7, top + 6 + kick, 14, 2, 9)
+    t.fillRect(bx - 7, top + 20 + kick, 14, 2, 9)
+    const bT = by - 22 + kick
+    t.fillRect(bx - 10, bT, 20, 14, 8)
+    t.fillRect(bx - 10, bT, 20, 1, 10)
+    t.fillRect(bx - 10, bT, 2, 14, 9)
+    t.fillRect(bx + 9, bT, 1, 14, 15)
+    t.fillRect(bx - 4, bT + 4, 8, 3, 15)
+    t.fillRect(bx - 3, bT + 5, 6, 1, 4)
+    drawHand(t, bx, by - 8 + kick)
+}
+
+function drawPlasma(t: Image, bx: number, by: number) {
+    const top = by - 48
+    if (fireAnim < 0.05) drawFlash(t, bx, top - 5, 7, 12, 11)
+    taper(t, bx, top, by - 22, 3, 7, 9, 10, 8, 15)
+    // glowing coils pulse while the gun is ready
+    const glow = Math.floor(control.millis() / 120) % 3
+    for (let k = 0; k < 3; k++) {
+        const y = top + 6 + k * 7
+        t.fillRect(bx - 5, y, 10, 3, k == glow ? 12 : 11)
+        t.fillRect(bx - 5, y, 10, 1, k == glow ? 1 : 12)
+    }
+    const bT = by - 22
+    t.fillRect(bx - 11, bT, 22, 14, 8)
+    t.fillRect(bx - 11, bT, 22, 1, 10)
+    t.fillRect(bx - 11, bT, 2, 14, 9)
+    t.fillRect(bx + 10, bT, 1, 14, 15)
+    t.fillRect(bx - 6, bT + 4, 12, 4, 11)
+    t.fillRect(bx - 5, bT + 5, Math.floor(10 * mags[3] / W_MAG[3]), 2, 12)
     drawHand(t, bx, by - 8)
 }
 
@@ -1907,7 +2558,7 @@ function drawWeapon(t: Image) {
     if (weapon == 0) {
         const slide = fireAnim < 0.07 ? Math.floor(4 * (1 - fireAnim / 0.07)) : 0
         drawPistol(t, bx, by, slide)
-    } else {
+    } else if (weapon == 1) {
         let pump = 0
         if (fireAnim > 0.12 && fireAnim < 0.42)
             pump = Math.floor(Math.sin((fireAnim - 0.12) / 0.3 * Math.PI) * 9)
@@ -1916,7 +2567,8 @@ function drawWeapon(t: Image) {
             if (p > 0.7) pump = Math.floor(Math.sin((p - 0.7) / 0.3 * Math.PI) * 9)
         }
         drawShotgun(t, bx, by, pump)
-    }
+    } else if (weapon == 2) drawChaingun(t, bx, by)
+    else drawPlasma(t, bx, by)
 }
 
 // "+" crosshair: yellow normally, red over an enemy, white on hit; opens up when firing
@@ -1950,667 +2602,271 @@ function drawPrompts(t: Image) {
     }
 }
 
-// ----- HUD is rendered into its own image and only redrawn when something changes -----
+// ----- weapon wheel: drawn over the frozen world -----
+function gunIcon(t: Image, w: number, x: number, y: number, c: number) {
+    if (w == 0) { t.fillRect(x + 4, y + 5, 10, 3, c); t.fillRect(x + 4, y + 8, 3, 5, c) }
+    else if (w == 1) { t.fillRect(x, y + 6, 18, 2, c); t.fillRect(x + 12, y + 8, 6, 3, c); t.fillRect(x + 6, y + 8, 4, 2, c) }
+    else if (w == 2) { t.fillRect(x, y + 4, 12, 1, c); t.fillRect(x, y + 6, 12, 1, c); t.fillRect(x, y + 8, 12, 1, c); t.fillRect(x + 11, y + 3, 7, 8, c) }
+    else { t.fillRect(x + 2, y + 5, 14, 4, c); t.fillRect(x + 4, y + 6, 2, 2, 12); t.fillRect(x + 8, y + 6, 2, 2, 12); t.fillRect(x + 12, y + 9, 3, 3, c) }
+}
+
+function drawWheel(t: Image) {
+    t.fillRect(14, 26, 132, 54, 15)
+    t.drawRect(14, 26, 132, 54, 10)
+    t.drawRect(15, 27, 130, 52, 8)
+    OS.center(t, "CHOOSE WEAPON", 30, 4, image.font5)
+    for (let w = 0; w < 4; w++) {
+        const x = 19 + w * 31
+        const on = w == wheelSel
+        const have = hasW(w)
+        t.fillRect(x, 39, 29, 26, on ? 8 : 13)
+        t.drawRect(x, 39, 29, 26, on ? 4 : 5)
+        t.print("" + (w + 1), x + 2, 41, on ? 4 : 9, image.font5)
+        if (have) {
+            gunIcon(t, w, x + 6, 42, on ? 1 : 9)
+            const a = W_AMMO[w]
+            const s = "" + (mags[w] + ammo[a])
+            t.print(s, x + 15 - s.length * 3, 57, on ? 4 : 10, image.font5)
+        } else t.print("--", x + 9, 49, 8, image.font5)
+    }
+    OS.center(t, W_NAME[wheelSel], 69, 1, image.font5)
+}
+
+// ----- HUD: rendered into its own image, only redrawn when something changes -----
 let hudImg: Image = null
-let hMag = -1
-let hHp = -1
-let hAr = -1
-let hW = -1
-let hSG = -1
-let hB = -1
-let hS = -1
+let hudKey = -1
+let hudKey2 = -1
+
+function drawFace(t: Image, x: number, y: number) {
+    // marine face: hair, skin, eyes that glance around, grimace when hurt, grin on pickups
+    const hurt = health < 40
+    t.fillRect(x + 2, y + 1, 14, 16, 7)
+    t.fillRect(x + 2, y + 1, 14, 3, 5)
+    t.fillRect(x + 1, y + 3, 2, 8, 5)
+    t.fillRect(x + 15, y + 3, 2, 8, 5)
+    t.fillRect(x + 2, y + 14, 14, 3, 6)
+    const look = faceT > 0 ? 0 : faceLook
+    const ey = y + 7
+    t.fillRect(x + 4, ey, 4, 3, 1)
+    t.fillRect(x + 10, ey, 4, 3, 1)
+    t.fillRect(x + 5 + look, ey + 1, 2, 2, 15)
+    t.fillRect(x + 11 + look, ey + 1, 2, 2, 15)
+    t.fillRect(x + 4, ey - 2, 4, 1, 5)
+    t.fillRect(x + 10, ey - 2, 4, 1, 5)
+    if (faceT > 0) {
+        t.fillRect(x + 6, y + 12, 6, 3, 15)          // ouch
+        t.fillRect(x + 7, y + 12, 4, 1, 1)
+    } else if (faceT < 0) {
+        t.fillRect(x + 5, y + 12, 8, 2, 1)           // grin
+        t.fillRect(x + 5, y + 14, 8, 1, 15)
+    } else t.fillRect(x + 6, y + 13, 6, 1, 13)
+    if (hurt) { t.fillRect(x + 3, y + 4, 2, 4, 2); t.fillRect(x + 13, y + 10, 2, 3, 2) }
+    if (health < 20) { t.fillRect(x + 8, y + 2, 2, 5, 14); t.fillRect(x + 4, y + 11, 2, 3, 2) }
+}
 
 function renderHud(t: Image, mag: number) {
     t.fill(9)
     t.drawLine(0, 0, SCR_W - 1, 0, 10)
     t.drawLine(0, HUD_H - 1, SCR_W - 1, HUD_H - 1, 8)
-    const seps = [30, 72, 100, 138]
+    const seps = [24, 62, 83, 115]
     for (const sx of seps) {
         t.drawLine(sx, 1, sx, HUD_H - 2, 8)
         t.drawLine(sx + 1, 1, sx + 1, HUD_H - 2, 10)
     }
-    t.print("" + mag, 4, 2, mag > 0 ? 2 : 8, image.font8)
-    t.print("AMMO", 3, 13, 15, image.font5)
-    t.print(health + "%", 35, 2, 2, image.font8)
-    t.print("HEALTH", 34, 13, 15, image.font5)
-    t.print("2", 77, 3, weapon == 0 ? 4 : 10, image.font5)
-    t.print("3", 89, 3, !hasShotgun ? 8 : (weapon == 1 ? 4 : 10), image.font5)
-    t.print("ARMS", 74, 13, 15, image.font5)
-    t.print(armor + "%", 104, 2, 2, image.font8)
-    t.print("ARMOR", 104, 13, 15, image.font5)
-    t.print("B" + bullets, 141, 3, weapon == 0 ? 4 : 10, image.font5)
-    t.print("S" + shells, 141, 11, weapon == 1 ? 4 : 10, image.font5)
+    const ms = "" + mag
+    t.print(ms, 13 - ms.length * 3, 2, mag > 0 ? 2 : 8, image.font8)
+    t.print("AMMO", 1, 13, 15, image.font5)
+    const hs = health + "%"
+    t.print(hs, 44 - hs.length * 3, 2, health > 25 ? 2 : 3, image.font8)
+    t.print("HEALTH", 27, 13, 15, image.font5)
+    t.fillRect(64, 1, 19, 18, 13)
+    drawFace(t, 64, 1)
+    const as = armor + "%"
+    t.print(as, 100 - as.length * 3, 2, 12, image.font8)
+    t.print("ARMOR", 86, 13, 15, image.font5)
+    for (let w = 0; w < 4; w++)
+        t.print("" + (w + 1), 119 + w * 7, 2, !hasW(w) ? 8 : (w == weapon ? 4 : 1), image.font5)
+    t.print("L" + (level + 1), 148, 2, 15, image.font5)
+    const at = W_AMMO[weapon]
+    t.print("B" + ammo[0], 118, 8, at == 0 ? 4 : 10, image.font5)
+    t.print("S" + ammo[1], 142, 8, at == 1 ? 4 : 10, image.font5)
+    t.print("C" + ammo[2], 118, 14, at == 2 ? 4 : 10, image.font5)
 }
 
 function drawHud(t: Image) {
     const mag = magNow()
-    const sg = hasShotgun ? 1 : 0
-    if (mag != hMag || health != hHp || armor != hAr || weapon != hW || sg != hSG || bullets != hB || shells != hS) {
-        hMag = mag
-        hHp = health
-        hAr = armor
-        hW = weapon
-        hSG = sg
-        hB = bullets
-        hS = shells
+    const face = faceT > 0 ? 1 : (faceT < 0 ? 2 : 0)
+    // two packed numbers instead of a string: no garbage made every frame
+    const key = ((mag * 256 + health) * 256 + armor) * 64 + weapon * 16 + owned
+    const key2 = ((ammo[0] * 64 + ammo[1]) * 256 + ammo[2]) * 64 + face * 16 + (faceLook + 1) * 4 + level
+    if (key != hudKey || key2 != hudKey2) {
+        hudKey = key
+        hudKey2 = key2
         renderHud(hudImg, mag)
     }
     t.drawImage(hudImg, 0, VIEW_H)
 }
 
-let titleT = 3
 function render(target: Image) {
     if (levelDone) {
         target.fill(15)
-        OS.endCard(target, endWin ? "LEVEL CLEAR" : "YOU DIED", endScore, endBest, endNew, 15, 1, endWin ? 4 : 2)
-        OS.center(target, "KILLS " + kills + "/" + totalMonsters, 96, 1, image.font5)
+        OS.endCard(target, endWin ? "HELL CONQUERED" : "YOU DIED", score, endBest, endNew, 15, 1, endWin ? 4 : 2)
+        OS.center(target, endWin ? "ALL 4 LEVELS CLEARED" : "LEVEL " + (level + 1) + "  KILLS " + kills + "/" + totalMonsters, 96, 1, image.font5)
+        if (!endWin) OS.center(target, "A RETRIES THIS LEVEL", 105, 9, image.font5)
         return
     }
     drawWorld(target)
     drawBillboards(target)
     drawWeapon(target)
     drawCrosshair(target)
+    if (mmOn) drawMinimap(target)
     drawPrompts(target)
     drawHud(target)
-    if (titleT > 0) {
-        titleT -= 0.033
-        target.fillRect(20, 30, 120, 30, 15)
-        OS.center(target, "HELLBIT", 34, 2, image.font8)
-        OS.center(target, "TAP B RELOAD  HOLD B SWAP", 48, 1, image.font5)
+    // enemies left
+    const left = totalMonsters - kills
+    if (clearT < 0) {
+        const s = "DEMONS " + left
+        target.print(s, 157 - s.length * 6, 3, left <= 3 ? 4 : 10, image.font5)
     }
+    if (bannerT > 0 && (bannerT > 0.4 || Math.floor(bannerT * 10) % 2 == 0)) {
+        target.fillRect(30, 24, 100, 24, 15)
+        target.drawRect(30, 24, 100, 24, 14)
+        OS.center(target, "LEVEL " + (level + 1), 28, 2, image.font8)
+        OS.center(target, LNAME[level], 39, 4, image.font5)
+    }
+    if (clearT >= 0) {
+        target.fillRect(24, 22, 112, 34, 15)
+        target.drawRect(24, 22, 112, 34, 4)
+        OS.center(target, "LEVEL CLEAR!", 26, 4, image.font8)
+        OS.center(target, "ALL " + totalMonsters + " DEMONS DEAD", 38, 1, image.font5)
+        OS.center(target, level + 1 >= NLEVELS ? "FINAL VICTORY..." : "NEXT: " + LNAME[level + 1], 47, 12, image.font5)
+    }
+    if (wheelOn) drawWheel(target)
 }
 
 export function start() {
     PAL_HURT1 = tintPal(255, 0, 0, 0.25)
     PAL_HURT2 = tintPal(255, 0, 0, 0.5)
     PAL_BONUS = tintPal(255, 230, 80, 0.25)
-    image.setPalette(PAL_NORMAL)
+    OS.palette(PAL_NORMAL)
+    OS.noCombo()                     // A + hold B is a normal move here
     buildShade()
     buildCamX()
     buildTex()
     buildSprites()
-    buildWorld()
     for (let i = 0; i < COLS; i++) zbuf.push(99 * ONE)
     for (let i = 0; i < 64; i++) bbPool.push(new Billboard())
     hudImg = image.create(SCR_W, HUD_H)
-    controller.A.onEvent(ControllerButtonEvent.Pressed, onExitPress)
+    mmOn = settings.exists("hb_mm") && settings.readNumber("hb_mm") == 1
+    OS.option(function () { return mmOn ? "MINIMAP: ON" : "MINIMAP: OFF" }, function () {
+        mmOn = !mmOn
+        settings.writeNumber("hb_mm", mmOn ? 1 : 0)
+    })
+    OS.onSave(function () {
+        OS.saveLabel = "LEVEL " + (snap[0] + 1)
+        return snap
+    })
+    const st = OS.loadState()
+    if (st && st.length >= 12) applySnap(st)
+    else newRun()
+    loadLevel(level)
+    controller.A.onEvent(ControllerButtonEvent.Pressed, onA)
+    controller.left.onEvent(ControllerButtonEvent.Pressed, function () { wheelMove(-1) })
+    controller.right.onEvent(ControllerButtonEvent.Pressed, function () { wheelMove(1) })
     controller.B.onEvent(ControllerButtonEvent.Pressed, function () { if (levelDone && control.millis() - endT > 800) OS.toMenu() })
     lastTime = control.millis()
     game.onUpdate(mainUpdate)
     scene.createRenderable(0, function (target: Image, camera: scene.Camera) { render(target) })
 }
 
-    // menu icon (drawn in the default palette; only the menu uses it)
+    // menu icon (default palette)
     export function icon(): Image {
         const m = image.create(24, 24)
         m.fill(15)
         m.drawLine(4, 9, 2, 1, 13); m.drawLine(5, 9, 3, 1, 13)
         m.drawLine(19, 9, 21, 1, 13); m.drawLine(18, 9, 20, 1, 13)
         m.fillCircle(12, 14, 8, 2)
+        m.fillCircle(12, 16, 5, 14)
         m.fillRect(7, 11, 3, 2, 5); m.fillRect(14, 11, 3, 2, 5)
+        m.setPixel(8, 11, 1); m.setPixel(15, 11, 1)
         m.fillRect(8, 17, 8, 3, 15)
         m.setPixel(9, 17, 1); m.setPixel(11, 17, 1); m.setPixel(13, 17, 1); m.setPixel(14, 19, 1); m.setPixel(10, 19, 1)
         return m
     }
 
-    OS.register(0, "HELLBIT", "Demon-blasting FPS", "FPS", start, icon)
-}
-
-// ============================================================
-//  GAME 2: NITRO RUN - pseudo-3D arcade racer
-//   Left/Right steer, A or Up accelerate, B or Down brake
-//   Reach checkpoints before the timer runs out. Avoid traffic,
-//   stay on the tarmac, carry speed through the corners.
-//
-//  Tech: scanline road renderer (one fillRect batch per row, curvature
-//  integrated per row), lookup tables for depth and scale, sprites are
-//  pre-scaled once at load so drawing is a single blit each.
-// ============================================================
-namespace Racer {
-    const PAL = hex`000000ffffffe02020801010ffe040ff9020a0d8ff5090e050b030307a206a6a724a4a526a5088202850d8c080101018`
-    // 0 - | 1 white | 2 red | 3 dark red | 4 yellow | 5 orange | 6 sky light | 7 sky
-    // 8 grass light | 9 grass dark | 10 road | 11 road dark | 12 mountain | 13 night blue | 14 sand | 15 black
-
-    const W = 160
-    const H = 120
-    const HOR = 52              // horizon row
-    const NSEG = 640            // track length in segments (one lap)
-    const DEPTH = 60            // depth (segments) represented by the row just under the horizon
-    const DRAW = 55             // sprite draw distance (segments)
-    const ROAD_PX = 76          // road half-width in pixels at the bottom row
-    const MAX_SPEED = 32        // segments / second
-    const CHECK_LEN = 220       // segments between checkpoints
-    const NCARS = 9
-    const SIZES = hex`03000500070009000c000f00130018001d002200`
-
-    const ZT: number[] = []     // depth per screen row
-    const PX: number[] = []     // pixels per world unit per row
-    const CX: number[] = []     // road centre per row (filled while drawing)
-    let CURV: number[] = []
-    let MT: number[] = []       // mountain heights (256, wraps)
-
-    class Car {
-        z: number
-        x: number
-        speed: number
-        col: number
-        laneT: number
-        tx: number
-        constructor() {
-            this.z = 0
-            this.x = 0
-            this.speed = 0
-            this.col = 0
-            this.laneT = 0
-            this.tx = 0
-        }
-    }
-
-    let carImgs: Image[][] = []     // [colour][size]
-    let treeImgs: Image[] = []
-    let signImgs: Image[] = []
-    let playerImgs: Image[] = []    // left, centre, right
-    let cars: Car[] = []
-
-    // sprite draw list (preallocated)
-    const LMAX = 40
-    const lDz: number[] = []
-    const lX: number[] = []
-    const lKind: number[] = []      // 0 car, 1 tree, 2 sign
-    const lRef: number[] = []
-    let lN = 0
-
-    // state
-    let pos = 0
-    let speed = 0
-    let playerX = 0
-    let steerVis = 0
-    let timeLeft = 0
-    let dist = 0
-    let checks = 0
-    let nextCheck = 0
-    let crashT = 0
-    let shakeT = 0
-    let state = 0               // 0 countdown, 1 racing, 2 over
-    let stateT = 0
-    let bgOff = 0
-    let msgT = 0
-    let msg = ""
-    let score = 0
-    let best = 0
-    let isNew = false
-    let engineT = 0
-    let last = 0
-
-    // ---------- assets ----------
-    function scaleImg(src: Image, w: number): Image {
-        const h = Math.max(1, Math.idiv(src.height * w, src.width))
-        const out = image.create(w, h)
-        for (let y = 0; y < h; y++) {
-            const sy = Math.idiv(y * src.height, h)
-            for (let x = 0; x < w; x++) {
-                const c = src.getPixel(Math.idiv(x * src.width, w), sy)
-                if (c) out.setPixel(x, y, c)
-            }
-        }
-        return out
-    }
-
-    function makeCar(body: number, dark: number, tilt: number): Image {
-        const m = image.create(32, 18)
-        m.fillRect(8 + tilt, 0, 16, 7, dark)                 // roof
-        m.fillRect(10 + tilt, 1, 12, 4, 13)                  // rear window
-        m.fillRect(11 + tilt, 1, 3, 1, 6)                    // glint
-        m.fillRect(2, 6, 28, 8, body)                        // body
-        m.fillRect(2, 6, 28, 1, 1)
-        m.fillRect(2, 12, 28, 2, dark)
-        m.fillRect(3, 8, 6, 2, 3); m.fillRect(4, 8, 4, 1, 5)        // tail lights
-        m.fillRect(23, 8, 6, 2, 3); m.fillRect(24, 8, 4, 1, 5)
-        m.fillRect(13, 9, 6, 3, 1); m.fillRect(14, 10, 4, 1, 15)    // plate
-        m.fillRect(1, 13, 30, 2, 15)                                // bumper
-        m.fillRect(1, 14, 7, 4, 15); m.fillRect(24, 14, 7, 4, 15)   // tyres
-        m.fillRect(2, 15, 5, 1, 11); m.fillRect(25, 15, 5, 1, 11)
-        return m
-    }
-
-    function makeTree(): Image {
-        const m = image.create(16, 28)
-        m.fillRect(7, 18, 3, 10, 3)
-        m.fillCircle(8, 9, 7, 9)
-        m.fillCircle(8, 14, 6, 9)
-        m.fillCircle(6, 7, 3, 8)
-        m.fillCircle(10, 12, 2, 8)
-        m.fillCircle(5, 14, 2, 8)
-        return m
-    }
-
-    function makeSign(): Image {
-        const m = image.create(16, 20)
-        m.fillRect(7, 8, 2, 12, 10)
-        m.fillRect(0, 0, 16, 9, 4)
-        m.drawRect(0, 0, 16, 9, 15)
-        for (let k = 0; k < 3; k++) {
-            m.drawLine(4 + k * 4, 2, 6 + k * 4, 4, 15)
-            m.drawLine(6 + k * 4, 4, 4 + k * 4, 6, 15)
-        }
-        return m
-    }
-
-    function buildAssets() {
-        for (let y = 0; y < H; y++) {
-            if (y <= HOR) { ZT.push(0); PX.push(0); CX.push(80); continue }
-            const z = DEPTH / (y - HOR)
-            ZT.push(z)
-            PX.push(0)
-            CX.push(80)
-        }
-        const zb = ZT[H - 1]
-        for (let y = HOR + 1; y < H; y++) PX[y] = ROAD_PX * zb / ZT[y]
-
-        MT = []
-        for (let i = 0; i < 256; i++) {
-            const a = i * 6.2832 / 256
-            MT.push(Math.floor(12 + 6 * Math.sin(a * 3) + 4 * Math.sin(a * 7 + 1) + 2 * Math.sin(a * 17 + 2)))
-        }
-
-        const bodies = [7, 4, 1, 8]
-        const darks = [13, 5, 10, 9]
-        carImgs = []
-        for (let c = 0; c < bodies.length; c++) {
-            const base = makeCar(bodies[c], darks[c], 0)
-            const row: Image[] = []
-            for (let s = 0; s < 10; s++) row.push(scaleImg(base, OS.rd(SIZES, s)))
-            carImgs.push(row)
-        }
-        const tree = makeTree()
-        const sign = makeSign()
-        treeImgs = []
-        signImgs = []
-        for (let s = 0; s < 10; s++) {
-            treeImgs.push(scaleImg(tree, OS.rd(SIZES, s)))
-            signImgs.push(scaleImg(sign, OS.rd(SIZES, s)))
-        }
-        playerImgs = [makeCar(2, 3, -1), makeCar(2, 3, 0), makeCar(2, 3, 1)]
-        for (let i = 0; i < LMAX; i++) { lDz.push(0); lX.push(0); lKind.push(0); lRef.push(0) }
-    }
-
-    function buildTrack() {
-        CURV = []
-        let i = 0
-        while (i < NSEG) {
-            const len = randint(24, 64)
-            const k = randint(0, 9)
-            let c = 0
-            const dir = Math.random() < 0.5 ? -1 : 1
-            if (k < 3) c = 0
-            else if (k < 7) c = dir * (0.015 + Math.random() * 0.02)
-            else c = dir * (0.04 + Math.random() * 0.015)
-            for (let j = 0; j < len && i < NSEG; j++) {
-                const e = Math.min(1, Math.min(j, len - j) / 10)     // ease in / out
-                CURV.push(c * e)
-                i++
-            }
-        }
-        for (let j = 0; j < 40; j++) CURV[j] = 0          // straight start/finish
-    }
-
-    function reset() {
-        buildTrack()
-        pos = 0
-        speed = 0
-        playerX = 0
-        timeLeft = 45
-        dist = 0
-        checks = 0
-        nextCheck = CHECK_LEN
-        crashT = 0
-        shakeT = 0
-        state = 0
-        stateT = 3
-        bgOff = 0
-        msgT = 0
-        score = 0
-        isNew = false
-        cars = []
-        for (let i = 0; i < NCARS; i++) {
-            const c = new Car()
-            c.z = 30 + i * (NSEG / NCARS)
-            c.x = [-0.6, 0, 0.6][randint(0, 2)]
-            c.tx = c.x
-            c.speed = 11 + Math.random() * 10
-            c.col = randint(0, 3)
-            c.laneT = 2 + Math.random() * 4
-            cars.push(c)
-        }
-        best = OS.hiScore(1)
-    }
-
-    function segAt(z: number): number {
-        let s = Math.floor(z) % NSEG
-        if (s < 0) s += NSEG
-        return s
-    }
-
-    function sizeIndex(w: number): number {
-        for (let s = 0; s < 10; s++) if (OS.rd(SIZES, s) >= w) return s
-        return 10 - 1
-    }
-
-    // ---------- update ----------
-    function update() {
-        const now = control.millis()
-        const dt = Math.max(0, Math.min(0.05, (now - last) / 1000))
-        last = now
-
-        if (state == 2) {
-            speed = Math.max(0, speed - 30 * dt)
-        } else if (state == 0) {
-            stateT -= dt
-            const before = Math.ceil(stateT + dt)
-            if (Math.ceil(stateT) != before && stateT > 0) OS.blip(440, 120)
-            if (stateT <= 0) { state = 1; msg = "GO!"; msgT = 0.8; OS.blip(880, 250) }
-        }
-
-        let steer = 0
-        if (controller.left.isPressed()) steer -= 1
-        if (controller.right.isPressed()) steer += 1
-        const gas = state == 1 && (controller.A.isPressed() || controller.up.isPressed())
-        const brake = state == 1 && (controller.B.isPressed() || controller.down.isPressed())
-
-        const offroad = Math.abs(playerX) > 1.05
-        const top = offroad ? MAX_SPEED * 0.35 : MAX_SPEED
-        if (crashT > 0) crashT -= dt
-        if (gas && crashT <= 0) speed += (speed < top ? 16 : -20) * dt
-        else if (brake) speed -= 36 * dt
-        else speed -= 6 * dt
-        if (speed > top) speed -= 30 * dt
-        if (speed < 0) speed = 0
-
-        // steering grips better at low speed; corners push you outwards
-        const sNorm = speed / MAX_SPEED
-        if (state != 0) playerX += steer * dt * 2.1 * (0.25 + 0.75 * sNorm) * (speed > 0.5 ? 1 : 0)
-        const curHere = CURV[segAt(pos + 1)]
-        playerX -= curHere * speed * speed * 0.012 * dt
-        if (playerX < -2.2) playerX = -2.2
-        if (playerX > 2.2) playerX = 2.2
-        steerVis += (steer - steerVis) * Math.min(1, dt * 10)
-
-        pos += speed * dt
-        if (pos >= NSEG) pos -= NSEG
-        dist += speed * dt
-        bgOff += curHere * speed * dt * 30
-        if (offroad && speed > 4) shakeT = 0.05
-
-        // checkpoints & timer
-        if (state == 1) {
-            timeLeft -= dt
-            if (dist >= nextCheck) {
-                checks++
-                const bonus = Math.max(14, 26 - checks)
-                timeLeft += bonus
-                nextCheck += CHECK_LEN
-                msg = "CHECKPOINT +" + bonus
-                msgT = 1.5
-                music.baDing.play()
-            }
-            if (timeLeft <= 0) {
-                timeLeft = 0
-                state = 2
-                score = Math.floor(dist * 10)
-                isNew = OS.submitScore(1, score)
-                best = OS.hiScore(1)
-                music.powerDown.play()
-            }
-        }
-        score = state == 2 ? score : Math.floor(dist * 10)
-        if (msgT > 0) msgT -= dt
-        if (shakeT > 0) shakeT -= dt
-
-        // traffic
-        for (const c of cars) {
-            c.z += c.speed * dt
-            if (c.z >= NSEG) c.z -= NSEG
-            c.laneT -= dt
-            if (c.laneT <= 0) {
-                c.laneT = 2 + Math.random() * 4
-                c.tx = [-0.6, 0, 0.6][randint(0, 2)]
-            }
-            c.x += (c.tx - c.x) * Math.min(1, dt * 1.5)
-            let dz = c.z - pos
-            if (dz < -NSEG / 2) dz += NSEG
-            if (dz > NSEG / 2) dz -= NSEG
-            if (dz > 0 && dz < 1.0 && Math.abs(c.x - playerX) < 0.42 && crashT <= 0) {
-                crashT = 0.7
-                shakeT = 0.35
-                speed = Math.min(speed, c.speed * 0.5)
-                c.z = pos + 1.2
-                OS.blip(110, 200)
-            }
-        }
-
-        // engine note
-        engineT -= dt
-        if (engineT <= 0 && state == 1) {
-            engineT = 0.22
-            OS.blip(70 + Math.floor(speed * 7), 60)
-        }
-    }
-
-    // ---------- render ----------
-    function addItem(dz: number, x: number, kind: number, ref: number) {
-        if (lN >= LMAX) return
-        lDz[lN] = dz
-        lX[lN] = x
-        lKind[lN] = kind
-        lRef[lN] = ref
-        lN++
-    }
-
-    function render(t: Image) {
-        const sk = shakeT > 0 ? randint(-1, 1) : 0
-        // sky + parallax mountains
-        t.fillRect(0, 0, W, 22, 7)
-        t.fillRect(0, 22, W, HOR - 22, 6)
-        const sunX = 120 - (Math.floor(bgOff * 0.3) % 200 + 200) % 200
-        if (sunX > -10) t.fillCircle(sunX, 18, 7, 4)
-        const off = Math.floor(bgOff)
-        for (let x = 0; x < W; x += 4) {
-            const h = MT[(x + off) & 255]
-            t.fillRect(x, HOR - h, 4, h + 1, 12)
-            const h2 = MT[(x * 2 + off * 2 + 97) & 255] >> 1
-            t.fillRect(x, HOR - h2, 4, h2 + 1, 13)
-        }
-
-        // road, bottom to top, integrating curvature
-        let wx = 0
-        let wdx = 0
-        let prevZ = 0
-        for (let y = H - 1; y > HOR; y--) {
-            const z = ZT[y]
-            const zz = pos + z
-            const si = segAt(zz)
-            const dz = z - prevZ
-            prevZ = z
-            wdx += CURV[si] * dz
-            wx += wdx * dz
-            const p = PX[y]
-            const cx = 80 + (wx - playerX) * p + sk
-            CX[y] = cx
-            const stripe = (Math.floor(zz * 0.5) & 1) == 0
-            const rum = p * 0.14 + 1
-            const l = Math.floor(cx - p)
-            const rw = Math.floor(p * 2)
-            t.fillRect(0, y, W, 1, stripe ? 8 : 9)
-            t.fillRect(Math.floor(l - rum), y, Math.floor(rum), 1, stripe ? 2 : 1)
-            t.fillRect(l + rw, y, Math.floor(rum), 1, stripe ? 2 : 1)
-            t.fillRect(l, y, rw, 1, stripe ? 10 : 11)
-            if (!stripe) {
-                const lw = Math.max(1, Math.floor(p * 0.03))
-                t.fillRect(Math.floor(cx - p / 3), y, lw, 1, 1)
-                t.fillRect(Math.floor(cx + p / 3), y, lw, 1, 1)
-            }
-        }
-
-        // collect roadside scenery + traffic
-        lN = 0
-        const step = 6
-        for (let s = Math.ceil(pos / step) * step; s < pos + DRAW; s += step) {
-            const dz = s - pos
-            if (dz < 1) continue
-            const si = segAt(s)
-            const side = (Math.idiv(si, step) & 1) == 0 ? -1 : 1
-            const isSign = Math.abs(CURV[si]) > 0.03 && (Math.idiv(si, step) % 3 == 0)
-            addItem(dz, side * (isSign ? 1.45 : 1.8 + (si % 5) * 0.12), isSign ? 2 : 1, 0)
-            if (si % 4 == 0) addItem(dz, -side * 2.4, 1, 0)
-        }
-        for (let i = 0; i < cars.length; i++) {
-            let dz = cars[i].z - pos
-            if (dz < 0) dz += NSEG
-            if (dz > 0.6 && dz < DRAW) addItem(dz, cars[i].x, 0, i)
-        }
-        // far to near
-        for (let i = 1; i < lN; i++) {
-            const d = lDz[i], x = lX[i], k = lKind[i], r = lRef[i]
-            let j = i - 1
-            while (j >= 0 && lDz[j] < d) {
-                lDz[j + 1] = lDz[j]; lX[j + 1] = lX[j]; lKind[j + 1] = lKind[j]; lRef[j + 1] = lRef[j]
-                j--
-            }
-            lDz[j + 1] = d; lX[j + 1] = x; lKind[j + 1] = k; lRef[j + 1] = r
-        }
-        for (let i = 0; i < lN; i++) {
-            let y = Math.floor(HOR + DEPTH / lDz[i])
-            if (y >= H) y = H - 1
-            if (y <= HOR) continue
-            const p = PX[y]
-            const sx = CX[y] + lX[i] * p
-            let im: Image
-            if (lKind[i] == 0) im = carImgs[cars[lRef[i]].col][sizeIndex(0.42 * p)]
-            else if (lKind[i] == 1) im = treeImgs[sizeIndex(0.55 * p)]
-            else im = signImgs[sizeIndex(0.4 * p)]
-            if (sx + im.width < 0 || sx - im.width > W) continue
-            t.drawTransparentImage(im, Math.floor(sx - (im.width >> 1)), y - im.height + 1)
-        }
-
-        // player car
-        const vis = steerVis < -0.35 ? 0 : (steerVis > 0.35 ? 2 : 1)
-        const bounce = (shakeT > 0 || (Math.abs(playerX) > 1.05 && speed > 3)) ? randint(0, 1) : 0
-        t.drawTransparentImage(playerImgs[vis], 64 + sk, 99 - bounce)
-        if (crashT > 0 && Math.floor(crashT * 20) % 2 == 0) {
-            t.fillCircle(72, 102, 3, 5)
-            t.fillCircle(88, 101, 2, 4)
-        }
-
-        // HUD
-        const tl = Math.ceil(timeLeft)
-        t.fillRect(62, 1, 36, 13, 15)
-        t.drawRect(62, 1, 36, 13, tl <= 10 && state == 1 ? 2 : 4)
-        const ts = "" + tl
-        t.print(ts, 80 - ts.length * 3, 4, tl <= 10 ? 2 : 4, image.font8)
-        t.print("SCORE", 3, 2, 1, image.font5)
-        t.print("" + score, 3, 9, 4, image.font5)
-        t.print("BEST", 133, 2, 1, image.font5)
-        t.print("" + Math.max(best, state == 2 ? best : 0), 133, 9, 4, image.font5)
-        const kmh = Math.floor(speed * 9)
-        t.fillRect(2, 110, 44, 8, 15)
-        t.fillRect(3, 111, Math.floor(42 * speed / MAX_SPEED), 6, speed > MAX_SPEED * 0.9 ? 2 : 5)
-        t.print(kmh + "KM/H", 108, 111, 1, image.font5)
-
-        if (state == 0) {
-            const n = "" + Math.ceil(stateT)
-            t.fillRect(70, 34, 20, 16, 15)
-            t.print(n, 77, 38, 4, image.font8)
-        }
-        if (msgT > 0 && state != 2) OS.center(t, msg, 22, Math.floor(msgT * 8) % 2 == 0 ? 4 : 1, image.font5)
-        if (state == 2) OS.endCard(t, "TIME UP", score, best, isNew, 15, 1, 4)
-    }
-
-    export function start() {
-        image.setPalette(PAL)
-        scene.setBackgroundColor(15)
-        buildAssets()
-        reset()
-        controller.A.onEvent(ControllerButtonEvent.Pressed, function () {
-            if (state == 2 && speed < 1) reset()
-        })
-        controller.B.onEvent(ControllerButtonEvent.Pressed, function () {
-            if (state == 2 && speed < 1) OS.toMenu()
-        })
-        last = control.millis()
-        game.onUpdate(update)
-        scene.createRenderable(0, function (t: Image, c: scene.Camera) { render(t) })
-    }
-
-    // menu icon (drawn in the default palette; only the menu uses it)
-    export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fillRect(0, 0, 24, 9, 9)
-        m.fillRect(0, 9, 24, 15, 7)
-        for (let y = 9; y < 24; y++) {
-            const hw = 2 + (y - 9)
-            m.fillRect(12 - hw, y, hw * 2, 1, 15)
-            if (y % 4 < 2) m.setPixel(12, y, 1)
-        }
-        m.fillRect(6, 16, 12, 5, 2); m.fillRect(8, 13, 8, 3, 2); m.fillRect(9, 14, 6, 1, 8)
-        m.fillRect(6, 21, 3, 2, 15); m.fillRect(15, 21, 3, 2, 15)
-        m.setPixel(7, 18, 5); m.setPixel(16, 18, 5)
-        return m
-    }
-
-    OS.register(1, "NITRO RUN", "Pseudo-3D racer", "RACING", start, icon)
+    OS.register(0, "HELLBIT", "Demon-blasting FPS", "FPS", start, icon,
+        "UP/DOWN=WALK;LEFT/RT=TURN;A=FIRE;TAP B=RELOAD;HOLD B=WEAPON WHEEL;WHEEL=L/R, LET GO B;DOORS=WALK INTO;GOAL=KILL DEMONS;CLEAR=NEXT LEVEL;MENU=MINIMAP,SAVE")
 }
 
 // ============================================================
 //  GAME 3: DEAD NIGHT - top-down zombie survival horror
-//   D-pad move (you face where you walk), A shoot, B reload
-//   Out of ammo? A swings a melee bash. Survive the waves.
+//   D-pad move, A shoot, tap B reload, hold B swap weapon
+//   Survive 10 nights. Bites raise your INFECTION (find antidotes),
+//   your flashlight BATTERY drains, supply crates drop after each
+//   night, and after night 10 you must reach the helicopter.
 //
-//  Tech: per-tile lighting (flashlight cone + ambient falloff) using
+//  Tech: per-tile lighting (flashlight cone + flares + ambient) using
 //  pre-shaded tile images, so the darkness costs nothing per pixel.
 //  Zombies path-find with a BFS flow field rebuilt 4x per second
-//  (one search serves every zombie), hitscan uses ray/circle maths.
+//  (one search serves every zombie); hitscan uses ray/circle maths.
 // ============================================================
 namespace Zombie {
     const PAL = hex`000000e8e8e0c01818600808ffd040d8b0906a9a503a5a30707880484e582c30386a4a2a3a28142a4a6a162030000000`
     // 1 white | 2 blood | 3 dark red | 4 yellow | 5 skin | 6 zombie green | 7 dark green
     // 8 grey | 9 dark grey | 10 darker | 11 brown | 12 dark brown | 13 night blue | 14 deep blue | 15 black
-    const DARK = hex`0000080003000f000b000b0007000a0009000a000e000c000f000e000f000f00`
+    const DARK = hex`00080f030f0b0a0a090a0e0c0f0e0f0f`
 
     const MW = 40
     const MH = 30
     const TS = 8
     const VW = 160
-    const VH = 112
+    const VH = 110
     const T_GRASS = 0
     const T_ROAD = 1
     const T_FLOOR = 2
-    const T_WALL = 3
-    const T_CAR = 4
-    const T_TREE = 5
-    const T_CRATE = 6
-    const NT = 7
+    const T_WALK = 3       // sidewalk
+    const T_LINE = 4       // road with lane paint
+    const T_WALL = 5       // first solid tile
+    const T_CAR = 6
+    const T_TREE = 7
+    const T_CRATE = 8
+    const T_ROOF = 9
+    const NT = 10
+    const NIGHTS = 10
+
+    // zombie kinds: walker, runner, crawler, spitter, tank, boss
+    const Z_WALK = 0
+    const Z_RUN = 1
+    const Z_CRAWL = 2
+    const Z_SPIT = 3
+    const Z_TANK = 4
+    const Z_BOSS = 5
+    const Z_NAME = ["WALKER", "RUNNER", "CRAWLER", "SPITTER", "TANK", "ABOMINATION"]
+    const Z_R = [3, 3, 3, 3, 5, 7]          // collision radius
+    const Z_DMG = [10, 7, 6, 8, 22, 30]
+    const Z_PTS = [10, 15, 15, 25, 60, 400]
 
     class Zed {
         x: number
         y: number
         hp: number
+        kind: number
         speed: number
         atkCd: number
         anim: number
         hitT: number
-        runner: boolean
         alive: boolean
         constructor() {
-            this.x = 0; this.y = 0; this.hp = 1; this.speed = 10; this.atkCd = 0
-            this.anim = 0; this.hitT = 0; this.runner = false; this.alive = true
+            this.x = 0; this.y = 0; this.hp = 1; this.kind = 0; this.speed = 10; this.atkCd = 0
+            this.anim = 0; this.hitT = 0; this.alive = true
         }
     }
     class Pick {
         x: number
         y: number
-        kind: number      // 0 ammo, 1 medkit
+        kind: number      // 0 ammo, 1 medkit, 2 shells, 3 antidote, 4 battery, 5 supply crate
         life: number
-        constructor(x: number, y: number, k: number) { this.x = x; this.y = y; this.kind = k; this.life = 15 }
+        constructor(x: number, y: number, k: number) { this.x = x; this.y = y; this.kind = k; this.life = k == 5 ? 9999 : 18 }
     }
     class Spark {
         x: number
@@ -2618,7 +2874,8 @@ namespace Zombie {
         vx: number
         vy: number
         life: number
-        constructor() { this.x = 0; this.y = 0; this.vx = 0; this.vy = 0; this.life = 0 }
+        c: number
+        constructor() { this.x = 0; this.y = 0; this.vx = 0; this.vy = 0; this.life = 0; this.c = 2 }
     }
 
     let map: Buffer = null
@@ -2626,13 +2883,17 @@ namespace Zombie {
     let flow: Buffer = null
     let queue: number[] = []
     let tileImg: Image[] = []      // [type*3 + light]
-    let zedImg: Image[] = []       // [frame*3 + light], runner at +6
+    let zImg: Image[][] = []       // [kind][frame*3 + light]
     let plImg: Image[] = []        // up, left, down, right
-    let ammoImg: Image = null
-    let medImg: Image = null
+    let pickImg: Image[] = []
+    let splat: Image = null
     let zeds: Zed[] = []
     let picks: Pick[] = []
     let fx: Spark[] = []
+    let acid: Spark[] = []
+    let decX: number[] = []
+    let decY: number[] = []
+    let decN = 0
 
     // player
     let px = 0
@@ -2640,17 +2901,28 @@ namespace Zombie {
     let fxDir = 0
     let fyDir = 1
     let hp = 100
+    let infect = 0
+    let battery = 100
     let mag = 12
     let reserve = 36
+    let shells = 0
+    let sgMag = 0
+    let hasSG = false
+    let weapon = 0            // 0 pistol, 1 shotgun
     let fireCd = 0
     let reloadT = 0
     let hurtT = 0
     let flashT = 0
     let tracerT = 0
-    let tx2 = 0
-    let ty2 = 0
+    let trX: number[] = [0, 0, 0, 0, 0]
+    let trY: number[] = [0, 0, 0, 0, 0]
+    let trN = 1
     let walkT = 0
+    let bHeld = 0
+    let bDone = false
     // game
+    let seed = 1
+    let rng = 1
     let wave = 0
     let toSpawn = 0
     let spawnT = 0
@@ -2662,23 +2934,44 @@ namespace Zombie {
     let beat2 = 0
     let flicker = 1
     let dead = false
+    let won = false
     let deadT = 0
+    let deathMsg = ""
     let score = 0
     let best = 0
     let isNew = false
     let camX = 0
     let camY = 0
+    let crateX = -1
+    let crateY = -1
+    let lzX = 0
+    let lzY = 0
+    let extractT = -1         // >= 0 during the helicopter escape
+    let msg = ""
+    let msgT = 0
     let last = 0
+    let waveSnap: number[] = []
+
+    // ---------- seeded random (so a saved town is rebuilt identically) ----------
+    function rnd(): number {
+        rng = (rng * 1103515245 + 12345) & 0x7fffffff
+        return (rng >> 8) / 8388608
+    }
+    function rint(a: number, b: number): number {
+        return a + Math.floor(rnd() * (b - a + 1))
+    }
 
     // ---------- assets ----------
     function shadeImg(src: Image, lv: number): Image {
         const out = src.clone()
-        for (let k = 0; k < lv; k++)
-            for (let y = 0; y < out.height; y++)
-                for (let x = 0; x < out.width; x++) {
-                    const c = out.getPixel(x, y)
-                    if (c) out.setPixel(x, y, OS.rd(DARK, c))
-                }
+        if (lv == 0) return out
+        const m = control.createBuffer(16)
+        for (let i = 0; i < 16; i++) {
+            let c = i
+            for (let k = 0; k < lv; k++) c = DARK[c]
+            m[i] = c
+        }
+        out.mapRect(0, 0, out.width, out.height, m)
         return out
     }
 
@@ -2692,22 +2985,30 @@ namespace Zombie {
             for (let x = 0; x < TS; x++) {
                 const n = noise(x + kind * 3, y + kind * 5)
                 let c = 0
-                if (kind == T_GRASS) c = n < 12 ? 6 : (n > 88 ? 10 : 7)
-                else if (kind == T_ROAD) c = n < 10 ? 10 : (n > 92 ? 8 : 9)
-                else if (kind == T_FLOOR) c = ((x + y) % 4 == 0) ? 12 : 11
+                if (kind == T_GRASS) c = n < 12 ? 6 : (n > 86 ? 12 : 7)
+                else if (kind == T_ROAD || kind == T_LINE) {
+                    c = n < 10 ? 10 : (n > 92 ? 8 : 9)
+                    if (kind == T_LINE && (y == 3 || y == 4) && x < 5) c = 4
+                } else if (kind == T_WALK) c = (x == 0 || y == 0) ? 9 : (n < 15 ? 9 : 8)
+                else if (kind == T_FLOOR) c = (y % 4 == 0) ? 12 : ((x + Math.idiv(y, 4) * 3) % 8 == 0 ? 12 : 11)
                 else if (kind == T_WALL) {
                     const off = (Math.idiv(y, 4) % 2) * 4
                     c = (y % 4 == 3 || (x + off) % 8 == 0) ? 10 : (n < 15 ? 3 : 12)
+                } else if (kind == T_ROOF) {
+                    c = (y & 1) == 0 ? 9 : 10
+                    if (n < 6) c = 8
                 } else if (kind == T_CAR) {
-                    c = 13
-                    if (y == 0 || y == 7 || x == 0 || x == 7) c = 10
-                    if (y >= 2 && y <= 5 && x >= 2 && x <= 5) c = 14
-                    if (n < 14) c = 11
+                    c = 3
+                    if (y == 0 || y == 7) c = 15
+                    if (y >= 2 && y <= 5 && x >= 1 && x <= 6) c = 14
+                    if ((y == 2 || y == 5) && x >= 1 && x <= 6) c = 13
+                    if (x == 0 || x == 7) c = 10
                 } else if (kind == T_TREE) {
                     const dx = x - 3.5
                     const dy = y - 3.5
-                    c = dx * dx + dy * dy < 13 ? (n < 25 ? 6 : 7) : 7
-                    if (dx * dx + dy * dy > 13) c = n < 50 ? 10 : 7
+                    const r = dx * dx + dy * dy
+                    c = r < 13 ? (n < 30 ? 6 : 7) : (n < 50 ? 10 : 7)
+                    if (r < 3) c = 12
                 } else if (kind == T_CRATE) {
                     c = 11
                     if (x == 0 || y == 0 || x == 7 || y == 7 || x == y || x == 7 - y) c = 12
@@ -2717,53 +3018,218 @@ namespace Zombie {
         return m
     }
 
+    function add3(list: Image[], src: Image) {
+        for (let l = 0; l < 3; l++) list.push(shadeImg(src, l))
+    }
+
     function buildAssets() {
         tileImg = []
-        for (let k = 0; k < NT; k++) {
-            const base = makeTile(k)
-            for (let l = 0; l < 3; l++) tileImg.push(shadeImg(base, l))
-        }
-        const z1 = OS.pic([
-            "..666...",
-            ".63636..",
-            ".66666..",
-            "776667..",
-            "6.777.6.",
-            "..777...",
-            "..7.7...",
-            ".77..7.."])
-        const z2 = OS.pic([
-            "..666...",
-            ".63636..",
-            ".66666..",
-            ".766677.",
-            ".6777.6.",
-            "..777...",
-            "..7.7...",
-            "..7..77."])
-        const r1 = OS.pic([
-            "..555...",
-            ".53535..",
-            ".55555..",
-            "225552..",
-            "5.222.5.",
-            "..222...",
-            "..2.2...",
-            ".22..2.."])
-        zedImg = []
-        for (let l = 0; l < 3; l++) zedImg.push(shadeImg(z1, l))
-        for (let l = 0; l < 3; l++) zedImg.push(shadeImg(z2, l))
-        for (let l = 0; l < 3; l++) zedImg.push(shadeImg(r1, l))
+        for (let k = 0; k < NT; k++) add3(tileImg, makeTile(k))
+        // walker
+        let a: Image[] = []
+        add3(a, OS.pic([
+            "...666....",
+            "..66666...",
+            "..63636...",
+            "..66366...",
+            ".6.777.6..",
+            "6..7c7..6.",
+            "...777....",
+            "...7.7....",
+            "..77.77...",
+            "..9...9..."]))
+        add3(a, OS.pic([
+            "...666....",
+            "..66666...",
+            "..63636...",
+            "..66366...",
+            "6..777..6.",
+            ".6.7c7.6..",
+            "...777....",
+            "...7.7....",
+            "...7.7....",
+            "...9.9...."]))
+        zImg.push(a)
+        // runner: pale, blood-soaked shirt
+        a = []
+        add3(a, OS.pic([
+            "...555....",
+            "..55555...",
+            "..53535...",
+            "..55255...",
+            "5..222..5.",
+            ".5.232.5..",
+            "...222....",
+            "..2...2...",
+            ".22...22..",
+            ".9.....9.."]))
+        add3(a, OS.pic([
+            "...555....",
+            "..55555...",
+            "..53535...",
+            "..55255...",
+            ".5.222.5..",
+            "5..232..5.",
+            "...222....",
+            "...2.2....",
+            "...2.2....",
+            "...9.9...."]))
+        zImg.push(a)
+        // crawler: low, legless, only the eyes give it away
+        a = []
+        add3(a, OS.pic([
+            "..........",
+            "..........",
+            "..........",
+            "..........",
+            "...666....",
+            "6.63636.6.",
+            ".6666666..",
+            "..7c777...",
+            "...777....",
+            "....3....."]))
+        add3(a, OS.pic([
+            "..........",
+            "..........",
+            "..........",
+            "..........",
+            "...666....",
+            ".663636.6.",
+            "6.666666..",
+            "..777c7...",
+            "...777....",
+            "...3......"]))
+        zImg.push(a)
+        // spitter: bloated, yellow boils
+        a = []
+        add3(a, OS.pic([
+            "...666....",
+            "..63636...",
+            "..66466...",
+            ".6777776..",
+            "6774747.6.",
+            ".7777777..",
+            ".7747477..",
+            "..77777...",
+            "..7...7...",
+            "..9...9..."]))
+        add3(a, OS.pic([
+            "...666....",
+            "..63636...",
+            "..66466...",
+            ".6777776..",
+            ".6747477..",
+            "67777777..",
+            ".7747477.6",
+            "..77777...",
+            "...7.7....",
+            "...9.9...."]))
+        zImg.push(a)
+        // tank: huge grey brute
+        a = []
+        add3(a, OS.pic([
+            "....8888....",
+            "...888888...",
+            "...838838...",
+            "...888888...",
+            ".8888338888.",
+            "888899998888",
+            "88.899998.88",
+            "88.899998.88",
+            "8..899998..8",
+            "...88..88...",
+            "...88..88...",
+            "..999..999.."]))
+        add3(a, OS.pic([
+            "....8888....",
+            "...888888...",
+            "...838838...",
+            "...888888...",
+            ".8888338888.",
+            "888899998888",
+            "88.899998.88",
+            "8..899998..8",
+            "...899998...",
+            "...88..88...",
+            "..88....88..",
+            "..99....99.."]))
+        zImg.push(a)
+        // boss: the Abomination
+        a = []
+        const bossA = OS.pic([
+            ".....333333.....",
+            "...3322222233...",
+            "..322424424223..",
+            "..322222222223..",
+            ".33221111112233.",
+            "3322213131222233",
+            "3222222222222223",
+            "32.3222222223.23",
+            "32.3226666223.23",
+            "3..3226666223..3",
+            "3..3222222223..3",
+            "...3322222233...",
+            "...332....233...",
+            "...33......33...",
+            "..333......333..",
+            "..99........99.."])
+        add3(a, bossA)
+        const bossB = bossA.clone()
+        bossB.fillRect(2, 13, 12, 3, 0)
+        bossB.fillRect(4, 13, 2, 2, 3); bossB.fillRect(10, 13, 2, 2, 3)
+        bossB.fillRect(4, 15, 2, 1, 9); bossB.fillRect(10, 15, 2, 1, 9)
+        add3(a, bossB)
+        zImg.push(a)
+
         plImg = [
-            OS.pic(["...88...", "..8558..", "..5555..", ".d9dd9d.", ".d9dd9d.", "..dddd..", "..9..9..", "..9..9.."]),
-            OS.pic(["..888...", ".85558..", "885555..", ".dddd9..", "9ddd9d..", ".dddd...", ".9..9...", ".9..9..."]),
-            OS.pic(["..8888..", "..5555..", "..1551..", ".dddddd.", "9dddddd9", "..dddd..", "..9..9..", "..9..9.."]),
-            OS.pic(["...888..", "..85558.", "..555588", "..9dddd.", "..d9ddd9", "...dddd.", "...9..9.", "...9..9."])
+            OS.pic([
+                "...cccc...",
+                "..cccccc..",
+                "..cccccc..",
+                "...cccc...",
+                "..bbbbbb..",
+                ".5bbbbbb5.",
+                ".5bbbbbb5.",
+                "..bbbbbb..",
+                "..dd..dd..",
+                "..99..99.."]),
+            OS.pic([
+                "...cccc...",
+                "..ccccc...",
+                "..55ccc...",
+                "..f5cc....",
+                "...bbb....",
+                "..5bbbb...",
+                "..5bbbb...",
+                "...bbb....",
+                "...dd.d...",
+                "...99.9..."]),
+            OS.pic([
+                "...cccc...",
+                "..cccccc..",
+                "..c5555c..",
+                "...5ff5...",
+                "..bb55bb..",
+                ".5bbbbbb5.",
+                ".5bbbbbb5.",
+                "..bbbbbb..",
+                "..dd..dd..",
+                "..99..99.."])
         ]
-        ammoImg = OS.pic([".444.", "41414", "44444", "88888"])
-        medImg = OS.pic(["11111", "11211", "12221", "11211", "11111"])
+        plImg.push(OS.flipped(plImg[1]))
+        pickImg = [
+            OS.pic([".444.", "41414", "44444", "88888"]),
+            OS.pic(["11111", "11211", "12221", "11211", "11111"]),
+            OS.pic(["22222", "2b4b2", "22222", "2bbb2"]),
+            OS.pic(["..1..", ".161.", ".161.", ".161.", "..8.."]),
+            OS.pic([".888.", "84448", "84448", "84448", "88888"]),
+            OS.pic(["bbbbbbb", "b1bbb1b", "bb1b1bb", "bbb2bbb", "bb1b1bb", "b1bbb1b", "bbbbbbb"])
+        ]
+        splat = OS.pic([".3.3.", "33233", ".323.", "33.33"])
         for (let i = 0; i < MW * MH; i++) queue.push(0)
-        for (let i = 0; i < 40; i++) fx.push(new Spark())
+        for (let i = 0; i < 48; i++) fx.push(new Spark())
+        for (let i = 0; i < 8; i++) acid.push(new Spark())
+        for (let i = 0; i < 24; i++) { decX.push(0); decY.push(0) }
     }
 
     // ---------- world ----------
@@ -2789,53 +3255,67 @@ namespace Zombie {
     }
 
     function buildMap() {
+        rng = seed
         map = Buffer.create(MW * MH)
         solid = Buffer.create(MW * MH)
         flow = Buffer.create(MW * MH)
         map.fill(T_GRASS)
         const roadsX = [10, 20, 30]
         const roadsY = [8, 15, 22]
+        for (const rx of roadsX) for (let y = 0; y < MH; y++) {
+            setT(rx - 1, y, T_WALK); setT(rx + 2, y, T_WALK)
+        }
+        for (const ry of roadsY) for (let x = 0; x < MW; x++) {
+            setT(x, ry - 1, T_WALK); setT(x, ry + 2, T_WALK)
+        }
         for (const rx of roadsX) for (let y = 0; y < MH; y++) { setT(rx, y, T_ROAD); setT(rx + 1, y, T_ROAD) }
-        for (const ry of roadsY) for (let x = 0; x < MW; x++) { setT(x, ry, T_ROAD); setT(x, ry + 1, T_ROAD) }
-        // buildings in the blocks between roads
-        const bx = [1, 12, 22, 32]
-        const bxe = [9, 19, 29, 38]
-        const by = [1, 10, 17, 24]
-        const bye = [7, 14, 21, 28]
+        for (const ry of roadsY) for (let x = 0; x < MW; x++) {
+            setT(x, ry, (x % 4) < 2 ? T_LINE : T_ROAD); setT(x, ry + 1, T_ROAD)
+        }
+        // buildings: brick walls with a dark roof, some hollow with doors
+        const bx = [1, 13, 23, 33]
+        const bxe = [8, 18, 28, 38]
+        const by = [1, 11, 18, 25]
+        const bye = [6, 13, 20, 28]
         for (let i = 0; i < 4; i++)
             for (let j = 0; j < 4; j++) {
-                if (Math.random() < 0.3) continue
-                const w = randint(4, bxe[i] - bx[i])
-                const h = randint(3, bye[j] - by[j])
-                const x0 = bx[i] + randint(0, bxe[i] - bx[i] - w + 1)
-                const y0 = by[j] + randint(0, bye[j] - by[j] - h + 1)
-                const hollow = w >= 5 && h >= 4 && Math.random() < 0.6
+                if (rnd() < 0.25) continue
+                const w = rint(4, bxe[i] - bx[i])
+                const h = rint(3, bye[j] - by[j])
+                const x0 = bx[i] + rint(0, bxe[i] - bx[i] - w + 1)
+                const y0 = by[j] + rint(0, bye[j] - by[j] - h + 1)
+                const hollow = w >= 5 && h >= 4 && rnd() < 0.6
                 for (let y = y0; y < y0 + h; y++)
                     for (let x = x0; x < x0 + w; x++) {
                         const edge = x == x0 || y == y0 || x == x0 + w - 1 || y == y0 + h - 1
-                        setT(x, y, hollow && !edge ? T_FLOOR : T_WALL)
+                        setT(x, y, hollow ? (edge ? T_WALL : T_FLOOR) : (y == y0 + h - 1 ? T_WALL : T_ROOF))
                     }
-                if (hollow) {           // doors
+                if (hollow) {
                     setT(x0 + (w >> 1), y0 + h - 1, T_FLOOR)
                     setT(x0, y0 + (h >> 1), T_FLOOR)
-                    if (Math.random() < 0.5) setT(x0 + w - 1, y0 + 1, T_FLOOR)
+                    if (rnd() < 0.5) setT(x0 + w - 1, y0 + 1, T_FLOOR)
                 }
             }
-        // props
-        for (let k = 0; k < 9; k++) {
-            const horiz = Math.random() < 0.5
-            if (horiz) { const y = roadsY[randint(0, 2)] + randint(0, 1); const x = randint(1, MW - 3); setT(x, y, T_CAR); setT(x + 1, y, T_CAR) }
-            else { const x = roadsX[randint(0, 2)] + randint(0, 1); const y = randint(1, MH - 3); setT(x, y, T_CAR); setT(x, y + 1, T_CAR) }
+        // wrecked cars and street clutter
+        for (let k = 0; k < 10; k++) {
+            if (rnd() < 0.5) { const y = roadsY[rint(0, 2)] + rint(0, 1); const x = rint(1, MW - 3); setT(x, y, T_CAR); setT(x + 1, y, T_CAR) }
+            else { const x = roadsX[rint(0, 2)] + rint(0, 1); const y = rint(1, MH - 3); setT(x, y, T_CAR); setT(x, y + 1, T_CAR) }
         }
-        for (let k = 0; k < 40; k++) {
-            const x = randint(1, MW - 2)
-            const y = randint(1, MH - 2)
-            if (tileT(x, y) == T_GRASS) setT(x, y, Math.random() < 0.7 ? T_TREE : T_CRATE)
+        for (let k = 0; k < 44; k++) {
+            const x = rint(1, MW - 2)
+            const y = rint(1, MH - 2)
+            if (tileT(x, y) == T_GRASS) setT(x, y, rnd() < 0.7 ? T_TREE : T_CRATE)
         }
         for (let x = 0; x < MW; x++) { setT(x, 0, T_WALL); setT(x, MH - 1, T_WALL) }
         for (let y = 0; y < MH; y++) { setT(0, y, T_WALL); setT(MW - 1, y, T_WALL) }
-        // clear the start crossroads
+        // clear the start crossroads and the helicopter pad
         for (let y = 13; y <= 18; y++) for (let x = 18; x <= 23; x++) if (isSolidT(tileT(x, y))) setT(x, y, T_ROAD)
+        const corner = rint(0, 3)
+        const lx = corner & 1 ? 30 : 10
+        const ly = corner & 2 ? 22 : 8
+        for (let y = ly - 1; y <= ly + 2; y++) for (let x = lx - 1; x <= lx + 2; x++) if (isSolidT(tileT(x, y))) setT(x, y, T_ROAD)
+        lzX = lx * TS + 8
+        lzY = ly * TS + 8
         for (let i = 0; i < MW * MH; i++) solid[i] = isSolidT(map[i]) ? 1 : 0
     }
 
@@ -2860,27 +3340,62 @@ namespace Zombie {
     }
 
     // ---------- game flow ----------
-    function reset() {
+    function snapNow(): number[] {
+        return [wave, hp, infect, Math.floor(battery), mag, reserve, shells, sgMag, hasSG ? 1 : 0, kills, score, seed]
+    }
+
+    function reset(st: number[]) {
+        seed = st ? st[11] : randint(1, 99999)
         buildMap()
         px = 20 * TS + 8
         py = 15 * TS + 8
         fxDir = 0; fyDir = 1
-        hp = 100; mag = 12; reserve = 36
+        hp = 100; infect = 0; battery = 100; mag = 12; reserve = 36; shells = 0; sgMag = 0; hasSG = false
+        weapon = 0; kills = 0; score = 0; wave = 0
+        if (st) {
+            wave = st[0] - 1; hp = st[1]; infect = st[2]; battery = st[3]; mag = st[4]; reserve = st[5]
+            shells = st[6]; sgMag = st[7]; hasSG = st[8] == 1; kills = st[9]; score = st[10]
+        }
         fireCd = 0; reloadT = 0; hurtT = 0; flashT = 0; tracerT = 0
-        wave = 0; toSpawn = 0; spawnT = 0; breakT = 2.5; kills = 0
+        toSpawn = 0; spawnT = 0; breakT = 2.5
         zeds = []; picks = []
         for (const f of fx) f.life = 0
-        dead = false; deadT = 0; isNew = false
+        for (const f of acid) f.life = 0
+        decN = 0
+        crateX = -1
+        extractT = -1
+        dead = false; won = false; deadT = 0; isNew = false
         best = OS.hiScore(2)
         buildFlow()
     }
 
+    function say(s: string) { msg = s; msgT = 2.5 }
+
     function startWave() {
         wave++
-        toSpawn = 4 + wave * 3
+        waveSnap = snapNow()
+        waveSnap[0] = wave
+        OS.saveLabel = "NIGHT " + wave
+        if (wave > 1) OS.save(true)
+        toSpawn = 5 + wave * 3 + (wave == 5 || wave == 10 ? 1 : 0)
         spawnT = 0.5
-        bannerT = 2.2
+        bannerT = 2.4
         music.siren.play()
+        if (wave == 3) say("RUNNERS ARE OUT")
+        else if (wave == 4) say("WATCH FOR CRAWLERS")
+        else if (wave == 5) say("SOMETHING BIG IS COMING")
+        else if (wave == 6) say("SPITTERS! DODGE THE ACID")
+        else if (wave == 8) say("TANKS IN THE STREETS")
+    }
+
+    function pickKind(): number {
+        if (toSpawn == 1 && (wave == 5 || wave == 10)) return Z_BOSS
+        const r = rnd()
+        if (wave >= 8 && r < 0.08) return Z_TANK
+        if (wave >= 6 && r < 0.2) return Z_SPIT
+        if (wave >= 4 && r < 0.32) return Z_CRAWL
+        if (wave >= 3 && r < 0.5) return Z_RUN
+        return Z_WALK
     }
 
     function spawnZed() {
@@ -2894,71 +3409,114 @@ namespace Zombie {
             if ((wx - px) * (wx - px) + (wy - py) * (wy - py) < 100 * 100) continue
             const z = new Zed()
             z.x = wx; z.y = wy
-            z.runner = wave >= 3 && Math.random() < 0.25
-            z.hp = 2 + (wave >> 1) - (z.runner ? 1 : 0)
-            z.speed = Math.min(34, 15 + wave * 1.5) * (z.runner ? 1.5 : 1) + Math.random() * 4 - 2
+            z.kind = pickKind()
+            const w2 = wave >> 1
+            const k = z.kind
+            z.hp = k == Z_WALK ? 2 + w2 : (k == Z_RUN ? 1 + (wave >> 2) : (k == Z_CRAWL ? 1 + (wave >> 2) :
+                (k == Z_SPIT ? 3 + w2 : (k == Z_TANK ? 12 + wave : 50 + wave * 5))))
+            const base = Math.min(32, 14 + wave * 1.4)
+            z.speed = (k == Z_RUN ? base * 1.6 : (k == Z_CRAWL ? base * 1.2 : (k == Z_SPIT ? base * 0.7 :
+                (k == Z_TANK ? base * 0.6 : (k == Z_BOSS ? base * 0.8 : base))))) + Math.random() * 4 - 2
             z.anim = Math.random()
+            z.atkCd = 1
+            if (k == Z_BOSS) { say("THE ABOMINATION!"); music.bigCrash.play() }
             zeds.push(z)
             toSpawn--
             return
         }
     }
 
-    function burst(x: number, y: number, n: number, sp: number) {
+    function burst(x: number, y: number, n: number, sp: number, c: number) {
         for (const f of fx) {
             if (n <= 0) break
             if (f.life > 0) continue
             const a = Math.random() * 6.28
             const v = sp * (0.4 + Math.random() * 0.6)
-            f.x = x; f.y = y; f.vx = Math.cos(a) * v; f.vy = Math.sin(a) * v; f.life = 0.35 + Math.random() * 0.3
+            f.x = x; f.y = y; f.vx = Math.cos(a) * v; f.vy = Math.sin(a) * v; f.life = 0.35 + Math.random() * 0.3; f.c = c
             n--
         }
+    }
+
+    function decal(x: number, y: number) {
+        const i = decN % 24
+        decX[i] = Math.floor(x) - 2
+        decY[i] = Math.floor(y) - 2
+        decN++
     }
 
     function hitZed(z: Zed, dmg: number, kx: number, ky: number) {
         z.hp -= dmg
         z.hitT = 0.1
-        const nx = z.x + kx * 3
-        const ny = z.y + ky * 3
-        if (freeAt(nx, ny, 3)) { z.x = nx; z.y = ny }
-        burst(z.x, z.y, 4, 30)
+        const kb = z.kind >= Z_TANK ? 0.5 : 3
+        const nx = z.x + kx * kb
+        const ny = z.y + ky * kb
+        if (freeAt(nx, ny, Z_R[z.kind])) { z.x = nx; z.y = ny }
+        burst(z.x, z.y, 4, 30, 2)
         if (z.hp <= 0) {
             z.alive = false
             kills++
-            burst(z.x, z.y, 8, 45)
-            const r = Math.random()
-            if (r < 0.25) picks.push(new Pick(z.x, z.y, 0))
-            else if (r < 0.35) picks.push(new Pick(z.x, z.y, 1))
+            score += Z_PTS[z.kind]
+            burst(z.x, z.y, z.kind == Z_BOSS ? 20 : 8, 45, z.kind == Z_SPIT ? 4 : 2)
+            decal(z.x, z.y)
+            if (z.kind == Z_BOSS) {
+                picks.push(new Pick(z.x, z.y, 3))
+                picks.push(new Pick(z.x + 6, z.y, 1))
+                picks.push(new Pick(z.x - 6, z.y, 2))
+                music.powerUp.play()
+            } else {
+                const r = Math.random()
+                if (r < 0.22) picks.push(new Pick(z.x, z.y, 0))
+                else if (r < 0.3) picks.push(new Pick(z.x, z.y, 1))
+                else if (r < 0.36 && hasSG) picks.push(new Pick(z.x, z.y, 2))
+                else if (r < 0.41) picks.push(new Pick(z.x, z.y, 4))
+                else if (r < 0.44) picks.push(new Pick(z.x, z.y, 3))
+            }
             OS.blip(120, 80)
         }
     }
 
-    // wall distance along a unit ray (2px steps, max 150)
-    function wallDist(ox: number, oy: number, dx: number, dy: number): number {
-        for (let d = 0; d < 150; d += 2) if (solidPx(ox + dx * d, oy + dy * d)) return d
-        return 150
+    // wall distance along a unit ray (2px steps)
+    function wallDist(ox: number, oy: number, dx: number, dy: number, max: number): number {
+        for (let d = 0; d < max; d += 2) if (solidPx(ox + dx * d, oy + dy * d)) return d
+        return max
     }
 
-    function shoot() {
-        const wd = wallDist(px, py, fxDir, fyDir)
-        let best: Zed = null
+    function ray(dx: number, dy: number, range: number, dmg: number, slot: number) {
+        const wd = wallDist(px, py, dx, dy, range)
+        let bz: Zed = null
         let bestD = wd
         for (const z of zeds) {
             if (!z.alive) continue
             const rx = z.x - px
             const ry = z.y - py
-            const along = rx * fxDir + ry * fyDir
+            const along = rx * dx + ry * dy
             if (along <= 0 || along >= bestD) continue
-            const perp = rx * fyDir - ry * fxDir
-            if (perp * perp < 20) { best = z; bestD = along }
+            const perp = rx * dy - ry * dx
+            const r = Z_R[z.kind] + 2
+            if (perp * perp < r * r) { bz = z; bestD = along }
         }
-        tx2 = px + fxDir * bestD
-        ty2 = py + fyDir * bestD
+        trX[slot] = px + dx * bestD
+        trY[slot] = py + dy * bestD
+        if (bz) hitZed(bz, dmg, dx, dy)
+        else burst(trX[slot], trY[slot], 2, 20, 8)
+    }
+
+    function shoot() {
+        if (weapon == 1) {
+            const a0 = Math.atan2(fyDir, fxDir)
+            for (let k = 0; k < 5; k++) {
+                const a = a0 + (k - 2) * 0.12 + (Math.random() - 0.5) * 0.06
+                ray(Math.cos(a), Math.sin(a), 80, 1, k)
+            }
+            trN = 5
+            music.bigCrash.play()
+        } else {
+            ray(fxDir, fyDir, 150, 1, 0)
+            trN = 1
+            music.pewPew.play()
+        }
         tracerT = 0.06
-        flashT = 0.06
-        if (best) hitZed(best, 1, fxDir, fyDir)
-        else burst(tx2, ty2, 2, 20)
-        music.pewPew.play()
+        flashT = 0.08
     }
 
     function melee() {
@@ -2967,16 +3525,66 @@ namespace Zombie {
             if (!z.alive) continue
             const rx = z.x - px
             const ry = z.y - py
-            if (rx * rx + ry * ry < 13 * 13 && rx * fxDir + ry * fyDir > -2) { hitZed(z, 1, fxDir * 2, fyDir * 2); any = true }
+            if (rx * rx + ry * ry < 14 * 14 && rx * fxDir + ry * fyDir > -2) { hitZed(z, 1, fxDir * 2, fyDir * 2); any = true }
         }
         OS.blip(any ? 200 : 90, 50)
+    }
+
+    function magCap(): number { return weapon == 1 ? 6 : 12 }
+    function curMag(): number { return weapon == 1 ? sgMag : mag }
+    function curRes(): number { return weapon == 1 ? shells : reserve }
+
+    function startReload() {
+        if (reloadT > 0 || curMag() >= magCap() || curRes() <= 0) return
+        reloadT = weapon == 1 ? 1.4 : 1.1
+        OS.blip(300, 40)
+    }
+
+    function finishReload() {
+        if (weapon == 1) {
+            const n = Math.min(6 - sgMag, shells); sgMag += n; shells -= n
+        } else {
+            const n = Math.min(12 - mag, reserve); mag += n; reserve -= n
+        }
+        OS.blip(500, 40)
+    }
+
+    function die(why: string) {
+        if (dead) return
+        dead = true
+        deathMsg = why
+        isNew = OS.submitScore(2, score)
+        best = OS.hiScore(2)
+        music.wawawawaa.play()
+    }
+
+    function hurt(dmg: number, inf: number) {
+        hp -= dmg
+        infect = Math.min(100, infect + inf)
+        hurtT = 0.3
+        music.zapped.play()
+        if (infect >= 100) { infect = 100; die("YOU TURNED") }
+        else if (hp <= 0) { hp = 0; die("YOU DIED") }
+    }
+
+    function freeSpotFar(minD: number): number {
+        for (let tries = 0; tries < 60; tries++) {
+            const x = randint(2, MW - 3)
+            const y = randint(2, MH - 3)
+            const i = y * MW + x
+            if (solid[i] || flow[i] == 255) continue
+            const wx = x * TS + 4
+            const wy = y * TS + 4
+            if ((wx - px) * (wx - px) + (wy - py) * (wy - py) > minD * minD) return i
+        }
+        return -1
     }
 
     function update() {
         const now = control.millis()
         const dt = Math.max(0, Math.min(0.05, (now - last) / 1000))
         last = now
-        if (dead) { deadT += dt; return }
+        if (dead || won) { deadT += dt; return }
 
         // ----- player -----
         let mx = 0
@@ -2989,7 +3597,7 @@ namespace Zombie {
             const inv = (mx != 0 && my != 0) ? 0.7071 : 1
             fxDir = mx * inv
             fyDir = my * inv
-            const sp = 44 * dt
+            const sp = (46 - infect * 0.12) * dt
             const nx = px + fxDir * sp
             const ny = py + fyDir * sp
             if (freeAt(nx, py, 3)) px = nx
@@ -2997,34 +3605,81 @@ namespace Zombie {
             walkT += dt
         }
 
+        // B: tap reload, hold swap weapon
+        if (controller.B.isPressed()) {
+            bHeld += dt
+            if (!bDone && bHeld > 0.35) {
+                bDone = true
+                if (hasSG) { weapon = 1 - weapon; reloadT = 0; OS.blip(700, 40); say(weapon == 1 ? "SHOTGUN" : "PISTOL") }
+            }
+        } else {
+            if (bHeld > 0 && !bDone) startReload()
+            bHeld = 0
+            bDone = false
+        }
+
         fireCd -= dt
         if (reloadT > 0) {
             reloadT -= dt
-            if (reloadT <= 0) {
-                const n = Math.min(12 - mag, reserve)
-                mag += n
-                reserve -= n
-                OS.blip(500, 40)
-            }
+            if (reloadT <= 0) finishReload()
         }
         if (controller.A.isPressed() && fireCd <= 0 && reloadT <= 0) {
-            if (mag > 0) { mag--; shoot(); fireCd = 0.2 }
-            else if (reserve > 0) reloadT = 1.1
+            if (curMag() > 0) {
+                if (weapon == 1) { sgMag--; fireCd = 0.6 } else { mag--; fireCd = 0.2 }
+                shoot()
+            } else if (curRes() > 0) startReload()
+            else if (weapon == 1 && mag + reserve > 0) { weapon = 0; say("PISTOL") }
             else { melee(); fireCd = 0.4 }
         }
 
+        // flashlight battery
+        battery = Math.max(0, battery - dt * 1.1)
+        if (battery < 20 && msgT <= 0 && battery > 0 && Math.floor(battery) % 10 == 0) say("BATTERY LOW")
+
         // ----- waves -----
-        if (toSpawn > 0) {
+        if (extractT >= 0) {
+            extractT -= dt
+            spawnT -= dt
+            if (spawnT <= 0) { if (zeds.length < 30) { toSpawn = 2; spawnZed() } spawnT = 0.7; toSpawn = 0 }
+            const dx = px - lzX
+            const dy = py - lzY
+            if (dx * dx + dy * dy < 14 * 14) {
+                won = true
+                score += 1500 + hp * 5
+                isNew = OS.submitScore(2, score)
+                best = OS.hiScore(2)
+                music.powerUp.play()
+                OS.clearSave()
+                return
+            }
+            if (extractT < 0) { die("THE CHOPPER LEFT"); return }
+        } else if (toSpawn > 0) {
             spawnT -= dt
             if (spawnT <= 0) {
-                if (zeds.length < 32) spawnZed()
+                if (zeds.length < 28) spawnZed()
                 spawnT = Math.max(0.35, 1.6 - wave * 0.1)
             }
         } else if (zeds.length == 0) {
-            breakT -= dt
-            if (breakT <= 0) { startWave(); breakT = 4 }
+            if (wave >= NIGHTS) {
+                extractT = 45
+                say("RUN TO THE HELICOPTER!")
+                music.siren.play()
+            } else {
+                if (breakT == 4 && wave > 0 && crateX < 0) {
+                    const i = freeSpotFar(50)
+                    if (i >= 0) {
+                        crateX = (i % MW) * TS + 4
+                        crateY = Math.idiv(i, MW) * TS + 4
+                        picks.push(new Pick(crateX, crateY, 5))
+                        say("SUPPLY DROP - FIND THE FLARE")
+                    }
+                }
+                breakT -= dt
+                if (breakT <= 0) { startWave(); breakT = 4 }
+            }
         }
         if (bannerT > 0) bannerT -= dt
+        if (msgT > 0) msgT -= dt
 
         flowT -= dt
         if (flowT <= 0) { flowT = 0.25; buildFlow() }
@@ -3061,24 +3716,40 @@ namespace Zombie {
                 const gl = Math.sqrt(gx * gx + gy * gy) + 0.01
                 vx = gx / gl; vy = gy / gl
             }
-            const sp = z.speed * dt * (z.hitT > 0 ? 0.3 : 1)
+            // spitters keep their distance and lob acid
+            if (z.kind == Z_SPIT && d2 < 60 * 60) {
+                if (d2 < 40 * 40) { vx = -vx; vy = -vy } else { vx = 0; vy = 0 }
+                if (z.atkCd <= 0) {
+                    z.atkCd = 2.2
+                    for (const a of acid) {
+                        if (a.life > 0) continue
+                        const d = Math.sqrt(d2) + 0.01
+                        a.x = z.x; a.y = z.y; a.vx = dx / d * 55; a.vy = dy / d * 55; a.life = 1.4
+                        OS.blip(300, 60)
+                        break
+                    }
+                }
+            }
+            // the boss charges when lined up
+            let boost = 1
+            if (z.kind == Z_BOSS && d2 < 70 * 70 && Math.floor(z.anim) % 4 == 0) boost = 2.4
+            const sp = z.speed * dt * (z.hitT > 0 ? 0.3 : 1) * boost
+            const r = Z_R[z.kind]
             const nx = z.x + vx * sp
             const ny = z.y + vy * sp
-            if (freeAt(nx, z.y, 3)) z.x = nx
-            if (freeAt(z.x, ny, 3)) z.y = ny
-            if (d2 < 8 * 8 && z.atkCd <= 0) {
-                z.atkCd = 1
-                hp -= z.runner ? 8 : 12
-                hurtT = 0.3
-                music.zapped.play()
-                if (hp <= 0) {
-                    hp = 0
-                    dead = true
-                    score = kills * 10 + Math.max(0, wave - 1) * 50
-                    isNew = OS.submitScore(2, score)
-                    best = OS.hiScore(2)
-                    music.wawawawaa.play()
+            if (freeAt(nx, z.y, r)) z.x = nx
+            if (freeAt(z.x, ny, r)) z.y = ny
+            const reach = 5 + r
+            if (z.kind != Z_SPIT && d2 < reach * reach && z.atkCd <= 0) {
+                z.atkCd = z.kind == Z_RUN ? 0.7 : 1
+                hurt(Z_DMG[z.kind], z.kind >= Z_TANK ? 3 : 5)
+                if (z.kind >= Z_TANK) {              // heavy hits shove you back
+                    const d = Math.sqrt(d2) + 0.01
+                    const nx2 = px + dx / d * 10
+                    const ny2 = py + dy / d * 10
+                    if (freeAt(nx2, ny2, 3)) { px = nx2; py = ny2 }
                 }
+                if (dead) return
             }
         }
         // separation so the horde spreads out
@@ -3089,14 +3760,30 @@ namespace Zombie {
                 const dx = b.x - a.x
                 const dy = b.y - a.y
                 const d2 = dx * dx + dy * dy
-                if (d2 < 36 && d2 > 0.01) {
+                const rr = Z_R[a.kind] + Z_R[b.kind]
+                if (d2 < rr * rr && d2 > 0.01) {
                     const d = Math.sqrt(d2)
-                    const push = (6 - d) * 0.25
+                    const push = (rr - d) * 0.25
                     const ux = dx / d * push
                     const uy = dy / d * push
-                    if (freeAt(a.x - ux, a.y - uy, 3)) { a.x -= ux; a.y -= uy }
-                    if (freeAt(b.x + ux, b.y + uy, 3)) { b.x += ux; b.y += uy }
+                    if (freeAt(a.x - ux, a.y - uy, Z_R[a.kind])) { a.x -= ux; a.y -= uy }
+                    if (freeAt(b.x + ux, b.y + uy, Z_R[b.kind])) { b.x += ux; b.y += uy }
                 }
+            }
+        }
+
+        // acid
+        for (const a of acid) {
+            if (a.life <= 0) continue
+            a.life -= dt
+            a.x += a.vx * dt
+            a.y += a.vy * dt
+            if (solidPx(a.x, a.y)) { a.life = 0; burst(a.x, a.y, 3, 20, 4); continue }
+            if ((a.x - px) * (a.x - px) + (a.y - py) * (a.y - py) < 25) {
+                a.life = 0
+                burst(a.x, a.y, 4, 25, 4)
+                hurt(9, 4)
+                if (dead) return
             }
         }
 
@@ -3106,8 +3793,22 @@ namespace Zombie {
             p.life -= dt
             if (p.life <= 0) { picks.removeAt(i); continue }
             if ((p.x - px) * (p.x - px) + (p.y - py) * (p.y - py) < 49) {
-                if (p.kind == 0) reserve = Math.min(99, reserve + 12)
-                else hp = Math.min(100, hp + 30)
+                const k = p.kind
+                if (k == 0) { reserve = Math.min(120, reserve + 12); say("+12 AMMO") }
+                else if (k == 1) { hp = Math.min(100, hp + 35); say("MEDKIT") }
+                else if (k == 2) { shells = Math.min(40, shells + 6); say("+6 SHELLS") }
+                else if (k == 3) { infect = Math.max(0, infect - 50); say("ANTIDOTE: INFECTION -50") }
+                else if (k == 4) { battery = Math.min(100, battery + 60); say("FRESH BATTERY") }
+                else {
+                    crateX = -1
+                    if (!hasSG) { hasSG = true; sgMag = 6; shells += 12; weapon = 1; say("SHOTGUN! HOLD B TO SWAP") }
+                    else {
+                        reserve = Math.min(120, reserve + 24); shells = Math.min(40, shells + 8)
+                        hp = Math.min(100, hp + 20); battery = 100; infect = Math.max(0, infect - 20)
+                        say("SUPPLIES: AMMO, MEDS, BATTERY")
+                    }
+                    score += 50
+                }
                 picks.removeAt(i)
                 music.baDing.play()
             }
@@ -3125,7 +3826,7 @@ namespace Zombie {
         if (tracerT > 0) tracerT -= dt
         if (flashT > 0) flashT -= dt
         if (hurtT > 0) hurtT -= dt
-        flicker = Math.random() < 0.02 ? 0.75 : Math.min(1, flicker + dt * 2)
+        flicker = Math.random() < (battery < 20 ? 0.08 : 0.02) ? 0.75 : Math.min(1, flicker + dt * 2)
 
         // heartbeat when something is close
         beatT -= dt
@@ -3141,25 +3842,57 @@ namespace Zombie {
     }
 
     // light level 0 bright .. 3 black at a world point
+    let invFl = 1
+    let lBoost = 1
     function lightAt(wx: number, wy: number): number {
+        // flares (supply crate, helicopter pad) light their surroundings
+        if (crateX >= 0) {
+            const cx = wx - crateX
+            const cy = wy - crateY
+            const c2 = cx * cx + cy * cy
+            if (c2 < 18 * 18) return c2 < 10 * 10 ? 0 : 1
+        }
+        if (extractT >= 0) {
+            const cx = wx - lzX
+            const cy = wy - lzY
+            if (cx * cx + cy * cy < 22 * 22) return 0
+        }
         const dx = wx - px
         const dy = wy - py
-        const d2 = (dx * dx + dy * dy) / (flicker * flicker)
-        const boost = flashT > 0 ? 1.8 : 1
-        if (d2 < 14 * 14 * boost) return 0
+        const d2 = (dx * dx + dy * dy) * invFl
+        const boost = lBoost
+        if (d2 < 18 * 18 * boost) return 0
         const dot = dx * fxDir + dy * fyDir
-        if (dot > 0 && dot * dot > d2 * 0.7 * flicker) {
-            if (d2 < 44 * 44 * boost) return 0
-            if (d2 < 66 * 66 * boost) return 1
-            if (d2 < 86 * 86 * boost) return 2
+        const beam = battery > 0 ? 0.45 + battery / 180 : 0
+        if (beam > 0 && dot > 0 && dot * dot > d2 * 0.7 * flicker) {
+            const b2 = beam * beam * boost
+            if (d2 < 48 * 48 * b2) return 0
+            if (d2 < 70 * 70 * b2) return 1
+            if (d2 < 92 * 92 * b2) return 2
             return 3
         }
-        if (d2 < 24 * 24 * boost) return 1
-        if (d2 < 34 * 34 * boost) return 2
+        if (d2 < 28 * 28 * boost) return 1
+        if (d2 < 40 * 40 * boost) return 2
         return 3
     }
 
+    // arrow at the screen edge pointing at an off-screen objective
+    function pointer(t: Image, wx: number, wy: number, c: number) {
+        const sx = wx - camX
+        const sy = wy - camY
+        if (sx >= 0 && sy >= 0 && sx < VW && sy < VH) return
+        const dx = sx - 80
+        const dy = sy - 55
+        const k = Math.min(70 / Math.max(1, Math.abs(dx)), 46 / Math.max(1, Math.abs(dy)))
+        const ax = Math.floor(80 + dx * k)
+        const ay = Math.floor(55 + dy * k)
+        if (Math.floor(control.millis() / 200) % 2 == 0) t.fillCircle(ax, ay, 3, c)
+        t.fillCircle(ax, ay, 1, 1)
+    }
+
     function render(t: Image) {
+        invFl = 1 / (flicker * flicker)
+        lBoost = flashT > 0 ? 1.8 : 1
         const tx0 = camX >> 3
         const ty0 = camY >> 3
         const ox = camX & 7
@@ -3175,2281 +3908,1544 @@ namespace Zombie {
                 t.drawImage(tileImg[map[wy * MW + wx] * 3 + l], tx * TS - ox, ty * TS - oy)
             }
         }
+        // blood on the ground
+        const nd = Math.min(decN, 24)
+        for (let i = 0; i < nd; i++) {
+            if (lightAt(decX[i] + 2, decY[i] + 2) >= 2) continue
+            t.drawTransparentImage(splat, decX[i] - camX, decY[i] - camY)
+        }
+        // helicopter pad
+        if (extractT >= 0) {
+            const hx = lzX - camX
+            const hy = lzY - camY
+            t.drawCircle(hx, hy, 10, 4)
+            t.fillRect(hx - 4, hy - 5, 2, 10, 1); t.fillRect(hx + 2, hy - 5, 2, 10, 1); t.fillRect(hx - 2, hy - 1, 4, 2, 1)
+            const r = Math.floor(control.millis() / 60) % 4
+            t.drawLine(hx - 12 + r * 2, hy - 12, hx + 12 - r * 2, hy - 12, 8)
+        }
         // pickups
         for (const p of picks) {
             if (p.life < 3 && Math.floor(p.life * 8) % 2 == 0) continue
-            if (lightAt(p.x, p.y) == 3) continue
-            t.drawTransparentImage(p.kind == 0 ? ammoImg : medImg, Math.floor(p.x - camX) - 2, Math.floor(p.y - camY) - 2)
+            if (p.kind != 5 && lightAt(p.x, p.y) == 3) continue
+            const im = pickImg[p.kind]
+            t.drawTransparentImage(im, Math.floor(p.x - camX) - (im.width >> 1), Math.floor(p.y - camY) - (im.height >> 1))
+            if (p.kind == 5 && Math.random() < 0.6) t.setPixel(Math.floor(p.x - camX) + randint(-4, 4), Math.floor(p.y - camY) - randint(4, 8), 2)
         }
-        // zombies (red eyes glow in the dark)
+        // zombies (eyes glow in the dark)
         for (const z of zeds) {
-            const sx = Math.floor(z.x - camX) - 4
-            const sy = Math.floor(z.y - camY) - 4
-            if (sx < -8 || sy < -8 || sx > VW || sy > VH) continue
+            const im0 = zImg[z.kind][0]
+            const hw = im0.width >> 1
+            const sx = Math.floor(z.x - camX) - hw
+            const sy = Math.floor(z.y - camY) - hw
+            if (sx < -16 || sy < -16 || sx > VW || sy > VH) continue
             const l = lightAt(z.x, z.y)
             if (l == 3) {
-                if (Math.floor(z.anim * 3) % 4 != 0) { t.setPixel(sx + 2, sy + 1, 2); t.setPixel(sx + 4, sy + 1, 2) }
+                if (z.kind != Z_CRAWL || Math.floor(z.anim * 2) % 3 == 0)
+                    if (Math.floor(z.anim * 3) % 4 != 0) { t.setPixel(sx + hw - 2, sy + 2, 2); t.setPixel(sx + hw, sy + 2, 2) }
                 continue
             }
-            const frame = z.runner ? 2 : (Math.floor(z.anim * 4) % 2)
-            if (z.hitT > 0) t.drawTransparentImage(zedImg[frame * 3], sx, sy)
-            else t.drawTransparentImage(zedImg[frame * 3 + l], sx, sy)
-            if (z.hitT > 0) t.setPixel(sx + 3, sy + 3, 2)
+            const frame = Math.floor(z.anim * (z.kind == Z_RUN ? 7 : 4)) % 2
+            const im = zImg[z.kind][frame * 3 + (z.hitT > 0 ? 0 : l)]
+            t.drawTransparentImage(im, sx, sy)
+            if (z.hitT > 0) t.fillRect(sx + hw - 1, sy + hw - 1, 2, 2, 1)
+            if (z.kind == Z_BOSS) {
+                t.fillRect(sx, sy - 4, 16, 2, 3)
+                t.fillRect(sx, sy - 4, Math.floor(16 * z.hp / (50 + wave * 5)), 2, 2)
+            }
         }
+        // acid
+        for (const a of acid) if (a.life > 0) t.fillCircle(Math.floor(a.x - camX), Math.floor(a.y - camY), 2, 4)
         // blood / sparks
-        for (const f of fx) if (f.life > 0) t.setPixel(Math.floor(f.x - camX), Math.floor(f.y - camY), f.life > 0.3 ? 2 : 3)
-        // tracer + muzzle flash
+        for (const f of fx) if (f.life > 0) t.setPixel(Math.floor(f.x - camX), Math.floor(f.y - camY), f.life > 0.3 ? f.c : 3)
+        // tracers + muzzle flash
+        const gx = Math.floor(px - camX + fxDir * 5)
+        const gy = Math.floor(py - camY + fyDir * 5)
         if (tracerT > 0) {
-            t.drawLine(Math.floor(px - camX + fxDir * 5), Math.floor(py - camY + fyDir * 5), Math.floor(tx2 - camX), Math.floor(ty2 - camY), 4)
-            t.fillCircle(Math.floor(px - camX + fxDir * 6), Math.floor(py - camY + fyDir * 6), 2, 4)
+            for (let k = 0; k < trN; k++) t.drawLine(gx, gy, Math.floor(trX[k] - camX), Math.floor(trY[k] - camY), 4)
+            t.fillCircle(gx, gy, 2, 4)
+            t.setPixel(gx, gy, 1)
         }
-        // player
+        // player + gun barrel pointing where you face
         let pi = 2
         if (Math.abs(fxDir) > Math.abs(fyDir)) pi = fxDir < 0 ? 1 : 3
         else pi = fyDir < 0 ? 0 : 2
         const bob = Math.floor(walkT * 8) % 2
-        if (!(hurtT > 0 && Math.floor(hurtT * 30) % 2 == 0)) t.drawTransparentImage(plImg[pi], Math.floor(px - camX) - 4, Math.floor(py - camY) - 4 - bob)
+        const sx = Math.floor(px - camX)
+        const sy = Math.floor(py - camY)
+        if (!(hurtT > 0 && Math.floor(hurtT * 30) % 2 == 0)) {
+            if (pi == 0) t.drawLine(sx + 2, sy, sx + 2 + Math.floor(fxDir * 5), sy + Math.floor(fyDir * 5), weapon == 1 ? 11 : 10)
+            t.drawTransparentImage(plImg[pi], sx - 5, sy - 5 - bob)
+            if (pi != 0) t.drawLine(sx + Math.floor(fxDir * 2), sy + 1, sx + Math.floor(fxDir * 6), sy + 1 + Math.floor(fyDir * 6), weapon == 1 ? 11 : 10)
+        }
 
-        // HUD
-        t.fillRect(0, VH, VW, 8, 14)
-        t.fillRect(2, VH + 2, 40, 4, 3)
-        t.fillRect(2, VH + 2, Math.floor(40 * hp / 100), 4, hp > 30 ? 2 : (Math.floor(control.millis() / 150) % 2 == 0 ? 2 : 1))
-        const ammoS = reloadT > 0 ? "RELOAD" : (mag + "/" + reserve)
-        t.print(ammoS, 46, VH + 2, mag == 0 ? 2 : 4, image.font5)
-        t.print("W" + wave, 96, VH + 2, 1, image.font5)
-        t.print("K" + kills, 124, VH + 2, 8, image.font5)
+        // objective pointers
+        if (crateX >= 0) pointer(t, crateX, crateY, 2)
+        if (extractT >= 0) pointer(t, lzX, lzY, 4)
+
+        // HUD (10 px bar)
+        t.fillRect(0, VH, VW, 10, 15)
+        t.fillRect(0, VH, VW, 1, 9)
+        t.print("HP", 1, VH + 3, 2, image.font5)
+        OS.bar(t, 13, VH + 2, 30, 6, hp / 100, hp > 30 ? 2 : (Math.floor(control.millis() / 150) % 2 == 0 ? 2 : 1), 3, 9)
+        t.print("INF", 46, VH + 3, 6, image.font5)
+        OS.bar(t, 64, VH + 2, 22, 6, infect / 100, infect > 70 ? 4 : 6, 14, 9)
+        // battery icon
+        t.drawRect(89, VH + 2, 10, 6, 8)
+        t.fillRect(99, VH + 4, 1, 2, 8)
+        const bw = Math.ceil(8 * battery / 100)
+        if (bw > 0) t.fillRect(90, VH + 3, bw, 4, battery < 20 ? 2 : 4)
+        const ammoS = reloadT > 0 ? "RELOAD" : ((weapon == 1 ? "S" : "P") + curMag() + "/" + curRes())
+        t.print(ammoS, 103, VH + 3, curMag() == 0 ? 2 : 4, image.font5)
+        t.print("N" + wave, 146, VH + 3, 1, image.font5)
 
         if (hurtT > 0) { t.drawRect(0, 0, VW, VH, 2); t.drawRect(1, 1, VW - 2, VH - 2, 3) }
         if (bannerT > 0) {
-            OS.center(t, "WAVE " + wave, 40, Math.floor(bannerT * 6) % 2 == 0 ? 2 : 1, image.font8)
-            OS.center(t, "SURVIVE", 52, 8, image.font5)
+            t.fillRect(40, 34, 80, 26, 15)
+            t.drawRect(40, 34, 80, 26, 3)
+            OS.center(t, "NIGHT " + wave + "/" + NIGHTS, 38, Math.floor(bannerT * 6) % 2 == 0 ? 2 : 1, image.font8)
+            OS.center(t, "SURVIVE", 50, 8, image.font5)
+        }
+        if (extractT >= 0) {
+            const s = "CHOPPER " + Math.ceil(extractT) + "S"
+            t.fillRect(50, 2, 60, 9, 15)
+            OS.center(t, s, 4, extractT < 10 ? 2 : 4, image.font5)
         }
         if (wave == 0 && breakT > 0) OS.center(t, "THEY ARE COMING...", 40, 8, image.font5)
-        if (mag == 0 && reserve == 0 && !dead) OS.center(t, "NO AMMO - A TO BASH", 4, 2, image.font5)
-        else if (mag == 0 && reloadT <= 0 && !dead) OS.center(t, "B: RELOAD", 4, 4, image.font5)
-        if (dead && deadT > 0.8) OS.endCard(t, "YOU DIED", score, best, isNew, 15, 1, 2)
+        if (msgT > 0 && !dead) OS.center(t, msg, 14, Math.floor(msgT * 4) % 2 == 0 ? 4 : 1, image.font5)
+        if (curMag() == 0 && curRes() == 0 && !dead && mag + reserve == 0) OS.center(t, "NO AMMO - A TO BASH", 4, 2, image.font5)
+        else if (curMag() == 0 && reloadT <= 0 && !dead) OS.center(t, "TAP B: RELOAD", 4, 4, image.font5)
+        if ((dead || won) && deadT > 0.8) {
+            OS.endCard(t, won ? "RESCUED!" : deathMsg, score, best, isNew, 15, 1, won ? 4 : 2)
+            OS.center(t, "NIGHT " + wave + "  KILLS " + kills, 96, 1, image.font5)
+        }
     }
 
     export function start() {
-        image.setPalette(PAL)
+        OS.palette(PAL)
+        OS.noCombo()
         scene.setBackgroundColor(15)
         buildAssets()
-        reset()
+        reset(OS.loadState())
+        OS.onSave(function () {
+            if (!waveSnap || waveSnap.length == 0) { OS.saveLabel = "NIGHT 1"; return snapNow() }
+            OS.saveLabel = "NIGHT " + waveSnap[0]
+            return waveSnap
+        })
         controller.B.onEvent(ControllerButtonEvent.Pressed, function () {
-            if (dead) { if (deadT > 1) OS.toMenu(); return }
-            if (reloadT <= 0 && mag < 12 && reserve > 0) { reloadT = 1.1; OS.blip(300, 40) }
+            if ((dead || won) && deadT > 1) OS.toMenu()
         })
         controller.A.onEvent(ControllerButtonEvent.Pressed, function () {
-            if (dead && deadT > 1) reset()
+            if ((dead || won) && deadT > 1) { reset(won ? null : waveSnap.length > 0 ? waveSnap : null) }
         })
         last = control.millis()
         game.onUpdate(update)
         scene.createRenderable(0, function (t: Image, c: scene.Camera) { render(t) })
     }
 
-    // menu icon (drawn in the default palette; only the menu uses it)
+    // menu icon (default palette)
     export function icon(): Image {
         const m = image.create(24, 24)
         m.fill(15)
-        m.fillCircle(12, 11, 8, 7)
+        m.fillCircle(19, 4, 3, 1)
+        m.fillCircle(20, 3, 2, 15)
+        m.fillCircle(12, 12, 8, 7)
         m.fillRect(6, 7, 12, 2, 6)
         m.fillRect(7, 10, 3, 3, 15); m.fillRect(14, 10, 3, 3, 15)
         m.setPixel(8, 11, 2); m.setPixel(15, 11, 2)
         m.fillRect(8, 15, 8, 3, 15)
         m.setPixel(9, 15, 1); m.setPixel(12, 16, 1); m.setPixel(14, 15, 1)
-        m.fillRect(9, 19, 6, 5, 6)
-        m.setPixel(17, 13, 2); m.setPixel(18, 14, 2)
+        m.fillRect(9, 20, 6, 4, 6)
+        m.setPixel(17, 14, 2); m.setPixel(18, 15, 2); m.setPixel(18, 17, 2)
         return m
     }
 
-    OS.register(2, "DEAD NIGHT", "Zombie survival", "HORROR", start, icon)
+    OS.register(2, "DEAD NIGHT", "Zombie survival horror", "HORROR", start, icon,
+        "D-PAD=MOVE / AIM;A=SHOOT;TAP B=RELOAD;HOLD B=SWAP GUN;NO AMMO=A BASHES;GOAL=SURVIVE 10;INFECTED=BITES ADD %;ANTIDOTE=INFECTION-50;BATTERY=LIGHT DRAINS;FLARE=SUPPLY CRATE;NIGHT 10=REACH CHOPPER")
 }
 
 // ============================================================
-//  GAME 4: MAZE MUNCH - maze chase
-//   D-pad steer Munch (turns are buffered, so press early),
-//   eat every pellet, grab an energy core to turn the bugs blue
-//   and eat them for 200/400/800/1600.
+//  GAME 9: IRON STORM - run-and-gun commando
+//   Left/Right run, B jump (Down+B drops through bridges)
+//   A shoot (hold to keep firing), aim with the D-pad:
+//   Up = up, Up+side = diagonal, Down = go prone (diagonal down in the air)
+//   Shoot the flying pods for weapons: M machine gun, S spread shot,
+//   L laser (pierces). Every stage has its own time of day.
+//   One hit costs a life. Destroy the fortress core to clear the stage.
 //
-//  Four bugs with distinct brains: BRUTE hunts you directly,
-//  SNEAK aims ahead of you, FLANK pincers with Brute, SHY hunts
-//  only from a distance. Scatter/chase waves, tunnels slow bugs.
-//
-//  Tech: walls and pellets pre-rendered once; eating a pellet clears
-//  4 pixels instead of redrawing the maze. Tile-step movement with
-//  exact sub-tile progress so speed is frame-rate independent.
+//  Tech: fixed pools for bullets/enemies/explosions (no allocation in
+//  play), enemies sleep until the camera reaches them, one-way bridges
+//  are a tile flag, the camera only scrolls forward so the level never
+//  needs to be re-simulated behind you.
 // ============================================================
-namespace Maze {
-    const MAP = [
-        "#####################",
-        "#.........#.........#",
-        "#o##.###..#..###.##o#",
-        "#...................#",
-        "#.##.#.#######.#.##.#",
-        "#....#....#....#....#",
-        "#####.###.#.###.#####",
-        "#####.#.......#.#####",
-        "#####.#.##-##.#.#####",
-        "     ...#GGG#...     ",
-        "#####.#.#####.#.#####",
-        "#####.#.......#.#####",
-        "#####.#.#####.#.#####",
-        "#.........#.........#",
-        "#o.#.....###.....#.o#",
-        "#....#.#.....#.#....#",
-        "#.###...#.#.#...###.#",
-        "#...................#",
-        "#####################"
-    ]
-    const MW = 21
-    const MH = 19
-    const CS = 6
-    const OX = 1
-    const OY = 3
-    const DX = [0, -1, 0, 1]     // up, left, down, right (classic tie order)
-    const DY = [-1, 0, 1, 0]
-    const TUNNEL_ROW = 9
+namespace Iron {
+    const PAL = hex`000000ffffffe83838902020ffe040ff9028e8b0883878e858a8482c68308a60385a3c209098a05058607848a0101018`
+    // 1 white | 2 red | 3 dark red | 4 yellow | 5 orange | 6 skin | 7 blue | 8 jungle | 9 dark green
+    // 10 brown | 11 dark brown | 12 metal | 13 dark metal | 14 dusk | 15 black
+    const TS = 8
+    const LH = 15
+    const T_GRASS = 1
+    const T_ROCK = 2
+    const T_BRIDGE = 3          // one-way: stand on it, jump up through it
+    const T_METAL = 4
+    const GRAV = 900
+    const E_RUNNER = 0
+    const E_RIFLE = 1
+    const E_TURRET = 2
+    const E_POD = 3
+    const E_PICK = 4
+    const E_CORE = 5
+    const E_GUN = 6
+    const NB = 16               // player bullets
+    const NEB = 24              // enemy bullets
+    const NX = 16               // explosions
 
-    // cell kinds
-    const K_OPEN = 0
-    const K_WALL = 1
-    const K_GATE = 2
-    const K_HOUSE = 3
-    // bug states
-    const ST_HOUSE = 0
-    const ST_LEAVE = 1
-    const ST_ACTIVE = 2
-    const ST_EATEN = 3
-
-    class Actor {
-        tx: number
-        ty: number
-        dir: number
-        prog: number
-        st: number
-        fright: boolean
-        releaseT: number
-        col: number
-        id: number
-        constructor(id: number) {
-            this.id = id; this.tx = 0; this.ty = 0; this.dir = 1; this.prog = 0
-            this.st = ST_ACTIVE; this.fright = false; this.releaseT = 0; this.col = 2
+    class En {
+        kind: number; x: number; y: number; vx: number; vy: number; hp: number; t: number; cd: number
+        alive: boolean; awake: boolean; face: number; flash: number; sub: number
+        constructor(kind: number, x: number, y: number) {
+            this.kind = kind; this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.t = 0
+            this.cd = 1 + Math.random(); this.alive = true; this.awake = false; this.face = -1; this.flash = 0; this.sub = 0
+            this.hp = kind == E_TURRET ? 6 : (kind == E_CORE ? 30 : (kind == E_GUN ? 8 : 1))
         }
     }
 
-    let kind: Buffer = null
-    let dots: Buffer = null
-    let wallsImg: Image = null
-    let wallsWhite: Image = null
-    let dotsImg: Image = null
-    let munchImg: Image[] = []      // dir*3 + mouth
-    let bugImg: Image[] = []        // id*2 + frame
-    let scaredImg: Image[] = []     // 0,1 blue  2,3 white
-    let lifeImg: Image = null
-    let gemImg: Image = null
+    let LW = 0
+    let tiles: Buffer = null
+    let tileImg: Image[] = []
+    let farImg: Image = null
+    let midImg: Image = null
+    let pR: Image[] = []          // player: stand, run1, run2, run3 (facing right)
+    let pL: Image[] = []
+    let proneR: Image = null
+    let proneL: Image = null
+    let ball: Image[] = []
+    let e1R: Image[] = []         // runner frames
+    let e1L: Image[] = []
+    let e2R: Image = null         // rifleman
+    let e2L: Image = null
+    let turretImg: Image = null
+    let podImg: Image[] = []
+    let capImg: Image = null
+    let coreImg: Image = null
+    let medal: Image = null
+    let ens: En[] = []
+    let clock: OS.Clock = null
+    // bullet pools (struct of arrays: no objects created while playing)
+    const bx: number[] = []
+    const by: number[] = []
+    const bvx: number[] = []
+    const bvy: number[] = []
+    const bl: number[] = []
+    const bk: number[] = []          // 0 normal, 1 laser (pierces)
+    const ex: number[] = []
+    const ey: number[] = []
+    const evx: number[] = []
+    const evy: number[] = []
+    const el: number[] = []
+    const xx: number[] = []
+    const xy: number[] = []
+    const xt: number[] = []
+    const xr: number[] = []
 
-    let pl: Actor = null
-    let bugs: Actor[] = []
-    let want = -1
-    let score = 0
-    let best = 0
+    // player
+    let px = 0
+    let py = 0
+    let vx = 0
+    let vy = 0
+    let face = 1
+    let onGround = false
+    let prone = false
+    let aimX = 1
+    let aimY = 0
+    let weapon = 0              // 0 rifle, 1 machine gun, 2 spread
+    let fireCd = 0
+    let inv = 0
+    let dead = false
+    let deadT = 0
+    let runT = 0
+    let spin = 0
+    let dropT = 0
+    let muzzleT = 0
+    let waveT = 0
+    // game
+    let camX = 0
+    let stage = 1
     let lives = 3
-    let level = 1
-    let dotsLeft = 0
-    let dotsTotal = 0
-    let modeIdx = 0
-    let modeT = 0
-    let frightT = 0
-    let combo = 0
-    let freezeT = 0
-    let popX = 0
-    let popY = 0
-    let popS = ""
-    let state = 0            // 0 ready, 1 play, 2 dying, 3 level clear, 4 game over
-    let stateT = 0
-    let mouthT = 0
-    let gemT = 0
-    let gemsGiven = 0
-    let extraGiven = false
+    let score = 0
+    let nextLife = 20000
+    let spawnT = 2
+    let podT = 6
+    let bossX = 0
+    let clearT = 0
+    let over = false
+    let best = 0
     let isNew = false
-    let animT = 0
-    let last = 0
-    const MODES = hex`07001400070014000500140005000f27`   // scatter, chase, ...
+    let seed = 1
+    let stageScore = 0
 
-    // ---------- assets ----------
-    function buildAssets() {
-        // Munch: a teal round robot with a visor eye and a chomping jaw slot
-        for (let d = 0; d < 4; d++)
-            for (let m = 0; m < 3; m++) {
-                const im = image.create(7, 7)
-                im.fillRect(1, 0, 5, 7, 6)
-                im.fillRect(0, 1, 7, 5, 6)
-                im.setPixel(1, 1, 9); im.setPixel(2, 1, 9)
-                // eye looks the travel direction
-                const ex = 3 + DX[d]
-                const ey = 2 + DY[d]
-                im.setPixel(ex, ey, 1)
-                // jaw: a dark slot that opens toward the travel direction
-                const open = m          // 0 closed, 1 half, 2 open
-                if (open > 0) {
-                    for (let k = 0; k <= open; k++) {
-                        const cx = 3 + DX[d] * (3 - k)
-                        const cy = 3 + DY[d] * (3 - k)
-                        if (DX[d] != 0) { im.setPixel(cx, 4, 15); if (open == 2) im.setPixel(cx, 5, 15) }
-                        else { im.setPixel(2, cy, 15); if (open == 2) im.setPixel(4, cy, 15) }
-                    }
-                }
-                munchImg.push(im)
-            }
-        // bugs: beetle body with two leg frames
-        const cols = [2, 3, 9, 4]
-        for (let i = 0; i < 4; i++)
-            for (let f = 0; f < 2; f++) {
-                const im = image.create(7, 7)
-                im.fillRect(1, 1, 5, 5, cols[i])
-                im.fillRect(2, 0, 3, 1, cols[i])
-                im.setPixel(3, 1, 15)                 // shell seam
-                im.setPixel(3, 4, 15); im.setPixel(3, 5, 15)
-                if (f == 0) { im.setPixel(0, 2, 15); im.setPixel(6, 4, 15); im.setPixel(0, 5, 15); im.setPixel(6, 6, 15) }
-                else { im.setPixel(0, 4, 15); im.setPixel(6, 2, 15); im.setPixel(0, 6, 15); im.setPixel(6, 5, 15) }
-                bugImg.push(im)
-            }
-        for (let c = 0; c < 2; c++)
-            for (let f = 0; f < 2; f++) {
-                const body = c == 0 ? 8 : 1
-                const face = c == 0 ? 1 : 2
-                const im = image.create(7, 7)
-                im.fillRect(1, 1, 5, 5, body)
-                im.fillRect(2, 0, 3, 1, body)
-                im.setPixel(2, 2, face); im.setPixel(4, 2, face)
-                im.setPixel(1, 4 + f, face); im.setPixel(3, 4 + (1 - f), face); im.setPixel(5, 4 + f, face)
-                scaredImg.push(im)
-            }
-        lifeImg = munchImg[3 * 3 + 2]
-        gemImg = OS.pic(["..5..", ".545.", "54145", ".545.", "..5.."])
-
-        kind = Buffer.create(MW * MH)
-        dots = Buffer.create(MW * MH)
-        for (let y = 0; y < MH; y++)
-            for (let x = 0; x < MW; x++) {
-                const ch = MAP[y].charAt(x)
-                kind[y * MW + x] = ch == "#" ? K_WALL : (ch == "-" ? K_GATE : (ch == "G" ? K_HOUSE : K_OPEN))
-            }
-        wallsImg = renderWalls(9, 8)
-        wallsWhite = renderWalls(1, 1)
-        dotsImg = image.create(MW * CS, MH * CS)
+    function rnd(): number {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff
+        return (seed >> 8) / 8388608
     }
+    function rint(a: number, b: number): number { return a + Math.floor(rnd() * (b - a + 1)) }
 
-    function isWall(x: number, y: number): boolean {
-        if (x < 0 || x >= MW) return y != TUNNEL_ROW
-        if (y < 0 || y >= MH) return true
-        return kind[y * MW + x] == K_WALL
-    }
-
-    // classic look: black wall interiors, outlined only where they face a corridor
-    function renderWalls(edgeC: number, innerC: number): Image {
-        const im = image.create(MW * CS, MH * CS)
-        for (let y = 0; y < MH; y++)
-            for (let x = 0; x < MW; x++) {
-                const k = kind[y * MW + x]
-                const px = x * CS
-                const py = y * CS
-                if (k == K_GATE) { im.fillRect(px, py + 2, CS, 2, 3); continue }
-                if (k != K_WALL) continue
-                if (!isWall(x, y - 1)) { im.fillRect(px, py, CS, 1, edgeC); im.fillRect(px, py + 1, CS, 1, innerC) }
-                if (!isWall(x, y + 1)) { im.fillRect(px, py + CS - 1, CS, 1, edgeC); im.fillRect(px, py + CS - 2, CS, 1, innerC) }
-                if (!isWall(x - 1, y)) { im.fillRect(px, py, 1, CS, edgeC); im.fillRect(px + 1, py, 1, CS, innerC) }
-                if (!isWall(x + 1, y)) { im.fillRect(px + CS - 1, py, 1, CS, edgeC); im.fillRect(px + CS - 2, py, 1, CS, innerC) }
-            }
+    // ---------- art ----------
+    // soldier template: f hair, 6 face/arms, 2 bandana, 8 torso, 7 pants, b boots
+    const UPPER = [
+        "...fff....",
+        "..ff666...",
+        "..222266..",
+        "...6666...",
+        "...666....",
+        "..8888....",
+        ".888886...",
+        ".68.886...",
+        ".6..888...",
+        "....777..."]
+    function soldier(legs: string[], map: Buffer): Image {
+        const im = OS.pic(UPPER.concat(legs))
+        im.mapRect(0, 0, im.width, im.height, map)
         return im
     }
-
-    function refillDots() {
-        dotsImg.fill(0)
-        dotsLeft = 0
-        for (let y = 0; y < MH; y++)
-            for (let x = 0; x < MW; x++) {
-                const ch = MAP[y].charAt(x)
-                const i = y * MW + x
-                dots[i] = ch == "." ? 1 : (ch == "o" ? 2 : 0)
-                if (dots[i] == 1) dotsImg.fillRect(x * CS + 2, y * CS + 2, 2, 2, 13)
-                if (dots[i]) dotsLeft++
-            }
-        dotsTotal = dotsLeft
-        gemsGiven = 0
+    function cmap(torso: number, pants: number, band: number): Buffer {
+        const m = control.createBuffer(16)
+        for (let i = 0; i < 16; i++) m[i] = i
+        m[8] = torso; m[7] = pants; m[2] = band
+        return m
     }
 
-    // ---------- rules ----------
-    function passable(a: Actor, x: number, y: number, isPlayer: boolean): boolean {
-        if (x < 0 || x >= MW) return y == TUNNEL_ROW
-        if (y < 0 || y >= MH) return false
-        const k = kind[y * MW + x]
-        if (k == K_WALL) return false
-        if (k == K_GATE) return !isPlayer && (a.st == ST_LEAVE || a.st == ST_EATEN)
-        if (k == K_HOUSE) return !isPlayer && a.st != ST_ACTIVE
-        return true
-    }
-
-    function wrapX(a: Actor) {
-        if (a.tx < -1) a.tx = MW
-        else if (a.tx > MW) a.tx = -1
-    }
-
-    function reverse(a: Actor) {
-        if (a.dir < 0) return
-        if (a.prog > 0) {
-            a.tx += DX[a.dir]
-            a.ty += DY[a.dir]
-            a.prog = CS - a.prog
+    function buildArt() {
+        tileImg = [null,
+            OS.pic(["88988898", "89898989", "a9aa8a9a", "aaaaaaaa", "abaaaaba", "aaaaaaaa", "aaabaaaa", "aaaaaaba"]),
+            OS.pic(["aaaaaaaa", "abaaaaba", "aaaabaaa", "abaaaaaa", "aaaaaaaa", "baaaabab", "aaaaaaaa", "aabaaaaa"]),
+            OS.pic(["cccccccc", "1c1c1c1c", "dcdddcdd", "d..d..d.", "d..d..d.", "........", "........", "........"]),
+            OS.pic(["cccccccc", "c1dddddd", "cdcccccd", "cdc12ccd", "cdcddccd", "cdcccccd", "cddddddd", "dddddddd"])
+        ]
+        // far mountains and a closer jungle layer (palms)
+        farImg = image.create(160, 50)
+        for (let i = 0; i < 160; i++) {
+            const a = i * 6.2832 / 160
+            const h = Math.floor(28 + 8 * Math.sin(a * 3) + 6 * Math.sin(a * 7 + 1) + 3 * Math.sin(a * 13))
+            farImg.fillRect(i, 50 - h, 1, h, 13)
+            farImg.setPixel(i, 50 - h, 12)
         }
-        a.dir = (a.dir + 2) % 4
-    }
-
-    function targetFor(g: Actor): number[] {
-        if (g.st == ST_LEAVE) return [10, 7]
-        if (g.st == ST_EATEN) return [10, 9]
-        const scatter = modeIdx % 2 == 0
-        const corners = [[19, -2], [1, -2], [20, 20], [0, 20]]
-        if (scatter) return corners[g.id]
-        const pd = pl.dir < 0 ? 1 : pl.dir
-        if (g.id == 0) return [pl.tx, pl.ty]
-        if (g.id == 1) return [pl.tx + DX[pd] * 4, pl.ty + DY[pd] * 4]
-        if (g.id == 2) {
-            const ax = pl.tx + DX[pd] * 2
-            const ay = pl.ty + DY[pd] * 2
-            return [ax * 2 - bugs[0].tx, ay * 2 - bugs[0].ty]
+        midImg = image.create(160, 44)
+        for (let i = 0; i < 160; i++) {
+            const h = Math.floor(10 + 4 * Math.sin(i * 0.21) + 3 * Math.sin(i * 0.57 + 2))
+            midImg.fillRect(i, 44 - h, 1, h, 9)
         }
-        const dx = pl.tx - g.tx
-        const dy = pl.ty - g.ty
-        return dx * dx + dy * dy > 64 ? [pl.tx, pl.ty] : corners[3]
+        for (let k = 0; k < 6; k++) {
+            const x = 12 + k * 27
+            const top = 6 + (k * 7) % 9
+            midImg.drawLine(x, 44, x + 2, top, 11)
+            midImg.drawLine(x + 1, 44, x + 3, top, 11)
+            for (let f = 0; f < 5; f++) {
+                const a = -2.6 + f * 1.05
+                midImg.drawLine(x + 3, top, x + 3 + Math.floor(Math.cos(a) * 9), top + Math.floor(Math.sin(a) * 5) + 3, 8)
+                midImg.drawLine(x + 3, top + 1, x + 3 + Math.floor(Math.cos(a) * 8), top + Math.floor(Math.sin(a) * 5) + 4, 9)
+            }
+        }
+        const pm = cmap(6, 7, 2)
+        const legStand = ["...7777...", "...77.77..", "...77..77.", "...77..77.", "...bb..bb.", "..bbb..bbb"]
+        const legRun1 = ["...7777...", "..777.77..", ".77....77.", "77.....77.", "bb.....bb.", "b.......bb"]
+        const legRun2 = ["...7777...", "...7777...", "...777....", "...77.7...", "...bb.b...", "..bbb.bb.."]
+        const legRun3 = ["...7777...", "...77777..", "..77...77.", "..77....7b", ".bb.....bb", ".bb......."]
+        pR = [soldier(legStand, pm), soldier(legRun1, pm), soldier(legRun2, pm), soldier(legRun3, pm)]
+        pL = []
+        for (const im of pR) pL.push(OS.flipped(im))
+        proneR = OS.pic([
+            "...........fff..",
+            "bbb777788866266.",
+            "bbb777788866222."])
+        proneL = OS.flipped(proneR)
+        const b0 = OS.pic([
+            "...bbb....",
+            "..b777f...",
+            ".b77f666..",
+            ".778866...",
+            "b78888866.",
+            "b7888886..",
+            ".7888866..",
+            "..2286....",
+            "...666....",
+            ".........."])
+        ball = [b0, OS.flipped(b0)]
+        const b2 = b0.clone(); b2.flipX(); b2.flipY(); ball.push(b2)
+        const b3 = b0.clone(); b3.flipY(); ball.push(b3)
+        const rm = cmap(13, 12, 13)
+        e1R = [soldier(legRun1, rm), soldier(legRun3, rm)]
+        e1L = [OS.flipped(e1R[0]), OS.flipped(e1R[1])]
+        e2R = soldier(legStand, cmap(10, 11, 3))
+        e2L = OS.flipped(e2R)
+        turretImg = OS.pic([
+            "...dddddddd...",
+            "..dccccccccd..",
+            ".dcc1cccc1ccd.",
+            "dcccccccccccd.",
+            "dcdddddddddcd.",
+            "dcd2d2d2d2dcd.",
+            "dcddddddddddd.",
+            "ddddddddddddd."])
+        podImg = [OS.pic([
+            "1..........1",
+            "11.cccccc.11",
+            ".1cc4cc4cc1.",
+            "..cccccccc..",
+            "...dddddd...",
+            "....d22d...."]), OS.pic([
+            "............",
+            "...cccccc...",
+            "11cc4cc4cc11",
+            "11cccccccc11",
+            "...dddddd...",
+            "....d22d...."])]
+        capImg = OS.pic([
+            "4.........4",
+            "44.22222.44",
+            ".44244424..",
+            "..4222224..",
+            "...22222...",
+            "....222...."])
+        coreImg = image.create(16, 22)
+        coreImg.fill(13)
+        coreImg.drawRect(0, 0, 16, 22, 12)
+        coreImg.fillRect(2, 2, 12, 1, 12)
+        coreImg.fillRect(2, 19, 12, 1, 15)
+        for (let k = 0; k < 4; k++) { coreImg.setPixel(2 + k * 4, 4, 1); coreImg.setPixel(2 + k * 4, 17, 1) }
+        coreImg.fillCircle(8, 11, 6, 15)
+        medal = OS.pic([".77.", "7447", ".44.", ".44.", ".1.."])
+        for (let i = 0; i < NB; i++) { bx.push(0); by.push(0); bvx.push(0); bvy.push(0); bl.push(0); bk.push(0) }
+        for (let i = 0; i < NEB; i++) { ex.push(0); ey.push(0); evx.push(0); evy.push(0); el.push(0) }
+        for (let i = 0; i < NX; i++) { xx.push(0); xy.push(0); xt.push(0); xr.push(0) }
     }
 
-    function chooseBugDir(g: Actor) {
-        let bestD = -1
-        let bestV = 1e9
-        const back = g.dir < 0 ? -1 : (g.dir + 2) % 4
-        if (g.fright && g.st == ST_ACTIVE) {
-            const start = randint(0, 3)
-            for (let k = 0; k < 4; k++) {
-                const d = (start + k) % 4
-                if (d == back) continue
-                if (passable(g, g.tx + DX[d], g.ty + DY[d], false)) { g.dir = d; return }
+    // ---------- level ----------
+    function setT(tx: number, ty: number, v: number) {
+        if (tx >= 0 && ty >= 0 && tx < LW && ty < LH) tiles[ty * LW + tx] = v
+    }
+    function getT(tx: number, ty: number): number {
+        if (tx < 0 || tx >= LW) return T_METAL
+        if (ty < 0 || ty >= LH) return 0
+        return tiles[ty * LW + tx]
+    }
+    function groundTop(tx: number): number {
+        for (let ty = 0; ty < LH; ty++) { const t = getT(tx, ty); if (t == T_GRASS || t == T_METAL || t == T_BRIDGE) return ty }
+        return LH + 2
+    }
+
+    function generate() {
+        seed = stage * 9973 + 5
+        LW = Math.min(170 + stage * 25, 280)
+        tiles = Buffer.create(LW * LH)
+        ens = []
+        let tx = 0
+        let h = 3
+        while (tx < LW - 34) {
+            let len = rint(5, 10)
+            if (tx < 12) { len = 12; h = 3 }
+            else if (rnd() < 0.16) {
+                const g = rint(2, 3)
+                const bridge = rnd() < 0.55
+                for (let k = 0; k < g; k++) if (bridge) setT(tx + k, LH - h, T_BRIDGE)
+                tx += g
+                continue
+            } else h = Math.max(2, Math.min(6, h + rint(-1, 1) * rint(1, 2)))
+            for (let k = 0; k < len; k++)
+                for (let yy = LH - h; yy < LH; yy++) setT(tx + k, yy, yy == LH - h ? T_GRASS : T_ROCK)
+            const top = LH - h
+            if (tx > 14) {
+                if (len >= 6 && rnd() < 0.45 && top - 4 > 2) {
+                    const pl = rint(3, 5)
+                    const p0 = tx + rint(0, len - pl)
+                    for (let k = 0; k < pl; k++) setT(p0 + k, top - 4, T_BRIDGE)
+                    if (rnd() < 0.6) ens.push(new En(E_RIFLE, (p0 + 1) * TS + 4, (top - 4) * TS))
+                }
+                if (rnd() < 0.18 + stage * 0.04) {
+                    const b0 = tx + rint(1, len - 3)
+                    setT(b0, top - 1, T_METAL); setT(b0 + 1, top - 1, T_METAL)
+                    setT(b0, top - 2, T_METAL); setT(b0 + 1, top - 2, T_METAL)
+                    ens.push(new En(E_TURRET, b0 * TS + 8, (top - 2) * TS))
+                } else if (rnd() < 0.4) ens.push(new En(E_RIFLE, (tx + rint(2, len - 2)) * TS + 4, top * TS))
             }
-            g.dir = back
+            tx += len
+        }
+        // fortress: flat ground, then a metal wall with guns and a core
+        for (let k = tx; k < LW; k++) for (let yy = LH - 3; yy < LH; yy++) setT(k, yy, yy == LH - 3 ? T_GRASS : T_ROCK)
+        const wall = LW - 6
+        for (let k = wall; k < LW; k++) for (let yy = 0; yy < LH - 3; yy++) setT(k, yy, T_METAL)
+        bossX = wall * TS
+        const core = new En(E_CORE, bossX - 4, (LH - 3) * TS - 22)
+        core.hp = 26 + stage * 8
+        ens.push(core)
+        ens.push(new En(E_GUN, bossX - 4, (LH - 3) * TS - 58))
+        ens.push(new En(E_GUN, bossX - 4, (LH - 3) * TS - 84))
+    }
+
+    // ---------- collision ----------
+    function solidAt(x: number, y: number): boolean {
+        const t = getT(Math.floor(x / TS), Math.floor(y / TS))
+        return t == T_GRASS || t == T_ROCK || t == T_METAL
+    }
+    // floor for something falling: solid tiles, or a bridge top when coming from above
+    function landAt(x: number, yOld: number, yNew: number): number {
+        const tx = Math.floor(x / TS)
+        for (let ty = Math.floor(yOld / TS); ty <= Math.floor(yNew / TS); ty++) {
+            const t = getT(tx, ty)
+            if (t == T_GRASS || t == T_ROCK || t == T_METAL) return ty * TS
+            if (t == T_BRIDGE && yOld <= ty * TS + 0.5 && dropT <= 0) return ty * TS
+        }
+        return -1
+    }
+
+    // ---------- pools ----------
+    function fire(x: number, y: number, dx: number, dy: number, kind: number) {
+        for (let i = 0; i < NB; i++) if (bl[i] <= 0) {
+            const sp = kind == 1 ? 260 : 190
+            bx[i] = x; by[i] = y; bvx[i] = dx * sp; bvy[i] = dy * sp; bl[i] = 0.9; bk[i] = kind
             return
         }
-        const tg = targetFor(g)
-        for (let d = 0; d < 4; d++) {
-            if (d == back) continue
-            const nx = g.tx + DX[d]
-            const ny = g.ty + DY[d]
-            if (!passable(g, nx, ny, false)) continue
-            const v = (nx - tg[0]) * (nx - tg[0]) + (ny - tg[1]) * (ny - tg[1])
-            if (v < bestV) { bestV = v; bestD = d }
+    }
+    function enemyFire(x: number, y: number, tx: number, ty: number, sp: number, spread: number) {
+        const a = Math.atan2(ty - y, tx - x) + spread
+        for (let i = 0; i < NEB; i++) if (el[i] <= 0) {
+            ex[i] = x; ey[i] = y; evx[i] = Math.cos(a) * sp; evy[i] = Math.sin(a) * sp; el[i] = 4
+            return
         }
-        g.dir = bestD >= 0 ? bestD : back
+    }
+    function boom(x: number, y: number, r: number) {
+        let k = 0
+        for (let i = 1; i < NX; i++) if (xt[i] <= 0) { k = i; break } else if (xt[i] > xt[k]) k = i
+        xx[k] = x; xy[k] = y; xt[k] = 0.35; xr[k] = r
+    }
+    function addScore(n: number) {
+        score += n
+        if (score >= nextLife) { nextLife += 20000; lives++; music.powerUp.play() }
     }
 
-    function onBugCell(g: Actor) {
-        if (g.st == ST_LEAVE && g.tx == 10 && g.ty == 7) { g.st = ST_ACTIVE; g.dir = 1 }
-        else if (g.st == ST_EATEN && g.tx == 10 && g.ty == 9) { g.st = ST_LEAVE; g.fright = false; g.dir = -1 }
+    // ---------- player ----------
+    function killPlayer() {
+        if (dead || inv > 0 || clearT > 0) return
+        dead = true
+        deadT = 0
+        vy = -220
+        vx = -face * 60
+        music.wawawawaa.play()
     }
 
-    function onPlayerCell() {
-        if (pl.tx < 0 || pl.tx >= MW) return
-        const i = pl.ty * MW + pl.tx
-        const d = dots[i]
-        if (!d) return
-        dots[i] = 0
-        dotsLeft--
-        if (d == 1) {
-            score += 10
-            dotsImg.fillRect(pl.tx * CS + 2, pl.ty * CS + 2, 2, 2, 0)
-            OS.blip(mouthT % 0.3 < 0.15 ? 660 : 520, 25)
+    function respawn() {
+        lives--
+        if (lives < 0) {
+            over = true
+            isNew = OS.submitScore(8, score)
+            best = OS.hiScore(8)
+            return
+        }
+        dead = false
+        px = camX + 24
+        py = 8
+        vx = 0
+        vy = 0
+        inv = 2.2
+        weapon = 0
+        for (let i = 0; i < NEB; i++) el[i] = 0
+    }
+
+    function updatePlayer(dt: number) {
+        if (dead) {
+            deadT += dt
+            vy += GRAV * dt
+            px += vx * dt
+            py += vy * dt
+            if (deadT > 1.3) respawn()
+            return
+        }
+        const l = controller.left.isPressed()
+        const r = controller.right.isPressed()
+        const u = controller.up.isPressed()
+        const d = controller.down.isPressed()
+        let h = (r ? 1 : 0) - (l ? 1 : 0)
+        if (h != 0) face = h
+        prone = onGround && d && h == 0
+        vx = prone ? 0 : h * 56
+        if (onGround && h != 0) runT += dt
+        // aim
+        if (u && h == 0) { aimX = 0; aimY = -1 }
+        else if (u) { aimX = face * 0.7071; aimY = -0.7071 }
+        else if (d && !onGround && h == 0) { aimX = 0; aimY = 1 }
+        else if (d && !onGround) { aimX = face * 0.7071; aimY = 0.7071 }
+        else { aimX = face; aimY = 0 }
+        if (dropT > 0) dropT -= dt
+        // move
+        const nx = px + vx * dt
+        if (!solidAt(nx + 3 * OS.sgn(vx), py - 4) && !solidAt(nx + 3 * OS.sgn(vx), py - 11)) px = nx
+        if (px < camX + 4) px = camX + 4
+        if (px > LW * TS - 4) px = LW * TS - 4
+        vy = Math.min(320, vy + GRAV * dt)
+        const ny = py + vy * dt
+        onGround = false
+        if (vy >= 0) {
+            const land = landAt(px, py, ny)
+            if (land >= 0) { py = land; vy = 0; onGround = true; spin = 0 }
+            else py = ny
         } else {
-            score += 50
-            frightT = Math.max(1.5, 7 - level * 0.6)
-            combo = 0
-            for (const g of bugs) if (g.st == ST_ACTIVE) { g.fright = true; reverse(g) }
-            music.magicWand.play()
+            if (solidAt(px, ny - 12)) { vy = 0 } else py = ny
         }
-        const eaten = dotsTotal - dotsLeft
-        if ((eaten == 70 && gemsGiven == 0) || (eaten == 170 && gemsGiven == 1)) { gemsGiven++; gemT = 9 }
-        if (!extraGiven && score >= 10000) { extraGiven = true; lives++; music.powerUp.play() }
-        if (dotsLeft <= 0) { state = 3; stateT = 2 }
+        if (!onGround) spin += dt * 14
+        if (py > LH * TS + 10) { inv = 0; killPlayer() }
+        // shoot
+        fireCd -= dt
+        if (controller.A.isPressed() && fireCd <= 0) {
+            let count = 0
+            for (let i = 0; i < NB; i++) if (bl[i] > 0) count++
+            const maxB = weapon == 1 ? 10 : (weapon == 2 ? 15 : (weapon == 3 ? 5 : 4))
+            if (count < maxB) {
+                const gx = px + aimX * 8
+                const gy = (prone ? py - 3 : py - 9) + aimY * 7
+                if (weapon == 2) {
+                    const a = Math.atan2(aimY, aimX)
+                    for (let k = -2; k <= 2; k++) fire(gx, gy, Math.cos(a + k * 0.18), Math.sin(a + k * 0.18), 0)
+                    fireCd = 0.26
+                } else if (weapon == 3) {
+                    fire(gx, gy, aimX, aimY, 1)
+                    fireCd = 0.22
+                } else {
+                    fire(gx, gy, aimX, aimY, 0)
+                    fireCd = weapon == 1 ? 0.08 : 0.16
+                }
+                muzzleT = 0.05
+                OS.blip(weapon == 2 ? 330 : (weapon == 3 ? 1500 : 900), 15)
+            }
+        }
+        if (inv > 0) inv -= dt
+        if (muzzleT > 0) muzzleT -= dt
     }
 
-    // moves an actor dist pixels, making decisions at cell centres
-    function advance(a: Actor, dist: number, isPlayer: boolean) {
-        let guard = 0
-        while (dist > 0 && guard++ < 8) {
-            if (a.prog == 0) {
-                if (isPlayer) {
-                    if (want >= 0 && passable(a, a.tx + DX[want], a.ty + DY[want], true)) a.dir = want
-                    if (a.dir < 0 || !passable(a, a.tx + DX[a.dir], a.ty + DY[a.dir], true)) return
-                } else {
-                    chooseBugDir(a)
-                    if (a.dir < 0 || !passable(a, a.tx + DX[a.dir], a.ty + DY[a.dir], false)) return
+    function onJump() {
+        if (dead || over || clearT > 0) return
+        if (!onGround) return
+        if (controller.down.isPressed() && getT(Math.floor(px / TS), Math.floor(py / TS)) == T_BRIDGE) {
+            dropT = 0.25
+            py += 2
+            onGround = false
+            return
+        }
+        vy = -310
+        onGround = false
+        OS.blip(500, 30)
+    }
+
+    // ---------- enemies ----------
+    function hitEnemy(e: En, dmg: number) {
+        e.hp -= dmg
+        e.flash = 0.06
+        if (e.hp > 0) { OS.blip(1400, 10); return }
+        e.alive = false
+        boom(e.x, e.y - 4, e.kind >= E_TURRET ? 10 : 6)
+        OS.blip(150, 60)
+        if (e.kind == E_RUNNER) addScore(100)
+        else if (e.kind == E_RIFLE) addScore(200)
+        else if (e.kind == E_TURRET) addScore(500)
+        else if (e.kind == E_GUN) addScore(1000)
+        else if (e.kind == E_POD) {
+            addScore(300)
+            const p = new En(E_PICK, e.x, e.y)
+            p.sub = randint(1, 3)
+            p.vy = -120
+            p.awake = true
+            ens.push(p)
+        } else if (e.kind == E_CORE) {
+            addScore(5000)
+            clearT = 3
+            for (const o of ens) if (o.kind == E_GUN && o.alive) { o.alive = false; boom(o.x, o.y, 12) }
+            for (let k = 0; k < 6; k++) boom(bossX - 10 + Math.random() * 30, (LH - 3) * TS - Math.random() * 90, 12)
+            music.bigCrash.play()
+        }
+    }
+
+    function enemyBox(e: En): number {
+        // returns half width * 100 + height (packed to avoid allocating)
+        if (e.kind == E_RUNNER || e.kind == E_RIFLE) return 400 + 12
+        if (e.kind == E_TURRET) return 800 + 10
+        if (e.kind == E_CORE) return 800 + 16
+        if (e.kind == E_GUN) return 600 + 10
+        return 500 + 8
+    }
+
+    function updateEnemies(dt: number) {
+        const right = camX + 168
+        for (let i = ens.length - 1; i >= 0; i--) {
+            const e = ens[i]
+            if (!e.alive) { ens.removeAt(i); continue }
+            if (!e.awake) { if (e.x < right) e.awake = true; else continue }
+            if (e.x < camX - 24 && e.kind != E_PICK) { ens.removeAt(i); continue }
+            e.t += dt
+            if (e.flash > 0) e.flash -= dt
+            const dxp = px - e.x
+            const dyp = (py - 8) - e.y
+            if (e.kind == E_RUNNER || e.kind == E_PICK) {
+                if (e.kind == E_RUNNER) {
+                    // run, turn at walls, jump gaps
+                    const ahead = e.x + OS.sgn(e.vx) * 5
+                    if (solidAt(ahead, e.y - 6)) e.vx = -e.vx
+                    if (e.vy == 0 && groundTop(Math.floor(ahead / TS)) > LH && rnd() < 0.9) e.vy = -250
+                }
+                e.vy = Math.min(320, e.vy + GRAV * dt)
+                const ny = e.y + e.vy * dt
+                if (e.vy >= 0) {
+                    const land = landAt(e.x, e.y, ny)
+                    if (land >= 0) { e.y = land; e.vy = 0 } else e.y = ny
+                } else e.y = ny
+                e.x += e.vx * dt
+                if (e.y > LH * TS + 10) { e.alive = false; continue }
+            } else if (e.kind == E_RIFLE) {
+                e.face = dxp < 0 ? -1 : 1
+                e.cd -= dt
+                if (e.cd <= 0 && Math.abs(dxp) < 150 && !dead) { e.cd = Math.max(0.9, 2.1 - stage * 0.15) + Math.random(); enemyFire(e.x + e.face * 6, e.y - 8, px, py - 8, 80, 0) }
+            } else if (e.kind == E_TURRET || e.kind == E_GUN) {
+                // snap aim to 8 directions
+                const a = Math.round(Math.atan2(dyp, dxp) / (Math.PI / 4)) * (Math.PI / 4)
+                e.sub = a
+                e.cd -= dt
+                if (e.cd <= 0 && Math.abs(dxp) < 150 && !dead) {
+                    e.cd = e.kind == E_GUN ? 1.6 : Math.max(0.9, 1.6 - stage * 0.1)
+                    const ox = e.x + Math.cos(a) * 9
+                    const oy = e.y + Math.sin(a) * 9
+                    if (e.kind == E_GUN) { for (let k = -1; k <= 1; k++) enemyFire(ox, oy, px, py - 8, 75, k * 0.25) }
+                    else enemyFire(ox, oy, ox + Math.cos(a), oy + Math.sin(a), 85, 0)
+                }
+            } else if (e.kind == E_POD) {
+                e.x += 42 * dt
+                e.y = e.vy + Math.sin(e.t * 3) * 14
+                if (e.x > camX + 180) { e.alive = false; continue }
+            }
+            // touching the player
+            if (!dead && inv <= 0 && e.kind != E_CORE && e.kind != E_GUN && e.kind != E_TURRET) {
+                const box = enemyBox(e)
+                const hw = Math.idiv(box, 100)
+                const hh = box % 100
+                const ptop = prone ? py - 5 : py - 13
+                if (Math.abs(e.x - px) < hw + 3 && e.y - hh < py && e.y > ptop) {
+                    if (e.kind == E_PICK) {
+                        weapon = e.sub
+                        e.alive = false
+                        addScore(500)
+                        music.baDing.play()
+                    } else if (e.kind != E_POD) killPlayer()
                 }
             }
-            const step = Math.min(dist, CS - a.prog)
-            a.prog += step
-            dist -= step
-            if (a.prog >= CS) {
-                a.prog = 0
-                a.tx += DX[a.dir]
-                a.ty += DY[a.dir]
-                wrapX(a)
-                if (isPlayer) onPlayerCell()
-                else onBugCell(a)
+        }
+        // runners keep coming from ahead (and later from behind too)
+        spawnT -= dt
+        if (spawnT <= 0 && camX < bossX - 200) {
+            spawnT = Math.max(0.8, 2.6 - stage * 0.25) + Math.random()
+            const fromBack = stage > 1 && Math.random() < 0.25
+            const sxp = fromBack ? camX - 4 : camX + 164
+            const top = groundTop(Math.floor(sxp / TS))
+            if (top < LH) {
+                const e = new En(E_RUNNER, sxp, top * TS)
+                e.vx = fromBack ? 52 : -52
+                e.awake = true
+                ens.push(e)
             }
         }
-    }
-
-    function sxOf(a: Actor): number {
-        return OX + a.tx * CS + 3 + (a.dir >= 0 ? DX[a.dir] * a.prog : 0)
-    }
-    function syOf(a: Actor): number {
-        return OY + a.ty * CS + 3 + (a.dir >= 0 ? DY[a.dir] * a.prog : 0)
-    }
-
-    function placeActors() {
-        pl.tx = 10; pl.ty = 15; pl.dir = 1; pl.prog = 0
-        want = 1
-        const starts = [[10, 7], [10, 9], [9, 9], [11, 9]]
-        const rel = [0, 1.5, 5, 9]
-        for (let i = 0; i < 4; i++) {
-            const g = bugs[i]
-            g.tx = starts[i][0]; g.ty = starts[i][1]; g.prog = 0
-            g.dir = i == 0 ? 1 : -1
-            g.st = i == 0 ? ST_ACTIVE : ST_HOUSE
-            g.fright = false
-            g.releaseT = rel[i] / (1 + (level - 1) * 0.25)
+        podT -= dt
+        if (podT <= 0 && camX < bossX - 220) {
+            podT = 14 + Math.random() * 8
+            const pod = new En(E_POD, camX - 8, 0)
+            pod.vy = 24 + Math.random() * 20
+            pod.awake = true
+            ens.push(pod)
         }
-        modeIdx = 0
-        modeT = OS.rd(MODES, 0)
-        frightT = 0
-        freezeT = 0
-        gemT = 0
+    }
+
+    function updateBullets(dt: number) {
+        for (let i = 0; i < NB; i++) {
+            if (bl[i] <= 0) continue
+            bl[i] -= dt
+            bx[i] += bvx[i] * dt
+            by[i] += bvy[i] * dt
+            if (bx[i] < camX - 4 || bx[i] > camX + 164 || by[i] < -4 || by[i] > 124 || solidAt(bx[i], by[i])) {
+                // bullets stop on walls, except the fortress face where the core sits
+                if (!(bx[i] >= bossX - 2 && bx[i] < bossX + 6)) { bl[i] = 0; continue }
+            }
+            for (const e of ens) {
+                if (!e.alive || !e.awake || e.kind == E_PICK) continue
+                const box = enemyBox(e)
+                const hw = Math.idiv(box, 100)
+                const hh = box % 100
+                const cy = e.kind == E_TURRET || e.kind == E_GUN || e.kind == E_CORE || e.kind == E_POD ? e.y + hh : e.y   // top-anchored kinds
+                if (Math.abs(bx[i] - e.x) < hw && by[i] < cy && by[i] > cy - hh) {
+                    if (bk[i] == 1) {
+                        if (e.flash <= 0) hitEnemy(e, 2)       // laser: pierces, hits each target once per pass
+                        if (e.kind == E_CORE || e.kind == E_GUN) { bl[i] = 0; break }
+                        continue
+                    }
+                    bl[i] = 0
+                    hitEnemy(e, 1)
+                    break
+                }
+            }
+        }
+        const ptop = prone ? py - 5 : py - 13
+        for (let i = 0; i < NEB; i++) {
+            if (el[i] <= 0) continue
+            el[i] -= dt
+            ex[i] += evx[i] * dt
+            ey[i] += evy[i] * dt
+            if (ex[i] < camX - 8 || ex[i] > camX + 168 || ey[i] > 124 || ey[i] < -8) { el[i] = 0; continue }
+            if (!dead && inv <= 0 && Math.abs(ex[i] - px) < 4 && ey[i] < py && ey[i] > ptop) { el[i] = 0; killPlayer() }
+        }
+        for (let i = 0; i < NX; i++) if (xt[i] > 0) xt[i] -= dt
+    }
+
+    function update() {
+        const dt = clock.tick(0.04)
+        if (over) return
+        updatePlayer(dt)
+        // camera only moves forward; it locks at the fortress
+        const target = Math.min(px - 64, LW * TS - 160)
+        if (target > camX) camX = target
+        updateEnemies(dt)
+        updateBullets(dt)
+        if (clearT > 0) {
+            clearT -= dt
+            if (Math.random() < 0.3) boom(bossX - 10 + Math.random() * 40, (LH - 3) * TS - Math.random() * 100, 10)
+            if (clearT <= 0) {
+                addScore(3000)
+                stage++
+                generate()
+                stageScore = score
+                camX = 0
+                px = 24; py = 40; vx = 0; vy = 0; inv = 1.5
+                for (let i = 0; i < NEB; i++) el[i] = 0
+                for (let i = 0; i < NB; i++) bl[i] = 0
+                spawnT = 2; podT = 5
+                applyTheme()
+                OS.saveLabel = "STAGE " + stage
+                OS.save(true)
+            }
+        }
+        waveT += dt
+    }
+
+    // ---------- drawing ----------
+    // sky bands per stage theme: dusk, night, day
+    const SKY = hex`0e0305050f0f0e0e07070c0c`
+    function applyTheme() { }
+
+    function drawWater(t: Image, cx: number) {
+        // pits are flooded: animated water where the bottom row is empty
+        const tx0 = cx >> 3
+        const ox = cx & 7
+        for (let tx = 0; tx <= 20; tx++) {
+            const wx = tx0 + tx
+            if (wx >= LW) break
+            if (tiles[(LH - 1) * LW + wx] != 0) continue
+            const x = tx * TS - ox
+            t.fillRect(x, 112, TS, 8, 7)
+            const ph = Math.floor(waveT * 6 + wx * 3) % 8
+            t.setPixel(x + ph, 112, 1)
+            t.setPixel(x + (ph + 4) % 8, 114, 12)
+        }
+    }
+
+    function render(t: Image) {
+        const cx = Math.floor(camX)
+        const th = ((stage - 1) % 3) * 4
+        t.fillRect(0, 0, 160, 24, SKY[th])
+        t.fillRect(0, 24, 160, 14, SKY[th + 1])
+        t.fillRect(0, 38, 160, 14, SKY[th + 2])
+        t.fillRect(0, 52, 160, 42, SKY[th + 3])
+        if (th == 0) t.fillCircle(120, 36, 9, 4)
+        else if (th == 4) { t.fillCircle(126, 16, 6, 1); t.fillCircle(129, 14, 5, SKY[th]) }
+        else t.fillCircle(30, 14, 7, 4)
+        if (th == 4) for (let k = 0; k < 14; k++) t.setPixel((k * 37 + 11) % 160, (k * 23) % 40, 12)
+        const f = Math.floor(cx * 0.2) % 160
+        t.drawTransparentImage(farImg, -f, 34)
+        t.drawTransparentImage(farImg, 160 - f, 34)
+        const m = Math.floor(cx * 0.5) % 160
+        t.drawTransparentImage(midImg, -m, 50)
+        t.drawTransparentImage(midImg, 160 - m, 50)
+        t.fillRect(0, 94, 160, 26, 9)
+        drawWater(t, cx)
+        const tx0 = cx >> 3
+        const ox = cx & 7
+        for (let tx = 0; tx <= 20; tx++) {
+            const wx = tx0 + tx
+            if (wx >= LW) break
+            for (let ty = 0; ty < LH; ty++) {
+                const id = tiles[ty * LW + wx]
+                if (id) t.drawTransparentImage(tileImg[id], tx * TS - ox, ty * TS)
+            }
+        }
+        // fortress lights
+        if (bossX - cx < 170) {
+            const bxs = bossX - cx
+            for (let k = 0; k < 5; k++) {
+                const on = Math.floor(waveT * 3 + k) % 3 == 0
+                t.fillRect(bxs + 10 + (k % 2) * 16, 10 + k * 16, 4, 3, on ? 2 : 3)
+            }
+        }
+        // enemies
+        for (const e of ens) {
+            if (!e.awake) continue
+            const x = Math.floor(e.x) - cx
+            const y = Math.floor(e.y)
+            if (x < -20 || x > 180) continue
+            const fl = e.flash > 0
+            if (e.kind == E_RUNNER) {
+                const fr = Math.floor(e.t * 8) % 2
+                const im = e.vx > 0 ? e1R[fr] : e1L[fr]
+                if (fl) t.fillRect(x - 3, y - 16, 6, 16, 1); else t.drawTransparentImage(im, x - 5, y - 16)
+            } else if (e.kind == E_RIFLE) {
+                if (fl) t.fillRect(x - 3, y - 16, 6, 16, 1)
+                else t.drawTransparentImage(e.face > 0 ? e2R : e2L, x - 5, y - 16)
+                const gx = e.face > 0 ? x + 2 : x - 9
+                t.fillRect(gx, y - 10, 7, 2, 13)
+                t.fillRect(gx + (e.face > 0 ? 5 : 0), y - 11, 2, 1, 15)
+            } else if (e.kind == E_TURRET || e.kind == E_GUN) {
+                if (fl) t.fillRect(x - 7, y, 14, 8, 1); else t.drawTransparentImage(turretImg, x - 7, y)
+                const ax = Math.round(Math.cos(e.sub) * 9)
+                const ay = Math.round(Math.sin(e.sub) * 9)
+                t.drawLine(x, y + 3, x + ax, y + 3 + ay, 15)
+                t.drawLine(x + 1, y + 3, x + 1 + ax, y + 3 + ay, 13)
+                t.fillCircle(x, y + 3, 2, fl ? 1 : 12)
+                t.setPixel(x, y + 3, 2)
+            } else if (e.kind == E_CORE) {
+                t.drawTransparentImage(coreImg, x - 8, y - 2)
+                const pulse = Math.floor(e.t * 6) % 2
+                t.fillCircle(x, y + 9, 5, fl ? 1 : (pulse ? 2 : 3))
+                t.fillCircle(x, y + 9, 2, 4)
+                t.setPixel(x - 1, y + 8, 1)
+            } else if (e.kind == E_POD) {
+                t.drawTransparentImage(podImg[Math.floor(e.t * 8) % 2], x - 6, y + 1)
+            } else if (e.kind == E_PICK) {
+                if (Math.floor(e.t * 6) % 2 == 0 || e.vy == 0) {
+                    t.drawTransparentImage(capImg, x - 5, y - 9)
+                    t.print(e.sub == 1 ? "M" : (e.sub == 2 ? "S" : "L"), x - 2, y - 8, 1, image.font5)
+                }
+            }
+        }
+        // player
+        if (!(inv > 0 && Math.floor(inv * 16) % 2 == 0) && !over) {
+            const x = Math.floor(px) - cx
+            const y = Math.floor(py)
+            if (dead) {
+                t.drawTransparentImage(face > 0 ? proneL : proneR, x - 8, y - 4)
+            } else if (prone) {
+                t.drawTransparentImage(face > 0 ? proneR : proneL, x - 8, y - 4)
+                const gx = face > 0 ? x + 6 : x - 13
+                t.fillRect(gx, y - 3, 7, 2, 13)
+                if (muzzleT > 0) t.fillCircle(face > 0 ? gx + 8 : gx - 1, y - 3, 2, 4)
+            } else if (!onGround) {
+                t.drawTransparentImage(ball[Math.floor(spin) % 4], x - 5, y - 12)
+            } else {
+                const fr = Math.abs(vx) > 1 ? 1 + Math.floor(runT * 10) % 3 : 0
+                t.drawTransparentImage(face > 0 ? pR[fr] : pL[fr], x - 5, y - 16)
+                // rifle follows the aim
+                const sx = x + face
+                const sy = y - 9
+                const ex2 = sx + Math.round(aimX * 9)
+                const ey2 = sy + Math.round(aimY * 9)
+                t.drawLine(sx, sy, ex2, ey2, 13)
+                t.drawLine(sx, sy + 1, ex2, ey2 + 1, 15)
+                t.setPixel(sx + Math.round(aimX * 3), sy + Math.round(aimY * 3), 6)
+                if (muzzleT > 0) { t.fillCircle(ex2 + Math.round(aimX * 2), ey2 + Math.round(aimY * 2), 2, 4); t.setPixel(ex2 + Math.round(aimX * 2), ey2 + Math.round(aimY * 2), 1) }
+            }
+        }
+        for (let i = 0; i < NB; i++) if (bl[i] > 0) {
+            const x = Math.floor(bx[i]) - cx
+            const y = Math.floor(by[i])
+            if (bk[i] == 1) {
+                t.drawLine(x, y, x - Math.round(bvx[i] / 40), y - Math.round(bvy[i] / 40), 7)
+                t.drawLine(x, y, x - Math.round(bvx[i] / 80), y - Math.round(bvy[i] / 80), 1)
+            } else if (weapon == 2) { t.fillCircle(x, y, 2, 2); t.setPixel(x, y, 1) }
+            else { t.fillRect(x - 1, y - 1, 2, 2, 1); t.setPixel(x - 2, y, 4) }
+        }
+        for (let i = 0; i < NEB; i++) if (el[i] > 0) { t.fillRect(Math.floor(ex[i]) - cx - 1, Math.floor(ey[i]) - 1, 3, 3, 5); t.setPixel(Math.floor(ex[i]) - cx, Math.floor(ey[i]), 1) }
+        for (let i = 0; i < NX; i++) if (xt[i] > 0) {
+            const k = 1 - xt[i] / 0.35
+            const r = Math.floor(xr[i] * (0.4 + k * 0.6))
+            const X = Math.floor(xx[i]) - cx
+            const Y = Math.floor(xy[i])
+            t.fillCircle(X, Y, r, k < 0.5 ? 4 : 5)
+            if (k > 0.3) t.fillCircle(X, Y, Math.floor(r / 2), k > 0.7 ? 3 : 2)
+            if (k < 0.4) t.fillCircle(X, Y, Math.max(1, Math.floor(r / 3)), 1)
+            if (k > 0.5) for (let d = 0; d < 4; d++) t.setPixel(X + Math.floor(Math.cos(d * 1.6 + xr[i]) * r * 1.4), Y + Math.floor(Math.sin(d * 1.6 + xr[i]) * r * 1.4), 11)
+        }
+        // HUD: medals = lives, weapon box, stage, score
+        for (let i = 0; i < Math.min(lives, 6); i++) t.drawTransparentImage(medal, 3 + i * 6, 2)
+        if (weapon > 0) {
+            t.fillRect(42, 1, 10, 9, 15)
+            t.drawRect(42, 1, 10, 9, 4)
+            t.print(weapon == 1 ? "M" : (weapon == 2 ? "S" : "L"), 45, 3, 4, image.font5)
+        }
+        OS.shadow(t, "STAGE " + stage, 58, 3, 1, 15, image.font5)
+        OS.shadow(t, "" + score, 156 - ("" + score).length * 6, 3, 1, 15, image.font5)
+        if (clearT > 0) {
+            t.fillRect(26, 34, 108, 14, 15)
+            OS.center(t, "FORTRESS DESTROYED", 38, Math.floor(clearT * 6) % 2 ? 4 : 1, image.font5)
+        }
+        if (camX >= LW * TS - 161 && clearT <= 0 && !over) OS.center(t, "SHOOT THE CORE!", 22, 2, image.font5)
+        if (over) OS.endCard(t, "GAME OVER", score, best, isNew, 15, 1, 4)
     }
 
     function newGame() {
-        score = 0
-        lives = 3
-        level = 1
-        extraGiven = false
+        const st = OS.loadState()
+        stage = st ? st[0] : 1
+        lives = st ? st[1] : 3
+        score = st ? st[2] : 0
+        nextLife = 20000
+        over = false
         isNew = false
-        best = OS.hiScore(3)
-        refillDots()
-        placeActors()
-        state = 0
-        stateT = 2
+        weapon = 0
+        dead = false
+        best = OS.hiScore(8)
+        generate()
+        stageScore = score
+        camX = 0
+        px = 24; py = 40; vx = 0; vy = 0; inv = 1.5
+        for (let i = 0; i < NB; i++) bl[i] = 0
+        for (let i = 0; i < NEB; i++) el[i] = 0
+        spawnT = 2; podT = 4
+        clearT = 0
     }
 
-    function speedOf(g: Actor): number {
-        const lv = Math.min(level - 1, 6)
-        if (g.st == ST_EATEN) return 90
-        if (g.st == ST_HOUSE || g.st == ST_LEAVE) return 24
-        if (g.ty == TUNNEL_ROW && (g.tx < 5 || g.tx > 15)) return 20
-        if (g.fright) return 22
-        return 36 + lv * 2.2
+    export function start() {
+        OS.palette(PAL)
+        scene.setBackgroundColor(14)
+        OS.onSave(function () {
+            OS.saveLabel = "STAGE " + stage
+            return [stage, Math.max(0, lives), stageScore]
+        })
+        buildArt()
+        newGame()
+        clock = new OS.Clock()
+        controller.B.onEvent(ControllerButtonEvent.Pressed, function () { if (over) OS.toMenu(); else onJump() })
+        controller.A.onEvent(ControllerButtonEvent.Pressed, function () { if (over) newGame() })
+        game.onUpdate(update)
+        scene.createRenderable(0, function (t: Image, c: scene.Camera) { render(t) })
+    }
+
+    export function icon(): Image {
+        const m = image.create(24, 24)
+        m.fill(3)
+        m.fillRect(0, 0, 24, 8, 12)
+        m.fillRect(0, 18, 24, 6, 7)
+        m.fillRect(0, 17, 24, 1, 7)
+        m.fillRect(4, 9, 4, 6, 9); m.fillRect(4, 6, 4, 3, 13); m.fillRect(4, 5, 4, 2, 2)
+        m.fillRect(4, 15, 2, 3, 8); m.fillRect(7, 15, 2, 3, 8)
+        m.fillRect(8, 10, 7, 2, 15)
+        for (let k = 0; k < 3; k++) m.fillRect(14 + k * 3, 9 + k, 2, 2, 5)
+        m.fillCircle(20, 13, 3, 4); m.fillCircle(20, 13, 1, 2)
+        return m
+    }
+
+    OS.register(8, "IRON STORM", "Run-and-gun commando", "SHOOTER", start, icon,
+        "LEFT/RT=RUN;B=JUMP;DOWN+B=DROP THROUGH;A=SHOOT (HOLD);UP=AIM UP;UP+SIDE=AIM DIAGONAL;DOWN=GO PRONE;AIR+DOWN=SHOOT DOWN;PODS=WEAPON DROPS;M=MACHINE GUN;S=SPREAD SHOT;L=PIERCING LASER;GOAL=BLAST THE CORE")
+}
+
+// ============================================================
+//  GAME 5: BLOCK DROP - falling-block puzzle
+//   Left/Right move (auto-repeat), Down soft drop, Up hard drop
+//   A rotate, B hold piece
+//
+//  Modern rules: 7-bag randomiser, ghost piece, hold, 3-piece preview,
+//  wall kicks, 0.5 s lock delay with move-reset (max 15), DAS/ARR,
+//  guideline gravity curve and scoring (100/300/500/800 x level),
+//  T-SPIN bonus (3-corner rule), BACK-TO-BACK x1.5 for repeat quads/T-spins.
+//  The frame colour changes with the level; saves keep the whole board.
+//
+//  Tech: static frame is pre-rendered once and blitted; each cell is a
+//  pre-made bevelled 5x5 image, so a full board is ~200 tiny blits.
+// ============================================================
+namespace Blocks {
+    const BW = 10
+    const BH = 20
+    const CS = 5
+    const WX = 55
+    const WY = 10
+    const SHAPES = [
+        ["....", "####", "....", "...."],     // I
+        ["##", "##"],                         // O
+        [".#.", "###", "..."],                // T
+        [".##", "##.", "..."],                // S
+        ["##.", ".##", "..."],                // Z
+        ["#..", "###", "..."],                // J
+        ["..#", "###", "..."]                 // L
+    ]
+    const COLORS = hex`090005000a000700020008000400`
+    const DARKC = hex`080004000c0006000e000c000e00`
+    const THEME = hex`0b000800070002000a0006000400`
+    const KICKS = hex`00000000ffff0000010000000000fffffeff000002000000ffffffff0100ffff`
+    const DAS = 0.16
+    const ARR = 0.045
+    const LOCK = 0.5
+
+    // ROTX/ROTY[p*4 + r][k]
+    let ROTX: number[][] = []
+    let ROTY: number[][] = []
+    let cellImg: Image[] = []
+    let miniImg: Image[] = []
+    let bg: Image = null
+    let board: Buffer = null
+
+    let bag: number[] = []
+    let queue: number[] = []
+    let cur = 0
+    let rot = 0
+    let cx = 0
+    let cy = 0
+    let hold = -1
+    let holdUsed = false
+    let gravT = 0
+    let lockT = 0
+    let lockMoves = 0
+    let dasDir = 0
+    let dasT = 0
+    let score = 0
+    let lines = 0
+    let level = 1
+    let best = 0
+    let isNew = false
+    let over = false
+    let clearRows: number[] = []
+    let clearT = 0
+    let msg = ""
+    let msgT = 0
+    let combo = -1
+    let last = 0
+    let lastRot = false
+    let b2b = false
+    let bgLevel = -1
+    let pX: number[] = []
+    let pY: number[] = []
+    let pV: number[] = []
+    let pC: number[] = []
+    let pL: number[] = []
+
+    function buildAssets() {
+        for (let p = 0; p < 7; p++) {
+            const sh = SHAPES[p]
+            const n = sh.length
+            let xs: number[] = []
+            let ys: number[] = []
+            for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (sh[y].charAt(x) == "#") { xs.push(x); ys.push(y) }
+            for (let r = 0; r < 4; r++) {
+                ROTX.push(xs.slice(0))
+                ROTY.push(ys.slice(0))
+                const nx: number[] = []
+                const ny: number[] = []
+                for (let k = 0; k < 4; k++) { nx.push(n - 1 - ys[k]); ny.push(xs[k]) }   // rotate clockwise
+                xs = nx
+                ys = ny
+            }
+        }
+        for (let p = 0; p < 7; p++) {
+            const c = OS.rd(COLORS, p)
+            const dk = OS.rd(DARKC, p)
+            const im = image.create(CS, CS)
+            im.fill(c)
+            im.drawLine(0, 0, CS - 2, 0, 1)
+            im.drawLine(0, 0, 0, CS - 2, 1)
+            im.drawLine(1, CS - 1, CS - 1, CS - 1, dk)
+            im.drawLine(CS - 1, 1, CS - 1, CS - 1, dk)
+            im.setPixel(CS - 1, 0, c)
+            im.setPixel(2, 2, dk)
+            cellImg.push(im)
+            const mi = image.create(4, 4)
+            mi.fill(c)
+            mi.setPixel(0, 0, 1)
+            mi.setPixel(3, 3, 12)
+            miniImg.push(mi)
+        }
+        board = Buffer.create(BW * BH)
+        bg = image.create(160, 120)
+        for (let i = 0; i < 40; i++) { pX.push(0); pY.push(0); pV.push(0); pC.push(0); pL.push(0) }
+    }
+
+    // static frame, redrawn only when the level (and so the theme colour) changes
+    function buildFrame() {
+        bgLevel = level
+        const th = OS.rd(THEME, (level - 1) % 7)
+        bg.fill(15)
+        for (let y = 0; y < 120; y += 4) for (let x = (y >> 2) % 2 * 2; x < 160; x += 4) bg.setPixel(x, y, (x + y) % 12 == 0 ? th : 12)
+        bg.fillRect(WX - 4, WY - 4, BW * CS + 8, BH * CS + 8, th)
+        bg.fillRect(WX - 3, WY - 3, BW * CS + 6, BH * CS + 6, 11)
+        bg.fillRect(WX - 2, WY - 2, BW * CS + 4, BH * CS + 4, 12)
+        bg.fillRect(WX, WY, BW * CS, BH * CS, 15)
+        for (let x = 1; x < BW; x++) for (let y = 0; y < BH; y++) bg.setPixel(WX + x * CS, WY + y * CS + 2, 12)
+        panel(4, 10, 44, 28, "HOLD", th)
+        panel(112, 10, 44, 56, "NEXT", th)
+        panel(4, 48, 44, 62, "", th)
+        panel(112, 70, 44, 40, "", th)
+        bg.print("SCORE", 8, 52, 11, image.font5)
+        bg.print("LEVEL", 8, 72, 11, image.font5)
+        bg.print("LINES", 8, 92, 11, image.font5)
+        bg.print("BEST", 116, 74, 11, image.font5)
+    }
+
+    function panel(x: number, y: number, w: number, h: number, label: string, th: number) {
+        bg.fillRect(x, y, w, h, 15)
+        bg.drawRect(x, y, w, h, 11)
+        bg.drawLine(x + 1, y + 1, x + w - 2, y + 1, th)
+        if (label != "") bg.print(label, x + 4, y + 4, 1, image.font5)
+    }
+
+    function nextFromBag(): number {
+        if (bag.length == 0) {
+            bag = [0, 1, 2, 3, 4, 5, 6]
+            for (let i = 6; i > 0; i--) { const j = randint(0, i); const t = bag[i]; bag[i] = bag[j]; bag[j] = t }
+        }
+        return bag.pop()
+    }
+
+    function fits(p: number, r: number, x: number, y: number): boolean {
+        const xs = ROTX[p * 4 + r]
+        const ys = ROTY[p * 4 + r]
+        for (let k = 0; k < 4; k++) {
+            const bx = x + xs[k]
+            const by = y + ys[k]
+            if (bx < 0 || bx >= BW || by >= BH) return false
+            if (by >= 0 && board[by * BW + bx]) return false
+        }
+        return true
+    }
+
+    function spawn(p: number) {
+        cur = p
+        rot = 0
+        cx = p == 1 ? 4 : 3
+        cy = p == 0 ? -1 : 0
+        gravT = 0
+        lockT = 0
+        lockMoves = 0
+        if (!fits(cur, rot, cx, cy)) {
+            over = true
+            isNew = OS.submitScore(4, score)
+            best = OS.hiScore(4)
+            music.wawawawaa.play()
+        }
+    }
+
+    function takeNext() {
+        spawn(queue.shift())
+        queue.push(nextFromBag())
+        holdUsed = false
+    }
+
+    function grounded(): boolean {
+        return !fits(cur, rot, cx, cy + 1)
+    }
+
+    function touched() {
+        if (grounded() && lockMoves < 15) { lockT = 0; lockMoves++ }
+    }
+
+    function tryMove(dx: number): boolean {
+        if (fits(cur, rot, cx + dx, cy)) { cx += dx; touched(); lastRot = false; return true }
+        return false
+    }
+
+    function rotate(dir: number) {
+        if (cur == 1) return
+        const nr = (rot + dir + 4) % 4
+        for (let k = 0; k < 16; k += 2) {
+            const kx = OS.rd(KICKS, k)
+            if (fits(cur, nr, cx + kx, cy + OS.rd(KICKS, k + 1))) {
+                cx += kx
+                cy += OS.rd(KICKS, k + 1)
+                rot = nr
+                touched()
+                lastRot = true
+                OS.blip(700, 20)
+                return
+            }
+        }
+    }
+
+    function occupied(x: number, y: number): boolean {
+        if (x < 0 || x >= BW || y >= BH) return true
+        if (y < 0) return false
+        return board[y * BW + x] != 0
+    }
+
+    function lockPiece() {
+        // T-spin: a T that just rotated with 3 of its 4 box corners filled
+        let tspin = false
+        if (cur == 2 && lastRot) {
+            let n = 0
+            if (occupied(cx, cy)) n++
+            if (occupied(cx + 2, cy)) n++
+            if (occupied(cx, cy + 2)) n++
+            if (occupied(cx + 2, cy + 2)) n++
+            tspin = n >= 3
+        }
+        const xs = ROTX[cur * 4 + rot]
+        const ys = ROTY[cur * 4 + rot]
+        let above = false
+        for (let k = 0; k < 4; k++) {
+            const by = cy + ys[k]
+            if (by < 0) { above = true; continue }
+            board[by * BW + cx + xs[k]] = cur + 1
+        }
+        if (above) {
+            over = true
+            isNew = OS.submitScore(4, score)
+            best = OS.hiScore(4)
+            music.wawawawaa.play()
+            return
+        }
+        clearRows = []
+        for (let y = 0; y < BH; y++) {
+            let full = true
+            for (let x = 0; x < BW; x++) if (!board[y * BW + x]) { full = false; break }
+            if (full) clearRows.push(y)
+        }
+        if (clearRows.length > 0) {
+            const n = clearRows.length
+            combo++
+            const big = n == 4 || tspin
+            let pts = tspin ? [400, 800, 1200, 1600, 1600][n] : [0, 100, 300, 500, 800][n]
+            if (big && b2b) pts = Math.floor(pts * 1.5)
+            score += pts * level + Math.max(0, combo) * 50 * level
+            lines += n
+            level = Math.idiv(lines, 10) + 1
+            clearT = 0.32
+            msg = tspin ? "T-SPIN " + ["", "SINGLE", "DOUBLE", "TRIPLE", ""][n] : ["", "SINGLE", "DOUBLE", "TRIPLE", "QUAD!"][n]
+            if (big && b2b) msg = "B2B " + msg
+            if (combo > 0) msg = msg + " x" + (combo + 1)
+            b2b = big
+            msgT = 1.4
+            for (const y of clearRows) sparks(y)
+            if (big) music.powerUp.play()
+            else music.baDing.play()
+        } else {
+            combo = -1
+            if (tspin) { score += 400 * level; msg = "T-SPIN"; msgT = 1.2 }
+            OS.blip(180, 30)
+            takeNext()
+        }
+    }
+
+    function sparks(row: number) {
+        let n = 8
+        for (let i = 0; i < pL.length && n > 0; i++) {
+            if (pL[i] > 0) continue
+            pX[i] = WX + randint(0, BW * CS)
+            pY[i] = WY + row * CS + 2
+            pV[i] = -20 - Math.random() * 40
+            pC[i] = OS.rd(COLORS, randint(0, 6))
+            pL[i] = 0.5 + Math.random() * 0.4
+            n--
+        }
+    }
+
+    function finishClear() {
+        let dst = BH - 1
+        for (let y = BH - 1; y >= 0; y--) {
+            if (clearRows.indexOf(y) >= 0) continue
+            if (dst != y) for (let x = 0; x < BW; x++) board[dst * BW + x] = board[y * BW + x]
+            dst--
+        }
+        for (let y = dst; y >= 0; y--) for (let x = 0; x < BW; x++) board[y * BW + x] = 0
+        clearRows = []
+        takeNext()
+    }
+
+    function gravity(): number {
+        const l = Math.min(level, 15)
+        return Math.pow(0.8 - (l - 1) * 0.007, l - 1)
+    }
+
+    function newGame(st: number[]) {
+        board.fill(0)
+        bag = []
+        queue = [nextFromBag(), nextFromBag(), nextFromBag()]
+        hold = -1
+        score = 0
+        lines = 0
+        level = 1
+        b2b = false
+        if (st && st.length >= 4 + BH) {
+            score = st[0]; lines = st[1]; level = st[2]; hold = st[3]
+            for (let y = 0; y < BH; y++) {
+                const row = st[4 + y]
+                for (let x = 0; x < BW; x++) board[y * BW + x] = (row >> (x * 3)) & 7
+            }
+        }
+        combo = -1
+        over = false
+        isNew = false
+        clearRows = []
+        best = OS.hiScore(4)
+        takeNext()
     }
 
     function update() {
         const now = control.millis()
         const dt = Math.max(0, Math.min(0.05, (now - last) / 1000))
         last = now
-        animT += dt
-
-        if (controller.up.isPressed()) want = 0
-        else if (controller.left.isPressed()) want = 1
-        else if (controller.down.isPressed()) want = 2
-        else if (controller.right.isPressed()) want = 3
-
-        if (state == 0) { stateT -= dt; if (stateT <= 0) state = 1; return }
-        if (state == 2) {
-            stateT -= dt
-            if (stateT <= 0) {
-                lives--
-                if (lives < 0) {
-                    state = 4
-                    isNew = OS.submitScore(3, score)
-                    best = OS.hiScore(3)
-                } else { placeActors(); state = 0; stateT = 1.5 }
-            }
-            return
-        }
-        if (state == 3) {
-            stateT -= dt
-            if (stateT <= 0) { level++; refillDots(); placeActors(); state = 0; stateT = 1.5 }
-            return
-        }
-        if (state == 4) return
-        if (freezeT > 0) { freezeT -= dt; return }
-
-        // global scatter/chase clock (pauses while frightened)
-        if (frightT > 0) {
-            frightT -= dt
-            if (frightT <= 0) for (const g of bugs) g.fright = false
-        } else {
-            modeT -= dt
-            if (modeT <= 0 && modeIdx < 8 - 1) {
-                modeIdx++
-                modeT = OS.rd(MODES, modeIdx)
-                for (const g of bugs) if (g.st == ST_ACTIVE) reverse(g)
-            }
-        }
-        if (gemT > 0) gemT -= dt
-
-        // player: instant reversal mid-tile feels responsive
-        if (pl.dir >= 0 && want == (pl.dir + 2) % 4) reverse(pl)
-        const psp = (40 + Math.min(level - 1, 6) * 1.8) * (frightT > 0 ? 1.1 : 1)
-        advance(pl, psp * dt, true)
-        if (state != 1) return
-        mouthT += dt
-
-        for (const g of bugs) {
-            if (g.st == ST_HOUSE) {
-                g.releaseT -= dt
-                if (g.releaseT <= 0) { g.st = ST_LEAVE; g.dir = -1 }
-                continue
-            }
-            advance(g, speedOf(g) * dt, false)
-        }
-
-        // collisions
-        const px = sxOf(pl)
-        const py = syOf(pl)
-        for (const g of bugs) {
-            if (g.st == ST_EATEN || g.st == ST_HOUSE) continue
-            const dx = sxOf(g) - px
-            const dy = syOf(g) - py
-            if (dx * dx + dy * dy < 16) {
-                if (g.fright) {
-                    const pts = 200 << combo
-                    combo = Math.min(3, combo + 1)
-                    score += pts
-                    g.fright = false
-                    g.st = ST_EATEN
-                    freezeT = 0.45
-                    popX = sxOf(g); popY = syOf(g); popS = "" + pts
-                    OS.blip(1200, 80)
-                } else {
-                    state = 2
-                    stateT = 1.4
-                    music.wawawawaa.play()
-                    return
-                }
-            }
-        }
-        if (gemT > 0) {
-            const gx = OX + 10 * CS + 3
-            const gy = OY + 11 * CS + 3
-            if ((gx - px) * (gx - px) + (gy - py) * (gy - py) < 16) {
-                const pts = 100 * level + 200
-                score += pts
-                gemT = 0
-                freezeT = 0.3
-                popX = gx; popY = gy; popS = "" + pts
-                music.baDing.play()
-            }
-        }
-    }
-
-    function render(t: Image) {
-        const flash = state == 3 && Math.floor(stateT * 6) % 2 == 0
-        t.drawImage(flash ? wallsWhite : wallsImg, OX, OY)
-        t.drawTransparentImage(dotsImg, OX, OY)
-        // energy cores blink
-        if (Math.floor(animT * 4) % 2 == 0)
-            for (let y = 0; y < MH; y++)
-                for (let x = 0; x < MW; x++)
-                    if (dots[y * MW + x] == 2) t.fillRect(OX + x * CS + 1, OY + y * CS + 1, 4, 4, 13)
-        if (gemT > 0 && (gemT > 2 || Math.floor(gemT * 8) % 2 == 0)) t.drawTransparentImage(gemImg, OX + 10 * CS + 1, OY + 11 * CS + 1)
-
-        // bugs
-        if (state != 3 && !(state == 2 && stateT < 1.0)) {
-            for (const g of bugs) {
-                const x = sxOf(g) - 3
-                const y = syOf(g) - 3 + (g.st == ST_HOUSE ? Math.floor(Math.sin(animT * 6 + g.id) * 1.5) : 0)
-                const fr = Math.floor(animT * 6) % 2
-                if (g.st == ST_EATEN) {
-                    // just the eyes travel home
-                } else if (g.fright) {
-                    const ending = frightT < 2 && Math.floor(frightT * 6) % 2 == 0
-                    t.drawTransparentImage(scaredImg[(ending ? 2 : 0) + fr], x, y)
-                    continue
-                } else t.drawTransparentImage(bugImg[g.id * 2 + fr], x, y)
-                // eyes look where the bug is heading
-                const d = g.dir < 0 ? 2 : g.dir
-                t.fillRect(x + 1, y + 2, 2, 2, 1); t.fillRect(x + 4, y + 2, 2, 2, 1)
-                t.setPixel(x + 1 + (DX[d] > 0 ? 1 : 0), y + 2 + (DY[d] > 0 ? 1 : 0), 8)
-                t.setPixel(x + 4 + (DX[d] > 0 ? 1 : 0), y + 2 + (DY[d] > 0 ? 1 : 0), 8)
-            }
-        }
-
-        // Munch
-        if (state == 2 && stateT < 1.0) {
-            const r = Math.floor(stateT * 4)
-            if (r > 0) t.fillCircle(sxOf(pl), syOf(pl), r, 6)
-        } else if (freezeT <= 0 || popS == "") {
-            const m = state == 1 ? [0, 1, 2, 1][Math.floor(mouthT * 14) % 4] : 0
-            const d = pl.dir < 0 ? 1 : pl.dir
-            t.drawTransparentImage(munchImg[d * 3 + m], sxOf(pl) - 3, syOf(pl) - 3)
-        }
-        if (freezeT > 0 && popS != "") t.print(popS, popX - popS.length * 3, popY - 2, 9, image.font5)
-        if (freezeT <= 0) popS = ""
-
-        if (state == 0) OS.center(t, level > 1 ? "LEVEL " + level : "READY!", OY + 11 * CS, 5, image.font5)
-
-        // side panel
-        const x = 130
-        t.fillRect(x - 2, 0, 32, 120, 15)
-        t.drawLine(x - 2, 0, x - 2, 119, 12)
-        t.print("SCORE", x, 4, 1, image.font5)
-        t.print("" + score, x, 12, 5, image.font5)
-        t.print("HIGH", x, 24, 1, image.font5)
-        t.print("" + Math.max(best, score), x, 32, 5, image.font5)
-        t.print("LEVEL", x, 44, 1, image.font5)
-        t.print("" + level, x, 52, 9, image.font5)
-        for (let i = 0; i < Math.min(lives, 4); i++) t.drawTransparentImage(lifeImg, x + i * 7, 64)
-        // bug roster
-        const names = ["BRUTE", "SNEAK", "FLANK", "SHY"]
-        for (let i = 0; i < 4; i++) {
-            t.drawTransparentImage(bugImg[i * 2], x, 78 + i * 9)
-            t.print(names[i].substr(0, 3), x + 9, 79 + i * 9, 11, image.font5)
-        }
-        if (state == 4) OS.endCard(t, "GAME OVER", score, best, isNew, 15, 1, 5)
-    }
-
-    export function start() {
-        scene.setBackgroundColor(15)
-        buildAssets()
-        pl = new Actor(-1)
-        bugs = []
-        for (let i = 0; i < 4; i++) bugs.push(new Actor(i))
-        newGame()
-        controller.A.onEvent(ControllerButtonEvent.Pressed, function () { if (state == 4) newGame() })
-        controller.B.onEvent(ControllerButtonEvent.Pressed, function () { if (state == 4) OS.toMenu() })
-        last = control.millis()
-        game.onUpdate(update)
-        scene.createRenderable(0, function (t: Image, c: scene.Camera) { render(t) })
-    }
-
-    // menu icon (drawn in the default palette; only the menu uses it)
-    export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(15)
-        m.drawRect(0, 0, 24, 24, 8)
-        m.drawLine(5, 5, 18, 5, 8); m.drawLine(5, 5, 5, 12, 8)
-        m.drawLine(18, 11, 18, 18, 8); m.drawLine(10, 18, 18, 18, 8)
-        for (let k = 0; k < 5; k++) m.setPixel(8 + k * 2, 9, 13)
-        m.fillRect(3, 14, 5, 5, 6); m.setPixel(6, 15, 1); m.fillRect(7, 16, 1, 2, 15)
-        m.fillRect(12, 12, 5, 4, 2); m.setPixel(13, 13, 1); m.setPixel(15, 13, 1)
-        m.fillRect(19, 2, 3, 3, 13)
-        return m
-    }
-
-    OS.register(3, "MAZE MUNCH", "Maze chase", "ARCADE", start, icon)
-}
-
-// ============================================================
-//  GAME 6: PIP'S QUEST - side-scrolling platformer
-//   Left/Right run, A or Up jump (hold for higher), B hold to sprint
-//   Stomp beetles, collect coins (100 = extra life), bump gem blocks,
-//   avoid spikes and pits, reach the flag. Every level is generated
-//   from its number, longer and harder each time.
-//
-//  Feel: acceleration + friction, variable jump height, coyote time
-//  (jump just after leaving a ledge), jump buffering (press just
-//  before landing), smooth look-ahead camera, sub-stepped collision.
-//
-//  Tech: only on-screen tiles are drawn (21x15 max), backgrounds are
-//  pre-rendered strips scrolled for parallax, deterministic level PRNG.
-// ============================================================
-namespace Pip {
-    const TS = 8
-    const LH = 15
-    const VW = 160
-    // tiles
-    const T_GRASS = 1
-    const T_DIRT = 2
-    const T_STONE = 3
-    const T_GEM = 4
-    const T_USED = 5
-    const T_SPIKE = 6
-    const T_COIN = 7
-    const T_POLE = 8
-    const T_FLAG = 9
-    const T_BUSH = 10
-    // physics (px, s)
-    const ACC = 520
-    const ACC_AIR = 340
-    const FRICTION = 700
-    const RUN = 78
-    const SPRINT = 118
-    const GRAV = 1000
-    const JUMP_V = 285
-    const JUMP_CUT = 110
-    const MAX_FALL = 300
-    const COYOTE = 0.09
-    const BUFFER = 0.11
-    const PW = 6
-    const PH = 8
-
-    class Bug {
-        x: number
-        y: number
-        vx: number
-        vy: number
-        dead: number
-        flat: boolean
-        constructor(x: number, y: number) { this.x = x; this.y = y; this.vx = -22; this.vy = 0; this.dead = 0; this.flat = false }
-    }
-    class Part {
-        x: number
-        y: number
-        vx: number
-        vy: number
-        life: number
-        c: number
-        constructor() { this.x = 0; this.y = 0; this.vx = 0; this.vy = 0; this.life = 0; this.c = 1 }
-    }
-
-    let LW = 0
-    let tiles: Buffer = null
-    let tileImg: Image[] = []
-    let coin2: Image = null
-    let heroR: Image[] = []      // idle, run1, run2, jump
-    let heroL: Image[] = []
-    let bugImg: Image[] = []
-    let bugFlat: Image = null
-    let heartImg: Image = null
-    let hillsFar: Image = null
-    let hillsNear: Image = null
-    let cloudImg: Image = null
-    let bugs: Bug[] = []
-    let parts: Part[] = []
-
-    // player
-    let x = 0
-    let y = 0
-    let vx = 0
-    let vy = 0
-    let onGround = false
-    let coyote = 0
-    let jumpBuf = 0
-    let jumpHeld = false
-    let facing = 1
-    let hp = 3
-    let inv = 0
-    let animT = 0
-    // run
-    let lives = 3
-    let coins = 0
-    let score = 0
-    let level = 1
-    let camX = 0
-    let checkX = 0
-    let midX = 0
-    let flagX = 0
-    let state = 0      // 0 play, 1 dying, 2 level clear, 3 game over, 4 intro
-    let stateT = 0
-    let bumpT = 0
-    let bumpI = -1
-    let best = 0
-    let isNew = false
-    let seed = 1
-    let last = 0
-
-    // ---------- deterministic PRNG so a level is the same every attempt ----------
-    function rnd(): number {
-        seed = (seed * 1103515245 + 12345) & 0x7fffffff
-        return (seed >> 8) / 8388608
-    }
-    function rint(a: number, b: number): number {
-        return a + Math.floor(rnd() * (b - a + 1))
-    }
-
-    // ---------- assets ----------
-    function buildAssets() {
-        tileImg = [null,
-            OS.pic(["77777777", "76777677", "e7e77e7e", "eeeeeeee", "eedeeeee", "eeeeeede", "eeeeeeee", "edeeeeee"]),
-            OS.pic(["eeeeeeee", "eedeeeee", "eeeeeede", "eeeeeeee", "edeeeeee", "eeeeedee", "eeeeeeee", "eeedeeee"]),
-            OS.pic(["dddddddd", "d1111ddb", "d1ddddeb", "d1ddddeb", "d1ddddeb", "ddddddeb", "deeeeeeb", "bbbbbbbb"]),
-            OS.pic(["44444444", "45555554", "45511554", "45111154", "45511554", "45555554", "45555554", "44444444"]),
-            OS.pic(["eeeeeeee", "edddddde", "edeeeede", "edeeeede", "edeeeede", "edeeeede", "edddddde", "eeeeeeee"]),
-            OS.pic(["........", "........", "..1...1.", "..1...1.", ".111.111", ".111.111", "11111111", "bbbbbbbb"]),
-            OS.pic(["..5555..", ".554455.", ".545555.", ".545555.", ".545555.", ".545555.", ".554455.", "..5555.."]),
-            OS.pic(["...1b...", "...1b...", "...1b...", "...1b...", "...1b...", "...1b...", "...1b...", "...1b..."]),
-            OS.pic(["...55...", "..5445..", "...1222.", "...12222", "...12222", "...1222.", "...122..", "...1b..."]),
-            OS.pic(["........", "........", "........", "..777...", ".77677..", "7777677.", "77777777", "77777777"])
-        ]
-        coin2 = OS.pic(["...55...", "..5445..", "..5455..", "..5455..", "..5455..", "..5455..", "..5445..", "...55..."])
-        const body = ["...44...", "..4444..", ".44441f4", ".4444444", ".7777744", ".441114.", "..4114.."]
-        heroR = [
-            OS.pic(body.concat(["..f..f.."])),
-            OS.pic(body.concat(["..f...f."])),
-            OS.pic(body.concat(["...ff..."])),
-            OS.pic(["...44...", "..4444..", ".44441f4", ".4444444", "77777744", ".441114.", ".f4114f.", "........"])
-        ]
-        heroL = []
-        for (const im of heroR) { const c = im.clone(); c.flipX(); heroL.push(c) }
-        bugImg = [
-            OS.pic(["..aaaa..", ".aaaaaa.", "aa1aa1aa", "aafaafaa", "aaaaaaaa", ".f.ff.f."]),
-            OS.pic(["..aaaa..", ".aaaaaa.", "aa1aa1aa", "aafaafaa", "aaaaaaaa", "f..ff..f"])
-        ]
-        bugFlat = OS.pic(["aaaaaaaa", "a1aaaa1a", "ffffffff"])
-        heartImg = OS.pic([".22.22.", "2222222", "2222222", ".22222.", "..222..", "...2..."])
-        cloudImg = OS.pic(["....1111......", "..11111111.11.", ".1111111111111", "11111111111111", ".111111111111."])
-        hillsFar = image.create(VW, 40)
-        hillsNear = image.create(VW, 30)
-        for (let i = 0; i < VW; i++) {
-            const a = i * 6.2832 / VW
-            const h1 = Math.floor(22 + 8 * Math.sin(a * 2) + 4 * Math.sin(a * 5 + 1))
-            hillsFar.fillRect(i, 40 - h1, 1, h1, 6)
-            const h2 = Math.floor(14 + 6 * Math.sin(a * 3 + 2) + 3 * Math.sin(a * 7))
-            hillsNear.fillRect(i, 30 - h2, 1, h2, 7)
-            if ((i * 7) % 11 == 0) hillsNear.setPixel(i, 30 - h2 + 3, 6)
-        }
-        for (let i = 0; i < 24; i++) parts.push(new Part())
-    }
-
-    // ---------- level generation ----------
-    function setT(tx: number, ty: number, t: number) {
-        if (tx < 0 || ty < 0 || tx >= LW || ty >= LH) return
-        tiles[ty * LW + tx] = t
-    }
-    function getT(tx: number, ty: number): number {
-        if (tx < 0 || tx >= LW) return T_STONE
-        if (ty < 0 || ty >= LH) return 0
-        return tiles[ty * LW + tx]
-    }
-    function solidT(t: number): boolean {
-        return t >= T_GRASS && t <= T_USED
-    }
-
-    function generate() {
-        seed = level * 7919 + 17
-        LW = Math.min(150 + level * 25, 300)
-        tiles = Buffer.create(LW * LH)
-        bugs = []
-        const gapChance = Math.min(0.12 + level * 0.025, 0.28)
-        const maxGap = level < 3 ? 2 : 3
-        let tx = 0
-        let h = 3
-        while (tx < LW) {
-            let len = rint(4, 9)
-            let gap = false
-            if (tx < 14) { len = 14; h = 3 }
-            else if (tx > LW - 18) len = LW - tx
-            else if (rnd() < gapChance) gap = true
-            else h = Math.max(2, Math.min(6, h + rint(-2, 2)))
-            if (gap) {
-                const g = rint(2, maxGap)
-                // coin arc over the gap
-                for (let k = 0; k < g; k++) setT(tx + k, LH - h - 3 - (k > 0 && k < g - 1 ? 1 : 0), T_COIN)
-                tx += g
-                continue
-            }
-            for (let k = 0; k < len && tx + k < LW; k++) {
-                const col = tx + k
-                for (let yy = LH - h; yy < LH; yy++) setT(col, yy, yy == LH - h ? T_GRASS : T_DIRT)
-                if (rnd() < 0.12) setT(col, LH - h - 1, T_BUSH)
-            }
-            const inPlay = tx > 16 && tx < LW - 20
-            if (inPlay && len >= 5) {
-                // floating platform with coins and maybe a gem block
-                if (rnd() < 0.55) {
-                    const pl = rint(3, Math.min(5, len - 1))
-                    const px = tx + rint(0, len - pl)
-                    const py = LH - h - 4
-                    if (py > 2) {
-                        for (let k = 0; k < pl; k++) {
-                            setT(px + k, py, rnd() < 0.3 ? T_GEM : T_STONE)
-                            if (rnd() < 0.6) setT(px + k, py - 1, T_COIN)
-                        }
-                    }
-                }
-                if (rnd() < 0.35 + level * 0.06) bugs.push(new Bug((tx + rint(1, len - 2)) * TS, (LH - h - 1) * TS))
-                if (level > 1 && rnd() < 0.18 + level * 0.03) {
-                    const sx = tx + rint(2, len - 2)
-                    if (getT(sx, LH - h - 4) == 0) setT(sx, LH - h - 1, T_SPIKE)
-                }
-            }
-            tx += len
-        }
-        // goal flag and checkpoint
-        flagX = LW - 9
-        for (let yy = 0; yy < LH; yy++) if (solidT(getT(flagX, yy))) { for (let k = 1; k <= 7; k++) setT(flagX, yy - k, k == 7 ? T_FLAG : T_POLE); break }
-        midX = Math.floor(LW / 2) * TS
-    }
-
-    // ---------- collision ----------
-    function solidAt(px: number, py: number): boolean {
-        return solidT(getT(Math.floor(px / TS), Math.floor(py / TS)))
-    }
-
-    function moveX(dx: number) {
-        x += dx
-        if (dx > 0) {
-            if (solidAt(x + PW - 1, y) || solidAt(x + PW - 1, y + PH - 1) || solidAt(x + PW - 1, y + PH / 2)) {
-                x = Math.floor((x + PW - 1) / TS) * TS - PW
-                vx = 0
-            }
-        } else if (dx < 0) {
-            if (solidAt(x, y) || solidAt(x, y + PH - 1) || solidAt(x, y + PH / 2)) {
-                x = (Math.floor(x / TS) + 1) * TS
-                vx = 0
-            }
-        }
-    }
-
-    function moveY(dy: number) {
-        y += dy
-        if (dy > 0) {
-            if (solidAt(x + 1, y + PH) || solidAt(x + PW - 2, y + PH)) {
-                y = Math.floor((y + PH) / TS) * TS - PH
-                if (vy > 160) dust(x + PW / 2, y + PH, 3)
-                vy = 0
-                onGround = true
-            }
-        } else if (dy < 0) {
-            const lx = Math.floor((x + 1) / TS)
-            const rx = Math.floor((x + PW - 2) / TS)
-            const ty = Math.floor(y / TS)
-            if (solidT(getT(lx, ty)) || solidT(getT(rx, ty))) {
-                y = (ty + 1) * TS
-                vy = 0
-                const cx = Math.floor((x + PW / 2) / TS)
-                bump(solidT(getT(cx, ty)) ? cx : (solidT(getT(lx, ty)) ? lx : rx), ty)
-            }
-        }
-    }
-
-    function bump(tx: number, ty: number) {
-        bumpT = 0.15
-        bumpI = ty * LW + tx
-        if (getT(tx, ty) == T_GEM) {
-            setT(tx, ty, T_USED)
-            coins++
-            score += 200
-            sparkle(tx * TS + 4, ty * TS - 4, 5)
-            OS.blip(1300, 60)
-            checkCoins()
-        } else OS.blip(160, 30)
-        // bumping kills a beetle standing on top
-        for (const b of bugs) {
-            if (b.dead) continue
-            if (Math.abs(b.x + 4 - (tx * TS + 4)) < 8 && Math.abs(b.y + 6 - ty * TS) < 3) { b.dead = 1; b.vy = -150; score += 100 }
-        }
-    }
-
-    function checkCoins() {
-        if (coins >= 100) { coins -= 100; lives++; music.powerUp.play() }
-    }
-
-    function dust(px: number, py: number, n: number) {
-        for (const p of parts) {
-            if (n <= 0) break
-            if (p.life > 0) continue
-            p.x = px; p.y = py; p.vx = (Math.random() - 0.5) * 40; p.vy = -Math.random() * 20; p.life = 0.3; p.c = 13
-            n--
-        }
-    }
-    function sparkle(px: number, py: number, n: number) {
-        for (const p of parts) {
-            if (n <= 0) break
-            if (p.life > 0) continue
-            p.x = px; p.y = py; p.vx = (Math.random() - 0.5) * 70; p.vy = -40 - Math.random() * 50; p.life = 0.5; p.c = 5
-            n--
-        }
-    }
-
-    function hurt() {
-        if (inv > 0 || state != 0) return
-        hp--
-        inv = 1.3
-        vy = -170
-        vx = -facing * 60
-        music.zapped.play()
-        if (hp <= 0) die()
-    }
-
-    function die() {
-        state = 1
-        stateT = 1.6
-        vy = -260
-        music.wawawawaa.play()
-    }
-
-    function respawn() {
-        x = checkX
-        y = 0
-        for (let yy = 0; yy < LH; yy++) if (solidAt(x + 2, yy * TS)) { y = yy * TS - PH - 1; break }
-        vx = 0; vy = 0; hp = 3; inv = 1
-        camX = Math.max(0, x - 60)
-    }
-
-    function startLevel() {
-        generate()
-        checkX = 3 * TS
-        respawn()
-        state = 4
-        stateT = 1.6
-    }
-
-    function newGame() {
-        lives = 3
-        coins = 0
-        score = 0
-        level = 1
-        isNew = false
-        best = OS.hiScore(5)
-        startLevel()
-    }
-
-    // ---------- update ----------
-    function update() {
-        const now = control.millis()
-        const dt = Math.max(0, Math.min(0.04, (now - last) / 1000))
-        last = now
-        animT += dt
-        if (bumpT > 0) bumpT -= dt
-        for (const p of parts) {
-            if (p.life <= 0) continue
-            p.life -= dt
-            p.x += p.vx * dt
-            p.y += p.vy * dt
-            p.vy += 300 * dt
-        }
-
-        if (state == 4) { stateT -= dt; if (stateT <= 0) state = 0; return }
-        if (state == 3) return
-        if (state == 1) {
-            vy = Math.min(MAX_FALL, vy + GRAV * dt)
-            y += vy * dt
-            stateT -= dt
-            if (stateT <= 0) {
-                lives--
-                if (lives < 0) {
-                    state = 3
-                    isNew = OS.submitScore(5, score)
-                    best = OS.hiScore(5)
-                } else { respawn(); state = 0 }
-            }
-            return
-        }
-        if (state == 2) {
-            stateT -= dt
-            if (stateT <= 0) { level++; startLevel() }
-            return
-        }
-
-        // ----- input -----
-        let dir = 0
-        if (controller.left.isPressed()) dir -= 1
-        if (controller.right.isPressed()) dir += 1
-        const jumpDown = controller.A.isPressed() || controller.up.isPressed()
-        const top = controller.B.isPressed() ? SPRINT : RUN
-        if (jumpDown && !jumpHeld) jumpBuf = BUFFER
-        jumpHeld = jumpDown
-
-        // ----- horizontal: accelerate, turn fast, brake with friction -----
-        if (dir != 0) {
-            facing = dir
-            const a = onGround ? ACC : ACC_AIR
-            const turning = vx * dir < 0
-            vx += dir * a * (turning ? 1.8 : 1) * dt
-            if (Math.abs(vx) > top) vx = vx > 0 ? Math.max(top, vx - FRICTION * dt) : Math.min(-top, vx + FRICTION * dt)
-        } else if (onGround) {
-            const f = FRICTION * dt
-            vx = Math.abs(vx) <= f ? 0 : vx - (vx > 0 ? f : -f)
-        }
-
-        // ----- jumping: buffer + coyote + variable height -----
-        if (onGround) coyote = COYOTE
-        else coyote -= dt
-        if (jumpBuf > 0) jumpBuf -= dt
-        if (jumpBuf > 0 && coyote > 0) {
-            vy = -JUMP_V - Math.abs(vx) * 0.25
-            onGround = false
-            coyote = 0
-            jumpBuf = 0
-            OS.blip(520, 40)
-        }
-        if (!jumpDown && vy < -JUMP_CUT) vy = -JUMP_CUT
-        vy = Math.min(MAX_FALL, vy + GRAV * dt)
-
-        // ----- move with sub-steps (never more than 3px at once) -----
-        onGround = false
-        let mx = vx * dt
-        let my = vy * dt
-        const steps = Math.max(1, Math.ceil(Math.max(Math.abs(mx), Math.abs(my)) / 3))
-        for (let s = 0; s < steps; s++) {
-            moveX(mx / steps)
-            moveY(my / steps)
-        }
-        if (x < 0) { x = 0; vx = 0 }
-
-        if (onGround && Math.abs(vx) > 1) animT += dt * Math.abs(vx) / 40
-
-        // ----- tiles touched: coins, spikes, flag -----
-        const tx0 = Math.floor(x / TS)
-        const tx1 = Math.floor((x + PW - 1) / TS)
-        const ty0 = Math.floor(y / TS)
-        const ty1 = Math.floor((y + PH - 1) / TS)
-        for (let ty = ty0; ty <= ty1; ty++)
-            for (let tx = tx0; tx <= tx1; tx++) {
-                const t = getT(tx, ty)
-                if (t == T_COIN) {
-                    setT(tx, ty, 0)
-                    coins++
-                    score += 50
-                    sparkle(tx * TS + 4, ty * TS + 4, 3)
-                    OS.blip(1500, 30)
-                    checkCoins()
-                } else if (t == T_SPIKE) {
-                    if (y + PH - 1 >= ty * TS + 3) hurt()
-                } else if (t == T_POLE || t == T_FLAG) {
-                    if (state == 0) {
-                        state = 2
-                        stateT = 2.2
-                        score += 1000 + Math.max(0, (LH - ty) * 100)
-                        music.powerUp.play()
-                    }
-                }
-            }
-        if (x > midX && checkX < midX) { checkX = midX; OS.blip(900, 80) }
-        if (y > LH * TS + 8) die()
-
-        // ----- beetles -----
-        for (let i = bugs.length - 1; i >= 0; i--) {
-            const b = bugs[i]
-            if (Math.abs(b.x - x) > 200) continue        // asleep off-screen
-            if (b.dead) {
-                b.dead += dt
-                if (!b.flat) {          // knocked off: tumble out of the level
-                    b.vy += GRAV * dt
-                    b.y += b.vy * dt
-                }
-                if (b.dead > 2) bugs.removeAt(i)
-                continue
-            }
-            b.vy = Math.min(MAX_FALL, b.vy + GRAV * dt)
-            let ny = b.y + b.vy * dt
-            if (solidAt(b.x + 1, ny + 6) || solidAt(b.x + 6, ny + 6)) {
-                ny = Math.floor((ny + 6) / TS) * TS - 6
-                b.vy = 0
-                // turn at walls and ledges
-                const ahead = b.vx > 0 ? b.x + 8 : b.x - 1
-                if (solidAt(ahead, ny + 2) || !solidAt(ahead, ny + 8) || getT(Math.floor(ahead / TS), Math.floor((ny + 2) / TS)) == T_SPIKE) b.vx = -b.vx
-            }
-            b.y = ny
-            b.x += b.vx * dt
-            if (b.y > LH * TS + 8) { bugs.removeAt(i); continue }
-            // player contact
-            if (x + PW > b.x + 1 && x < b.x + 7 && y + PH > b.y + 1 && y < b.y + 6) {
-                if (vy > 0 && y + PH - b.y < 7) {
-                    b.dead = 1
-                    b.flat = true
-                    vy = jumpDown ? -JUMP_V : -190
-                    score += 100
-                    dust(b.x + 4, b.y + 4, 4)
-                    OS.blip(300, 60)
-                } else hurt()
-            }
-        }
-        if (inv > 0) inv -= dt
-
-        // ----- camera: look ahead in the facing direction, eased -----
-        const target = x + facing * 22 - VW / 2
-        camX += (target - camX) * Math.min(1, dt * 5)
-        camX = Math.max(0, Math.min(LW * TS - VW, camX))
-    }
-
-    // ---------- render ----------
-    function render(t: Image) {
-        const cx = Math.floor(camX)
-        t.fill(9)
-        // parallax
-        const cOff = Math.floor(cx * 0.15) % 200
-        for (let k = 0; k < 3; k++) t.drawTransparentImage(cloudImg, ((k * 70 - cOff) % 210 + 210) % 210 - 30, 12 + k * 7)
-        const f = Math.floor(cx * 0.3) % VW
-        t.drawTransparentImage(hillsFar, -f, 60)
-        t.drawTransparentImage(hillsFar, VW - f, 60)
-        const n = Math.floor(cx * 0.55) % VW
-        t.drawTransparentImage(hillsNear, -n, 80)
-        t.drawTransparentImage(hillsNear, VW - n, 80)
-        t.fillRect(0, 110, VW, 10, 7)
-
-        // tiles on screen only
-        const tx0 = cx >> 3
-        const ox = cx & 7
-        const coinFrame = Math.floor(animT * 5) % 2 == 0
-        for (let tx = 0; tx <= 20; tx++) {
-            const wx = tx0 + tx
-            if (wx >= LW) break
-            for (let ty = 0; ty < LH; ty++) {
-                const id = tiles[ty * LW + wx]
-                if (!id) continue
-                const im = id == T_COIN && !coinFrame ? coin2 : tileImg[id]
-                const lift = bumpT > 0 && bumpI == ty * LW + wx ? -2 : 0
-                t.drawTransparentImage(im, tx * TS - ox, ty * TS + lift)
-            }
-        }
-        // beetles
-        for (const b of bugs) {
-            const sx = Math.floor(b.x) - cx
-            if (sx < -8 || sx > VW) continue
-            if (b.dead) {
-                if (b.flat) t.drawTransparentImage(bugFlat, sx, Math.floor(b.y) + 3)
-                else t.drawTransparentImage(bugImg[0], sx, Math.floor(b.y))
-            } else t.drawTransparentImage(bugImg[Math.floor(animT * 6) % 2], sx, Math.floor(b.y))
-        }
-        for (const p of parts) if (p.life > 0) t.setPixel(Math.floor(p.x) - cx, Math.floor(p.y), p.c)
-
-        // hero
-        if (!(inv > 0 && Math.floor(inv * 16) % 2 == 0)) {
-            let fr = 0
-            if (state == 1 || !onGround) fr = 3
-            else if (Math.abs(vx) > 5) fr = 1 + Math.floor(animT * 2) % 2
-            const im = facing > 0 ? heroR[fr] : heroL[fr]
-            t.drawTransparentImage(im, Math.floor(x) - cx - 1, Math.floor(y))
-        }
-
-        // HUD
-        for (let i = 0; i < 3; i++) {
-            if (i < hp) t.drawTransparentImage(heartImg, 3 + i * 9, 3)
-            else t.drawRect(3 + i * 9, 3, 7, 6, 2)
-        }
-        t.drawTransparentImage(tileImg[T_COIN], 34, 2)
-        t.print("x" + coins, 43, 3, 1, image.font5)
-        t.print("" + score, 74, 3, 1, image.font5)
-        t.print("L" + level + " x" + Math.max(0, lives), 124, 3, 1, image.font5)
-
-        if (state == 4) {
-            t.fillRect(40, 44, 80, 22, 15)
-            OS.center(t, "LEVEL " + level, 48, 5, image.font8)
-            OS.center(t, "LIVES " + lives, 58, 1, image.font5)
-        }
-        if (state == 2) OS.center(t, "LEVEL CLEAR!", 40, Math.floor(stateT * 6) % 2 == 0 ? 5 : 1, image.font8)
-        if (state == 3) OS.endCard(t, "GAME OVER", score, best, isNew, 15, 1, 5)
-    }
-
-    export function start() {
-        scene.setBackgroundColor(9)
-        buildAssets()
-        newGame()
-        controller.A.onEvent(ControllerButtonEvent.Pressed, function () { if (state == 3) newGame() })
-        controller.B.onEvent(ControllerButtonEvent.Pressed, function () { if (state == 3) OS.toMenu() })
-        last = control.millis()
-        game.onUpdate(update)
-        scene.createRenderable(0, function (t: Image, c: scene.Camera) { render(t) })
-    }
-
-    // menu icon (drawn in the default palette; only the menu uses it)
-    export function icon(): Image {
-        const m = image.create(24, 24)
-        m.fill(9)
-        m.fillCircle(19, 4, 2, 1); m.fillCircle(17, 5, 2, 1)
-        m.fillRect(0, 18, 24, 6, 14); m.fillRect(0, 18, 24, 2, 7)
-        m.fillRect(14, 11, 8, 3, 13); m.drawRect(14, 11, 8, 3, 14)
-        m.fillCircle(17, 7, 2, 5); m.setPixel(17, 7, 4)
-        m.fillRect(4, 10, 6, 6, 4); m.fillRect(5, 9, 4, 1, 4)
-        m.setPixel(8, 11, 1); m.setPixel(9, 11, 15)
-        m.fillRect(4, 13, 6, 1, 7)
-        m.fillRect(5, 16, 1, 2, 15); m.fillRect(8, 16, 1, 2, 15)
-        return m
-    }
-
-    OS.register(5, "PIP'S QUEST", "Platform adventure", "ACTION", start, icon)
-}
-
-// ============================================================
-//  GAME 7: CITY HEIST - top-down open-world crime
-//   ON FOOT  D-pad walk, A shoot, B steal / enter the nearest car
-//   IN A CAR Up gas, Down brake/reverse, Left/Right steer,
-//            A shoot ahead, B get out (when slow)
-//   Deliver stolen cars to the green garage for cash. Crimes raise
-//   your WANTED stars (1-5): more police cars, cops on foot who shoot
-//   and can bust you. Stay out of police sight to lose the stars.
-//
-//  Tech: one 42x42 tile city in a Buffer; tile art picked once at
-//  generation; cars pre-rotated to 16 angles at load (no rotation at
-//  draw time); traffic follows right-hand lanes with a tiny grid
-//  rule (no pathfinding); police share one BFS flow field rebuilt
-//  3x per second; far entities are recycled around the player.
-// ============================================================
-namespace Heist {
-    const PAL = hex`000000ffffffe03030801818ffe040ff903080c0ff3060e04aa0402a6a2a505058303038a0a0a88a5a3ad8b888101010`
-    // 1 white | 2 red | 3 dark red | 4 yellow | 5 orange | 6 light blue | 7 blue | 8 grass
-    // 9 dark green | 10 asphalt | 11 dark grey | 12 light grey | 13 brown roof | 14 tan | 15 black
-    const MW = 42
-    const MH = 42
-    const TS = 8
-    const WPX = MW * TS
-    const NK = 5                    // roads at k*64 px, k = 0..NK
-    const T_ROAD = 0
-    const T_SIDE = 1
-    const T_GRASS = 2
-    const T_TREE = 3                // >= 3 is solid
-    const T_BLD = 4
-    const DIRX = [1, 0, -1, 0]      // E S W N
-    const DIRY = [0, 1, 0, -1]
-    const DIRANG = [0, Math.PI / 2, Math.PI, -Math.PI / 2]
-    const CIV_SPEED = 34
-    const CAR_MAX = 95
-    const COP_MAX = 90
-    const MAX_CIV_CARS = 9
-    const MAX_PEDS = 10
-
-    class Car {
-        x: number; y: number; ang: number; spd: number; col: number; hp: number
-        driver: number              // 0 empty, 1 civilian, 2 player, 3 police
-        dir: number; nextDir: number; inInter: boolean; stuckT: number; revT: number; deployT: number; dead: boolean
-        constructor(x: number, y: number, dir: number, col: number, driver: number) {
-            this.x = x; this.y = y; this.dir = dir; this.ang = DIRANG[dir]; this.spd = 0; this.col = col
-            this.hp = 100; this.driver = driver; this.nextDir = -1; this.inInter = false
-            this.stuckT = 0; this.revT = 0; this.deployT = 0; this.dead = false
-        }
-    }
-    class Ped {
-        x: number; y: number; vx: number; vy: number; t: number; cop: boolean; col: number
-        alive: boolean; deadT: number; flee: number; shootT: number; anim: number
-        constructor(x: number, y: number, cop: boolean, col: number) {
-            this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.t = 0; this.cop = cop; this.col = col
-            this.alive = true; this.deadT = 0; this.flee = 0; this.shootT = 1; this.anim = Math.random()
-        }
-    }
-    class Part {
-        x: number; y: number; vx: number; vy: number; life: number; c: number
-        constructor() { this.x = 0; this.y = 0; this.vx = 0; this.vy = 0; this.life = 0; this.c = 2 }
-    }
-
-    let map: Buffer = null
-    let vis: Buffer = null
-    let flow: Buffer = null
-    let queue: number[] = []
-    let tileImgs: Image[] = []
-    let carImgs: Image[] = []       // [col*16 + angle]
-    let wreckImg: Image = null
-    let pedImgs: Image[] = []       // [col*2 + frame], col 5 = cop, col 6 = player
-    let deadImg: Image = null
-    let starOn: Image = null
-    let starOff: Image = null
-    let cashImg: Image = null
-    let cars: Car[] = []
-    let peds: Ped[] = []
-    let parts: Part[] = []
-    let clock: OS.Clock = null
-
-    // player
-    let px = 0
-    let py = 0
-    let fx = 0
-    let fy = 1
-    let hp = 100
-    let car: Car = null
-    let money = 0
-    let heat = 0
-    let seenT = 0
-    let bustT = 0
-    let fireCd = 0
-    let tracerT = 0
-    let trX = 0
-    let trY = 0
-    let hurtT = 0
-    let starFlash = 0
-    let walkT = 0
-    let shake = 0
-    // world
-    let camX = 0
-    let camY = 0
-    let flowT = 0
-    let spawnT = 0
-    let goalX = 0
-    let goalY = 0
-    let msg = ""
-    let msgT = 0
-    let state = 0                   // 0 play, 1 wasted, 2 busted
-    let stateT = 0
-    let best = 0
-    let spawnX = 0
-    let spawnY = 0
-
-    // ---------- art ----------
-    function tile(base: number, spk: number, seed: number): Image {
-        const m = image.create(TS, TS)
-        m.fill(base)
-        for (let i = 0; i < 6; i++) m.setPixel((seed * 7 + i * 13) % 8, (seed * 3 + i * 5) % 8, spk)
-        return m
-    }
-
-    function buildArt() {
-        // tile art indices: 0 road, 1-4 lane dashes, 5 sidewalk, 6 grass, 7 tree, 8.. buildings (3 roofs x top/mid/bottom)
-        const road = tile(10, 11, 1)
-        tileImgs = [road]
-        for (let v = 0; v < 4; v++) {
-            const m = road.clone()
-            for (let k = 0; k < 8; k += 4) {
-                if (v == 0) m.fillRect(7, k, 1, 2, 4)
-                else if (v == 1) m.fillRect(0, k, 1, 2, 4)
-                else if (v == 2) m.fillRect(k, 7, 2, 1, 1)
-                else m.fillRect(k, 0, 2, 1, 1)
-            }
-            tileImgs.push(m)
-        }
-        const side = image.create(TS, TS)
-        side.fill(12)
-        side.drawLine(0, 0, 7, 0, 11); side.drawLine(0, 0, 0, 7, 11)
-        tileImgs.push(side)
-        tileImgs.push(tile(8, 9, 2))
-        const tree = tile(8, 9, 3)
-        tree.fillCircle(4, 4, 3, 9); tree.setPixel(3, 3, 8); tree.setPixel(5, 2, 8)
-        tileImgs.push(tree)
-        const roofs = [13, 11, 3]
-        for (let r = 0; r < 3; r++)
-            for (let part = 0; part < 3; part++) {
-                const m = image.create(TS, TS)
-                m.fill(roofs[r])
-                if (part == 0) m.fillRect(0, 0, 8, 2, 12)              // lit edge
-                if (part == 2) m.fillRect(0, 6, 8, 2, 15)              // shadow
-                if (part == 1 && r != 1) { m.fillRect(2, 2, 3, 3, 11); m.setPixel(3, 3, 12) }   // AC unit
-                tileImgs.push(m)
-            }
-
-        // cars: draw one facing east, rotate into 16 images per colour
-        const bodies = [2, 7, 4, 12, 9, 1]          // last = police
-        carImgs = []
-        for (let c = 0; c < bodies.length; c++) {
-            const b = image.create(12, 12)
-            b.fillRect(1, 3, 10, 6, bodies[c])
-            b.fillRect(4, 4, 4, 4, c == 5 ? 15 : 11)            // roof (police: black)
-            b.fillRect(7, 4, 1, 4, 6)                           // windscreen
-            b.setPixel(10, 3, 4); b.setPixel(10, 8, 4)          // headlights
-            b.setPixel(1, 3, 3); b.setPixel(1, 8, 3)            // tail lights
-            for (let k = 0; k < 16; k++) {
-                const a = k * Math.PI / 8
-                const ca = Math.cos(a)
-                const sa = Math.sin(a)
-                const m = image.create(12, 12)
-                for (let y = 0; y < 12; y++)
-                    for (let x = 0; x < 12; x++) {
-                        const dx = x - 5.5
-                        const dy = y - 5.5
-                        const sx = Math.round(ca * dx + sa * dy + 5.5)
-                        const sy = Math.round(-sa * dx + ca * dy + 5.5)
-                        if (sx >= 0 && sy >= 0 && sx < 12 && sy < 12) {
-                            const v = b.getPixel(sx, sy)
-                            if (v) m.setPixel(x, y, v)
-                        }
-                    }
-                carImgs.push(m)
-            }
-        }
-        wreckImg = image.create(12, 12)
-        wreckImg.fillRect(1, 3, 10, 6, 11); wreckImg.fillRect(3, 4, 5, 4, 15); wreckImg.setPixel(5, 5, 5)
-
-        const shirts = ["2", "7", "5", "9", "d", "7", "1"]
-        const hair = ["f", "d", "f", "e", "f", "f", "f"]
-        pedImgs = []
-        for (let i = 0; i < shirts.length; i++) {
-            const s = shirts[i]
-            const h = i == 5 ? "b" : hair[i]
-            for (let f = 0; f < 2; f++) {
-                const rows = [
-                    ".." + h + h + "..",
-                    "." + h + h + h + h + ".",
-                    s + s + h + h + s + s,
-                    s + s + s + s + s + s,
-                    "." + s + s + s + s + ".",
-                    f == 0 ? "e....e" : ".e..e."]
-                pedImgs.push(OS.pic(rows))
-            }
-        }
-        deadImg = OS.pic(["..22..", ".2332.", "223322", ".2.32."])
-        starOn = OS.pic(["...4...", "..444..", "4444444", ".44444.", ".44.44.", "4.....4"])
-        starOff = OS.pic(["...b...", "..b.b..", "bb...bb", ".b...b.", ".b.b.b.", "b.....b"])
-        cashImg = OS.pic(["88888", "81418", "88888"])
-        for (let i = 0; i < 24; i++) parts.push(new Part())
-        for (let i = 0; i < MW * MH; i++) queue.push(0)
-    }
-
-    // ---------- city ----------
-    function buildCity() {
-        map = Buffer.create(MW * MH)
-        vis = Buffer.create(MW * MH)
-        flow = Buffer.create(MW * MH)
-        const blockKind: number[] = []
-        for (let i = 0; i < 36; i++) blockKind.push(Math.random() < 0.22 ? -1 : randint(0, 2))
-        blockKind[2 * 6 + 2] = -1                    // central park = hospital / spawn
-        for (let y = 0; y < MH; y++)
-            for (let x = 0; x < MW; x++) {
-                const i = y * MW + x
-                const rx = x % 8 < 2
-                const ry = y % 8 < 2
-                if (rx || ry) {
-                    map[i] = T_ROAD
-                    vis[i] = rx && ry ? 0 : (rx ? (x % 8 == 0 ? 1 : 2) : (y % 8 == 0 ? 3 : 4))
-                    continue
-                }
-                const bx = x % 8
-                const by = y % 8
-                if (bx == 2 || bx == 7 || by == 2 || by == 7) { map[i] = T_SIDE; vis[i] = 5; continue }
-                const k = blockKind[(y >> 3) * 6 + (x >> 3)]
-                if (k < 0) {
-                    const tree = (bx == 3 || bx == 6) && (by == 3 || by == 6) && Math.random() < 0.7
-                    map[i] = tree ? T_TREE : T_GRASS
-                    vis[i] = tree ? 7 : 6
-                } else {
-                    map[i] = T_BLD
-                    vis[i] = 8 + k * 3 + (by == 3 ? 0 : (by == 6 ? 2 : 1))
-                }
-            }
-        spawnX = 2 * 64 + 36
-        spawnY = 2 * 64 + 36
-    }
-
-    function solidAt(x: number, y: number): boolean {
-        if (x < 0 || y < 0 || x >= WPX || y >= WPX) return true
-        return map[Math.floor(y / TS) * MW + Math.floor(x / TS)] >= T_TREE
-    }
-    function tileAt(x: number, y: number): number {
-        if (x < 0 || y < 0 || x >= WPX || y >= WPX) return T_BLD
-        return map[Math.floor(y / TS) * MW + Math.floor(x / TS)]
-    }
-    function blocked(x: number, y: number, r: number): boolean {
-        return solidAt(x - r, y - r) || solidAt(x + r, y - r) || solidAt(x - r, y + r) || solidAt(x + r, y + r)
-    }
-    function angDiff(a: number, b: number): number {
-        let d = b - a
-        while (d > Math.PI) d -= 2 * Math.PI
-        while (d < -Math.PI) d += 2 * Math.PI
-        return d
-    }
-    function playerX(): number { return car ? car.x : px }
-    function playerY(): number { return car ? car.y : py }
-    function dist2(ax: number, ay: number, bx: number, by: number): number {
-        return (ax - bx) * (ax - bx) + (ay - by) * (ay - by)
-    }
-
-    function buildFlow() {
-        flow.fill(255)
-        const s = Math.floor(playerY() / TS) * MW + Math.floor(playerX() / TS)
-        if (s < 0 || s >= MW * MH) return
-        flow[s] = 0
-        let head = 0
-        let tail = 0
-        queue[tail++] = s
-        while (head < tail) {
-            const i = queue[head++]
-            const d = flow[i] + 1
-            if (d >= 250) continue
-            const x = i % MW
-            if (x > 0 && map[i - 1] < T_TREE && flow[i - 1] == 255) { flow[i - 1] = d; queue[tail++] = i - 1 }
-            if (x < MW - 1 && map[i + 1] < T_TREE && flow[i + 1] == 255) { flow[i + 1] = d; queue[tail++] = i + 1 }
-            if (i >= MW && map[i - MW] < T_TREE && flow[i - MW] == 255) { flow[i - MW] = d; queue[tail++] = i - MW }
-            if (i < MW * (MH - 1) && map[i + MW] < T_TREE && flow[i + MW] == 255) { flow[i + MW] = d; queue[tail++] = i + MW }
-        }
-    }
-
-    // next waypoint towards the player along the flow field
-    function flowTarget(x: number, y: number): number {
-        const tx = Math.floor(x / TS)
-        const ty = Math.floor(y / TS)
-        const i0 = ty * MW + tx
-        let bi = i0
-        let bd = flow[i0]
-        if (tx > 0 && flow[i0 - 1] < bd) { bd = flow[i0 - 1]; bi = i0 - 1 }
-        if (tx < MW - 1 && flow[i0 + 1] < bd) { bd = flow[i0 + 1]; bi = i0 + 1 }
-        if (ty > 0 && flow[i0 - MW] < bd) { bd = flow[i0 - MW]; bi = i0 - MW }
-        if (ty < MH - 1 && flow[i0 + MW] < bd) { bd = flow[i0 + MW]; bi = i0 + MW }
-        return bi
-    }
-
-    // ---------- crime & feedback ----------
-    function addHeat(v: number) {
-        const before = Math.floor(heat)
-        heat = Math.min(5.99, heat + v)
-        if (Math.floor(heat) > before) { starFlash = 1.5; music.siren.play() }
-        seenT = 0
-    }
-    function burst(x: number, y: number, n: number, c: number, sp: number) {
-        for (const p of parts) {
-            if (n <= 0) break
-            if (p.life > 0) continue
-            const a = Math.random() * 6.28
-            p.x = x; p.y = y; p.vx = Math.cos(a) * sp * Math.random(); p.vy = Math.sin(a) * sp * Math.random()
-            p.life = 0.4 + Math.random() * 0.3; p.c = c
-            n--
-        }
-    }
-    function hurtPlayer(d: number) {
-        if (state != 0) return
-        if (car) { car.hp -= d; if (car.hp <= 0) explode(car) }
-        else { hp -= d; hurtT = 0.25 }
-        if (hp <= 0) { hp = 0; endRun(1) }
-    }
-    function killPed(p: Ped, byPlayer: boolean) {
-        if (!p.alive) return
-        p.alive = false
-        p.deadT = 0
-        burst(p.x, p.y, 6, 2, 30)
-        if (byPlayer) addHeat(p.cop ? 2 : 1)
-        if (Math.random() < 0.6) {
-            const c = new Ped(p.x + 3, p.y, false, 0)
-            c.alive = false; c.deadT = -1; c.shootT = randint(5, 40)     // reused as a cash drop
-            peds.push(c)
-        }
-        OS.blip(140, 60)
-    }
-    function explode(c: Car) {
-        if (c.dead) return
-        c.dead = true
-        c.spd = 0
-        burst(c.x, c.y, 16, 5, 60)
-        burst(c.x, c.y, 8, 4, 40)
-        shake = 0.4
-        music.bigCrash.play()
-        for (const p of peds) if (p.alive && dist2(p.x, p.y, c.x, c.y) < 400) killPed(p, c.driver == 2)
-        if (c == car) { car = null; px = c.x; py = c.y + 8; hp -= 40; if (hp <= 0) { hp = 0; endRun(1) } }
-        else if (!car && dist2(px, py, c.x, c.y) < 600) hurtPlayer(30)
-        if (c.driver == 3) addHeat(1.5)
-        c.driver = 0
-    }
-
-    function endRun(kind: number) {
-        if (state != 0) return
-        OS.submitScore(6, money)
-        best = OS.hiScore(6)
-        state = kind
-        stateT = 2.8
-        music.wawawawaa.play()
-    }
-
-    function respawn() {
-        money = Math.floor(money * (state == 2 ? 0.7 : 0.8))
-        state = 0
-        hp = 100
-        heat = 0
-        car = null
-        px = spawnX
-        py = spawnY
-        cars = cars.filter(c => c.driver != 3)
-        peds = peds.filter(p => !p.cop)
-    }
-
-    // ---------- spawning ----------
-    function laneSpot(minD: number, maxD: number): Car {
-        for (let tries = 0; tries < 20; tries++) {
-            const vert = Math.random() < 0.5
-            const k = randint(0, NK)
-            const along = randint(16, WPX - 16)
-            const dir = vert ? (Math.random() < 0.5 ? 1 : 3) : (Math.random() < 0.5 ? 0 : 2)
-            let x = 0
-            let y = 0
-            if (vert) { x = k * 64 + (dir == 1 ? 4 : 12); y = along } else { y = k * 64 + (dir == 0 ? 12 : 4); x = along }
-            const d = dist2(x, y, playerX(), playerY())
-            if (d < minD * minD || d > maxD * maxD) continue
-            if (Math.abs(x - playerX()) < 90 && Math.abs(y - playerY()) < 70) continue    // never pop in on screen
-            return new Car(x, y, dir, 0, 1)
-        }
-        return null
-    }
-
-    function sideSpot(): number {
-        for (let tries = 0; tries < 20; tries++) {
-            const x = randint(4, WPX - 4)
-            const y = randint(4, WPX - 4)
-            if (tileAt(x, y) != T_SIDE) continue
-            const d = dist2(x, y, playerX(), playerY())
-            if (d < 110 * 110 || d > 200 * 200) continue
-            return y * 1000 + x
-        }
-        return -1
-    }
-
-    function newGoal() {
-        for (let tries = 0; tries < 60; tries++) {
-            const x = randint(2, MW - 3)
-            const y = randint(2, MH - 3)
-            if (map[y * MW + x] != T_SIDE) continue
-            const wx = x * TS + 4
-            const wy = y * TS + 4
-            if (dist2(wx, wy, playerX(), playerY()) < 140 * 140) continue
-            goalX = wx
-            goalY = wy
-            return
-        }
-    }
-
-    function population(dt: number) {
-        const ppx = playerX()
-        const ppy = playerY()
-        let civ = 0
-        let cops = 0
-        for (let i = cars.length - 1; i >= 0; i--) {
-            const c = cars[i]
-            const far = dist2(c.x, c.y, ppx, ppy) > 300 * 300
-            if (c != car && far && (c.driver != 3 || heat < 1)) { cars.removeAt(i); continue }
-            if (c.driver == 3) cops++
-            else if (c != car) civ++
-        }
-        for (let i = peds.length - 1; i >= 0; i--) {
-            const p = peds[i]
-            if (dist2(p.x, p.y, ppx, ppy) > 230 * 230 && (!p.cop || heat < 1)) peds.removeAt(i)
-        }
-        spawnT -= dt
-        if (spawnT > 0) return
-        spawnT = 0.5
-        if (civ < MAX_CIV_CARS) {
-            const c = laneSpot(130, 260)
-            if (c) { c.col = randint(0, 4); cars.push(c) }
-        }
-        const stars = Math.floor(heat)
-        const wantCops = stars >= 5 ? 5 : Math.min(stars, 4)
-        if (cops < wantCops) {
-            const c = laneSpot(150, 230)
-            if (c) { c.col = 5; c.driver = 3; c.hp = 140; cars.push(c) }
-        }
-        let alive = 0
-        for (const p of peds) if (p.alive && !p.cop) alive++
-        if (alive < MAX_PEDS) {
-            const s = sideSpot()
-            if (s >= 0) peds.push(new Ped(s % 1000, Math.idiv(s, 1000), false, randint(0, 4)))
-        }
-    }
-
-    // ---------- vehicles ----------
-    function moveCar(c: Car, dt: number) {
-        const vx = Math.cos(c.ang) * c.spd * dt
-        const vy = Math.sin(c.ang) * c.spd * dt
-        let hit = false
-        if (!blocked(c.x + vx, c.y, 4)) c.x += vx; else hit = true
-        if (!blocked(c.x, c.y + vy, 4)) c.y += vy; else hit = true
-        if (hit) {
-            if (Math.abs(c.spd) > 35) {
-                c.hp -= Math.abs(c.spd) / 8
-                burst(c.x + Math.cos(c.ang) * 5, c.y + Math.sin(c.ang) * 5, 3, 4, 30)
-                if (c == car) { shake = 0.15; OS.blip(90, 60) }
-                if (c.hp <= 0) explode(c)
-            }
-            c.spd *= -0.3
-        }
-        // run people over
-        if (Math.abs(c.spd) > 25) {
-            for (const p of peds)
-                if (p.alive && dist2(p.x, p.y, c.x, c.y) < 30) killPed(p, c.driver == 2)
-        }
-    }
-
-    function drive(c: Car, throttle: number, steer: number, dt: number) {
-        const max = c.driver == 3 ? COP_MAX : CAR_MAX
-        if (throttle > 0) c.spd += (c.spd < 0 ? 170 : 75) * dt
-        else if (throttle < 0) c.spd -= (c.spd > 0 ? 170 : 60) * dt
-        else c.spd -= OS.sgn(c.spd) * Math.min(Math.abs(c.spd), 45 * dt)
-        if (c.spd > max) c.spd = max
-        if (c.spd < -38) c.spd = -38
-        const grip = Math.min(1, Math.abs(c.spd) / 35)
-        c.ang += steer * 3.0 * grip * (c.spd < 0 ? -1 : 1) * dt
-        moveCar(c, dt)
-    }
-
-    function civDrive(c: Car, dt: number) {
-        let target = CIV_SPEED
-        for (const o of cars) {
-            if (o == c || o.dead) continue
-            const dx = o.x - c.x
-            const dy = o.y - c.y
-            const ahead = dx * DIRX[c.dir] + dy * DIRY[c.dir]
-            const side = Math.abs(dx * DIRY[c.dir] - dy * DIRX[c.dir])
-            if (ahead > 0 && ahead < 17 && side < 6) target = 0
-        }
-        if (!car) {
-            const dx = px - c.x
-            const dy = py - c.y
-            const ahead = dx * DIRX[c.dir] + dy * DIRY[c.dir]
-            if (ahead > 0 && ahead < 14 && Math.abs(dx * DIRY[c.dir] - dy * DIRX[c.dir]) < 6) target = 0
-        }
-        c.spd += (target - c.spd) * Math.min(1, dt * 3)
-        // stuck behind a wreck or a parked car: give up and turn around
-        if (c.spd < 2) c.stuckT += dt; else c.stuckT = 0
-        if (c.stuckT > 2.5) { c.stuckT = 0; c.dir = (c.dir + 2) % 4; c.nextDir = -1 }
-        const ox = c.x
-        const oy = c.y
-        const k = Math.floor(c.x / 64)
-        const m = Math.floor(c.y / 64)
-        const nx = c.x + DIRX[c.dir] * c.spd * dt
-        const ny = c.y + DIRY[c.dir] * c.spd * dt
-        if (blocked(nx, ny, 3)) { c.dir = (c.dir + 2) % 4; return }
-        c.x = nx
-        c.y = ny
-        if (DIRX[c.dir] != 0) c.y += (m * 64 + (c.dir == 0 ? 12 : 4) - c.y) * Math.min(1, dt * 4)
-        else c.x += (k * 64 + (c.dir == 1 ? 4 : 12) - c.x) * Math.min(1, dt * 4)
-        const inter = (c.x % 64) < 16 && (c.y % 64) < 16
-        if (inter && !c.inInter) {
-            const opts: number[] = []
-            for (let d = 0; d < 4; d++) {
-                if (d == (c.dir + 2) % 4) continue
-                if ((d == 0 && k >= NK) || (d == 2 && k <= 0) || (d == 1 && m >= NK) || (d == 3 && m <= 0)) continue
-                opts.push(d)
-                if (d == c.dir) opts.push(d)            // going straight is twice as likely
-            }
-            c.nextDir = opts.length > 0 ? opts[randint(0, opts.length - 1)] : (c.dir + 2) % 4
-        }
-        c.inInter = inter
-        if (c.nextDir >= 0 && c.nextDir != c.dir && inter) {
-            const nd = c.nextDir
-            if (DIRX[nd] == 0) {
-                const tp = k * 64 + (nd == 1 ? 4 : 12)
-                if ((ox - tp) * (c.x - tp) <= 0) { c.x = tp; c.dir = nd; c.nextDir = -1 }
-            } else {
-                const tp = m * 64 + (nd == 0 ? 12 : 4)
-                if ((oy - tp) * (c.y - tp) <= 0) { c.y = tp; c.dir = nd; c.nextDir = -1 }
-            }
-        }
-        c.ang += angDiff(c.ang, DIRANG[c.dir]) * Math.min(1, dt * 8)
-        if (c.spd > 25) for (const p of peds) if (p.alive && dist2(p.x, p.y, c.x, c.y) < 25) killPed(p, false)
-    }
-
-    function copDrive(c: Car, dt: number) {
-        const ppx = playerX()
-        const ppy = playerY()
-        const d2 = dist2(c.x, c.y, ppx, ppy)
-        let tx = ppx
-        let ty = ppy
-        if (d2 > 36 * 36) {
-            const bi = flowTarget(c.x, c.y)
-            tx = (bi % MW) * TS + 4
-            ty = Math.idiv(bi, MW) * TS + 4
-        }
-        const want = Math.atan2(ty - c.y, tx - c.x)
-        const diff = angDiff(c.ang, want)
-        let steer = Math.max(-1, Math.min(1, diff * 2))
-        let throttle = Math.abs(diff) > 1.4 ? 0.3 : 1
-        if (!car && d2 < 30 * 30) throttle = -1          // brake next to a suspect on foot
-        if (Math.abs(c.spd) < 6 && throttle > 0) c.stuckT += dt; else c.stuckT = 0
-        if (c.stuckT > 0.8) { c.revT = 0.6; c.stuckT = 0 }
-        if (c.revT > 0) { c.revT -= dt; throttle = -1; steer = -steer }
-        drive(c, throttle, steer, dt)
-        c.deployT -= dt
-        if (!car && d2 < 40 * 40 && Math.abs(c.spd) < 25 && c.deployT <= 0 && heat >= 1) {
-            c.deployT = 4
-            peds.push(new Ped(c.x, c.y + 7, true, 5))
-        }
-    }
-
-    function collideCars() {
-        for (let i = 0; i < cars.length; i++) {
-            const a = cars[i]
-            for (let j = i + 1; j < cars.length; j++) {
-                const b = cars[j]
-                const d2 = dist2(a.x, a.y, b.x, b.y)
-                if (d2 >= 81 || d2 < 0.01) continue
-                const d = Math.sqrt(d2)
-                const ux = (b.x - a.x) / d
-                const uy = (b.y - a.y) / d
-                const push = (9 - d) / 2
-                if (!blocked(a.x - ux * push, a.y - uy * push, 4)) { a.x -= ux * push; a.y -= uy * push }
-                if (!blocked(b.x + ux * push, b.y + uy * push, 4)) { b.x += ux * push; b.y += uy * push }
-                const impact = Math.abs(a.spd) + Math.abs(b.spd)
-                if (impact > 40) {
-                    a.hp -= impact / 10
-                    b.hp -= impact / 10
-                    burst((a.x + b.x) / 2, (a.y + b.y) / 2, 3, 4, 30)
-                    if (a == car || b == car) {
-                        shake = 0.2
-                        OS.blip(80, 70)
-                        const other = a == car ? b : a
-                        if (other.driver == 3) addHeat(0.3)
-                        else if (other.driver == 1) addHeat(0.1)
-                    }
-                    if (a.hp <= 0) explode(a)
-                    if (b.hp <= 0) explode(b)
-                }
-                a.spd *= 0.5
-                b.spd *= 0.5
-            }
-        }
-    }
-
-    // ---------- guns ----------
-    function shoot(ox: number, oy: number, dx: number, dy: number) {
-        let wall = 0
-        while (wall < 110 && !solidAt(ox + dx * wall, oy + dy * wall)) wall += 3
-        let bestD = wall
-        let hitPed: Ped = null
-        let hitCar: Car = null
-        for (const p of peds) {
-            if (!p.alive) continue
-            const rx = p.x - ox
-            const ry = p.y - oy
-            const along = rx * dx + ry * dy
-            if (along <= 0 || along >= bestD) continue
-            const perp = rx * dy - ry * dx
-            if (perp * perp < 16) { bestD = along; hitPed = p; hitCar = null }
-        }
-        for (const c of cars) {
-            if (c.dead || c == car) continue
-            const rx = c.x - ox
-            const ry = c.y - oy
-            const along = rx * dx + ry * dy
-            if (along <= 0 || along >= bestD) continue
-            const perp = rx * dy - ry * dx
-            if (perp * perp < 30) { bestD = along; hitCar = c; hitPed = null }
-        }
-        trX = ox + dx * bestD
-        trY = oy + dy * bestD
-        tracerT = 0.05
-        music.pewPew.play()
-        if (hitPed) killPed(hitPed, true)
-        else if (hitCar) {
-            hitCar.hp -= 15
-            burst(trX, trY, 3, 4, 25)
-            if (hitCar.driver == 3) addHeat(0.5)
-            if (hitCar.hp <= 0) explode(hitCar)
-        } else burst(trX, trY, 2, 12, 20)
-        for (const p of peds) if (p.alive && !p.cop && dist2(p.x, p.y, ox, oy) < 90 * 90) p.flee = 3
-        for (const c of cars) if (c.driver == 3 && dist2(c.x, c.y, ox, oy) < 110 * 110) addHeat(0.25)
-    }
-
-    // ---------- people ----------
-    function updatePeds(dt: number) {
-        const ppx = playerX()
-        const ppy = playerY()
-        let near = false
-        for (let i = peds.length - 1; i >= 0; i--) {
-            const p = peds[i]
-            if (!p.alive) {
-                if (p.deadT < 0) {           // cash drop
-                    if (!car && dist2(p.x, p.y, px, py) < 40) {
-                        money += p.shootT
-                        msg = "+$" + p.shootT
-                        msgT = 1
-                        OS.blip(1200, 40)
-                        peds.removeAt(i)
-                    }
-                    continue
-                }
-                p.deadT += dt
-                if (p.deadT > 12) peds.removeAt(i)
-                continue
-            }
-            p.anim += dt
-            if (p.cop && heat >= 1) {
-                const d2 = dist2(p.x, p.y, ppx, ppy)
-                if (d2 < 110 * 110) near = true
-                if (d2 > 14 * 14) {
-                    const bi = flowTarget(p.x, p.y)
-                    let tx = (bi % MW) * TS + 4
-                    let ty = Math.idiv(bi, MW) * TS + 4
-                    if (d2 < 30 * 30) { tx = ppx; ty = ppy }
-                    const dx = tx - p.x
-                    const dy = ty - p.y
-                    const l = Math.sqrt(dx * dx + dy * dy) + 0.01
-                    p.vx = dx / l * 32
-                    p.vy = dy / l * 32
-                } else { p.vx = 0; p.vy = 0 }
-                p.shootT -= dt
-                if (d2 < 75 * 75 && p.shootT <= 0) {
-                    p.shootT = 0.9 + Math.random() * 0.5
-                    trX = ppx; trY = ppy; tracerT = 0.05
-                    music.pewPew.play()
-                    if (Math.random() < 0.45) hurtPlayer(car ? 4 : 6)
-                }
-                if (!car && d2 < 49) bustT += dt
-            } else if (p.cop) {
-                p.vx = 0; p.vy = 0
-            } else {
-                p.t -= dt
-                if (p.flee > 0) {
-                    p.flee -= dt
-                    const dx = p.x - ppx
-                    const dy = p.y - ppy
-                    const l = Math.sqrt(dx * dx + dy * dy) + 0.01
-                    p.vx = dx / l * 40
-                    p.vy = dy / l * 40
-                } else if (p.t <= 0) {
-                    p.t = 1.5 + Math.random() * 3
-                    const d = randint(0, 3)
-                    p.vx = DIRX[d] * 13
-                    p.vy = DIRY[d] * 13
-                }
-            }
-            const nx = p.x + p.vx * dt
-            const ny = p.y + p.vy * dt
-            const civStays = !p.cop && p.flee <= 0
-            if (blocked(nx, ny, 2) || (civStays && tileAt(nx, ny) == T_ROAD)) { p.t = 0; p.vx = -p.vx; p.vy = -p.vy }
-            else { p.x = nx; p.y = ny }
-        }
-        if (near) seenT = 0
-    }
-
-    // ---------- main update ----------
-    function update() {
-        const dt = clock.tick(0.05)
-        if (shake > 0) shake -= dt
-        for (const p of parts) {
-            if (p.life <= 0) continue
-            p.life -= dt
-            p.x += p.vx * dt
-            p.y += p.vy * dt
-        }
-        if (state != 0) {
-            stateT -= dt
-            if (stateT <= 0) respawn()
-            return
-        }
-
-        let ix = 0
-        let iy = 0
-        if (controller.left.isPressed()) ix -= 1
-        if (controller.right.isPressed()) ix += 1
-        if (controller.up.isPressed()) iy -= 1
-        if (controller.down.isPressed()) iy += 1
-        fireCd -= dt
-
-        if (car) {
-            drive(car, -iy, ix, dt)
-            if (controller.A.isPressed() && fireCd <= 0) {
-                fireCd = 0.22
-                shoot(car.x + Math.cos(car.ang) * 7, car.y + Math.sin(car.ang) * 7, Math.cos(car.ang), Math.sin(car.ang))
-            }
-        } else {
-            if (ix != 0 || iy != 0) {
-                const inv = ix != 0 && iy != 0 ? 0.7071 : 1
-                fx = ix * inv
-                fy = iy * inv
-                const nx = px + fx * 42 * dt
-                const ny = py + fy * 42 * dt
-                if (!blocked(nx, py, 2)) px = nx
-                if (!blocked(px, ny, 2)) py = ny
-                walkT += dt
-            }
-            if (controller.A.isPressed() && fireCd <= 0) {
-                fireCd = 0.28
-                shoot(px + fx * 4, py + fy * 4, fx, fy)
-            }
-        }
-
-        for (const c of cars) {
-            if (c.dead || c == car) continue
-            if (c.driver == 1) civDrive(c, dt)
-            else if (c.driver == 3) { if (heat >= 1) copDrive(c, dt); else drive(c, 0, 0, dt) }
-            else drive(c, 0, 0, dt)
-        }
-        collideCars()
-        updatePeds(dt)
-
-        // wanted level: stars only drop while no officer can see you
-        seenT += dt
-        for (const c of cars) if (c.driver == 3 && dist2(c.x, c.y, playerX(), playerY()) < 110 * 110) seenT = 0
-        if (heat >= 1 && seenT > 7) { heat = Math.floor(heat) - 1 + 0.5; seenT = 0; OS.blip(500, 60) }
-        if (heat < 1) heat = Math.max(0, heat - dt * 0.05)
-        if (heat < 1 || car) bustT = Math.max(0, bustT - dt)
-        if (bustT > 1.2) endRun(2)
-
-        flowT -= dt
-        if (flowT <= 0 && heat >= 1) { flowT = 0.35; buildFlow() }
-        population(dt)
-
-        // delivery mission
-        if (car && dist2(car.x, car.y, goalX, goalY) < 14 * 14) {
-            if (heat >= 1) { if (msgT <= 0) { msg = "LOSE THE COPS FIRST!"; msgT = 1.5 } }
-            else {
-                const pay = 150 + Math.floor(car.hp) * 3
-                money += pay
-                msg = "DELIVERED +$" + pay
-                msgT = 2
-                music.powerUp.play()
-                const i = cars.indexOf(car)
-                if (i >= 0) cars.removeAt(i)
-                px = goalX; py = goalY - 10; car = null
-                OS.submitScore(6, money)
-                newGoal()
-            }
-        }
-        if (car && car.dead) car = null
         if (msgT > 0) msgT -= dt
-        if (starFlash > 0) starFlash -= dt
-        if (tracerT > 0) tracerT -= dt
-        if (hurtT > 0) hurtT -= dt
-
-        // camera leads the car a little
-        let cx = playerX() - 80
-        let cy = playerY() - 64
-        if (car) { cx += Math.cos(car.ang) * car.spd * 0.35; cy += Math.sin(car.ang) * car.spd * 0.35 }
-        camX += (cx - camX) * Math.min(1, dt * 6)
-        camY += (cy - camY) * Math.min(1, dt * 6)
-        camX = Math.max(0, Math.min(WPX - 160, camX))
-        camY = Math.max(0, Math.min(WPX - 120, camY))
-    }
-
-    function onB() {
-        if (state != 0) return
-        if (car) {
-            if (Math.abs(car.spd) > 25) return
-            const offs = [-10, 10]
-            for (const o of offs) {
-                const ex = car.x + Math.cos(car.ang + Math.PI / 2) * o
-                const ey = car.y + Math.sin(car.ang + Math.PI / 2) * o
-                if (!blocked(ex, ey, 2)) { px = ex; py = ey; car.driver = 0; car.spd = 0; car = null; OS.blip(300, 40); return }
-            }
+        for (let i = 0; i < pL.length; i++) if (pL[i] > 0) { pL[i] -= dt; pY[i] += pV[i] * dt; pV[i] += 80 * dt }
+        if (over) return
+        if (clearRows.length > 0) {
+            clearT -= dt
+            if (clearT <= 0) finishClear()
             return
         }
-        let bestC: Car = null
-        let bd = 14 * 14
-        for (const c of cars) {
-            if (c.dead) continue
-            const d = dist2(c.x, c.y, px, py)
-            if (d < bd) { bd = d; bestC = c }
-        }
-        if (!bestC) return
-        if (bestC.driver == 1 || bestC.driver == 3) {
-            const out = new Ped(bestC.x, bestC.y + 7, bestC.driver == 3, bestC.driver == 3 ? 5 : randint(0, 4))
-            out.flee = 4
-            peds.push(out)
-            addHeat(bestC.driver == 3 ? 1.5 : 0.5)
-            msg = "CAR STOLEN"
-            msgT = 1
-        }
-        bestC.driver = 2
-        bestC.nextDir = -1
-        car = bestC
-        OS.blip(600, 50)
-    }
 
-    // ---------- render ----------
-    function render(t: Image) {
-        const sx = shake > 0 ? randint(-2, 2) : 0
-        const cx = Math.floor(camX) + sx
-        const cy = Math.floor(camY)
-        const tx0 = Math.max(0, cx >> 3)
-        const ty0 = Math.max(0, cy >> 3)
-        for (let ty = ty0; ty <= ty0 + 15 && ty < MH; ty++)
-            for (let tx = tx0; tx <= tx0 + 20 && tx < MW; tx++)
-                t.drawImage(tileImgs[vis[ty * MW + tx]], tx * TS - cx, ty * TS - cy)
-
-        // garage marker
-        const gx = goalX - cx
-        const gy = goalY - cy
-        const pulse = Math.floor(control.millis() / 200) % 2
-        t.drawRect(gx - 7 - pulse, gy - 7 - pulse, 14 + pulse * 2, 14 + pulse * 2, 8)
-        t.drawRect(gx - 5, gy - 5, 10, 10, 9)
-
-        for (const p of peds) {
-            const x = Math.floor(p.x) - cx - 3
-            const y = Math.floor(p.y) - cy - 3
-            if (x < -8 || y < -8 || x > 160 || y > 120) continue
-            if (!p.alive) {
-                if (p.deadT < 0) t.drawTransparentImage(cashImg, x, y + 2)
-                else t.drawTransparentImage(deadImg, x, y + 1)
-            } else t.drawTransparentImage(pedImgs[p.col * 2 + (Math.floor(p.anim * 5) % 2)], x, y)
-        }
-        for (const c of cars) {
-            const x = Math.floor(c.x) - cx - 6
-            const y = Math.floor(c.y) - cy - 6
-            if (x < -12 || y < -12 || x > 160 || y > 120) continue
-            if (c.dead) { t.drawTransparentImage(wreckImg, x, y); continue }
-            let k = Math.round(c.ang / (Math.PI / 8)) % 16
-            if (k < 0) k += 16
-            t.drawTransparentImage(carImgs[c.col * 16 + k], x, y)
-            if (c.driver == 3 && heat >= 1) {
-                const f = Math.floor(control.millis() / 120) % 2
-                t.setPixel(x + 5, y + 6, f == 0 ? 2 : 7)
-                t.setPixel(x + 6, y + 5, f == 0 ? 7 : 2)
+        // auto-repeat shifting
+        let dir = 0
+        if (controller.left.isPressed()) dir = -1
+        else if (controller.right.isPressed()) dir = 1
+        if (dir != dasDir) {
+            dasDir = dir
+            dasT = 0
+            if (dir != 0) tryMove(dir)
+        } else if (dir != 0) {
+            dasT += dt
+            while (dasT >= DAS) {
+                if (!tryMove(dir)) { dasT = DAS; break }
+                dasT -= ARR
             }
         }
-        for (const p of parts) if (p.life > 0) t.setPixel(Math.floor(p.x) - cx, Math.floor(p.y) - cy, p.c)
-        if (!car && state == 0) {
-            const x = Math.floor(px) - cx
-            const y = Math.floor(py) - cy
-            if (!(hurtT > 0 && Math.floor(hurtT * 30) % 2 == 0)) t.drawTransparentImage(pedImgs[12 + (Math.floor(walkT * 6) % 2)], x - 3, y - 3)
-            t.drawLine(x, y, x + Math.round(fx * 4), y + Math.round(fy * 4), 11)
-        }
-        if (tracerT > 0) {
-            const ox = car ? car.x : px
-            const oy = car ? car.y : py
-            t.drawLine(Math.floor(ox) - cx, Math.floor(oy) - cy, Math.floor(trX) - cx, Math.floor(trY) - cy, 4)
-        }
 
-        // HUD
-        t.print("$" + money, 3, 3, 15, image.font5)
-        t.print("$" + money, 2, 2, 4, image.font5)
-        const stars = Math.floor(heat)
-        const blink = starFlash > 0 && Math.floor(starFlash * 8) % 2 == 0
-        for (let i = 0; i < 5; i++) t.drawTransparentImage(i < stars && !blink ? starOn : starOff, 120 + i * 8, 2)
-        t.fillRect(2, 112, 42, 6, 15)
-        t.fillRect(3, 113, Math.floor(40 * hp / 100), 4, hp > 30 ? 2 : (pulse ? 2 : 1))
-        if (car) {
-            t.fillRect(48, 112, 32, 6, 15)
-            t.fillRect(49, 113, Math.floor(30 * Math.max(0, car.hp) / (car.col == 5 ? 140 : 100)), 4, 12)
-            t.print(Math.floor(Math.abs(car.spd) * 1.5) + "KM/H", 116, 112, 1, image.font5)
+        // gravity / soft drop
+        const soft = controller.down.isPressed()
+        const g = soft ? Math.min(gravity(), 0.03) : gravity()
+        gravT += dt
+        while (gravT >= g) {
+            gravT -= g
+            if (fits(cur, rot, cx, cy + 1)) {
+                cy++
+                if (soft) score++
+            } else { gravT = 0; break }
         }
-        // arrow to the garage when it is off screen
-        if (gx < 0 || gy < 0 || gx > 160 || gy > 120) {
-            const a = Math.atan2(gy - 60, gx - 80)
-            const ax = 80 + Math.cos(a) * 66
-            const ay = 60 + Math.sin(a) * 46
-            const ux = Math.cos(a)
-            const uy = Math.sin(a)
-            t.drawLine(ax, ay, ax - ux * 7 - uy * 4, ay - uy * 7 + ux * 4, 8)
-            t.drawLine(ax, ay, ax - ux * 7 + uy * 4, ay - uy * 7 - ux * 4, 8)
-            t.drawLine(ax - ux * 7 - uy * 4, ay - uy * 7 + ux * 4, ax - ux * 7 + uy * 4, ay - uy * 7 - ux * 4, 8)
+        if (grounded()) {
+            lockT += dt
+            if (lockT >= LOCK) lockPiece()
         }
-        if (msgT > 0) OS.center(t, msg, 12, 1, image.font5)
-        else if (!car && state == 0) {
-            for (const c of cars) if (!c.dead && dist2(c.x, c.y, px, py) < 196) { OS.center(t, "B: TAKE CAR", 12, 4, image.font5); break }
+    }
+
+    function drawPiece(t: Image, p: number, r: number, x0: number, y0: number, ghost: boolean) {
+        const xs = ROTX[p * 4 + r]
+        const ys = ROTY[p * 4 + r]
+        for (let k = 0; k < 4; k++) {
+            const by = y0 + ys[k]
+            if (by < 0) continue
+            const sx = WX + (x0 + xs[k]) * CS
+            const sy = WY + by * CS
+            if (ghost) t.drawRect(sx, sy, CS, CS, OS.rd(COLORS, p))
+            else t.drawImage(cellImg[p], sx, sy)
         }
-        if (state != 0) {
-            t.fillRect(0, 48, 160, 24, 15)
-            OS.center(t, state == 1 ? "WASTED" : "BUSTED", 52, state == 1 ? 2 : 7, image.font8)
-            OS.center(t, "BEST $" + best, 63, 1, image.font5)
+    }
+
+    function drawMini(t: Image, p: number, x: number, y: number) {
+        const xs = ROTX[p * 4]
+        const ys = ROTY[p * 4]
+        const w = p == 0 ? 16 : (p == 1 ? 8 : 12)
+        const ox = x + ((36 - w) >> 1)
+        for (let k = 0; k < 4; k++) t.drawImage(miniImg[p], ox + xs[k] * 4, y + ys[k] * 4)
+    }
+
+    function render(t: Image) {
+        if (bgLevel != level) buildFrame()
+        t.drawImage(bg, 0, 0)
+        for (let y = 0; y < BH; y++) {
+            const flashing = clearRows.indexOf(y) >= 0
+            for (let x = 0; x < BW; x++) {
+                const v = board[y * BW + x]
+                if (!v) continue
+                if (flashing) t.fillRect(WX + x * CS, WY + y * CS, CS, CS, Math.floor(clearT * 20) % 2 == 0 ? 1 : 5)
+                else t.drawImage(cellImg[v - 1], WX + x * CS, WY + y * CS)
+            }
         }
+        if (!over && clearRows.length == 0) {
+            let gy = cy
+            while (fits(cur, rot, cx, gy + 1)) gy++
+            if (gy != cy) drawPiece(t, cur, rot, cx, gy, true)
+            drawPiece(t, cur, rot, cx, cy, false)
+        }
+        if (hold >= 0) drawMini(t, hold, 8, 22)
+        for (let i = 0; i < 3; i++) drawMini(t, queue[i], 116, 21 + i * 14)
+        t.print("" + score, 8, 60, 5, image.font5)
+        t.print("" + level, 8, 80, 1, image.font5)
+        t.print("" + lines, 8, 100, 1, image.font5)
+        t.print("" + Math.max(best, score), 116, 82, 5, image.font5)
+        for (let i = 0; i < pL.length; i++) if (pL[i] > 0) t.setPixel(Math.floor(pX[i]), Math.floor(pY[i]), pC[i])
+        if (b2b) t.print("B2B", 116, 100, 4, image.font5)
+        if (msgT > 0) {
+            const w = msg.length * 6 + 4
+            t.fillRect(WX + 25 - (w >> 1), WY + 38, w, 9, 15)
+            t.print(msg, WX + 27 - (w >> 1), WY + 40, Math.floor(msgT * 10) % 2 == 0 ? 5 : 1, image.font5)
+        }
+        if (over) OS.endCard(t, "TOP OUT", score, best, isNew, 15, 1, 10)
     }
 
     export function start() {
-        image.setPalette(PAL)
         scene.setBackgroundColor(15)
-        buildArt()
-        buildCity()
-        px = spawnX
-        py = spawnY
-        camX = px - 80
-        camY = py - 64
-        best = OS.hiScore(6)
-        newGoal()
-        msg = "STEAL A CAR, DRIVE IT TO THE GARAGE"
-        msgT = 4
-        for (let i = 0; i < 6; i++) {
-            const c = laneSpot(30, 200)
-            if (c) { c.col = randint(0, 4); cars.push(c) }
-        }
-        // a parked car right by the start so the first theft is easy
-        cars.push(new Car(spawnX, 23 * TS + 4, 2, 1, 0))     // on the sidewalk below the park
-        clock = new OS.Clock()
-        controller.B.onEvent(ControllerButtonEvent.Pressed, onB)
+        buildAssets()
+        newGame(OS.loadState())
+        OS.onSave(function () {
+            if (over) return null
+            OS.saveLabel = "LINES " + lines
+            const a = [score, lines, level, hold]
+            for (let y = 0; y < BH; y++) {
+                let row = 0
+                for (let x = 0; x < BW; x++) row |= board[y * BW + x] << (x * 3)
+                a.push(row)
+            }
+            return a
+        })
+        controller.A.onEvent(ControllerButtonEvent.Pressed, function () {
+            if (over) { newGame(null); return }
+            if (clearRows.length == 0) rotate(1)
+        })
+        controller.B.onEvent(ControllerButtonEvent.Pressed, function () {
+            if (over) { OS.toMenu(); return }
+            if (clearRows.length > 0 || holdUsed) return
+            const h = hold
+            hold = cur
+            holdUsed = true
+            if (h < 0) { spawn(queue.shift()); queue.push(nextFromBag()) }
+            else spawn(h)
+            OS.blip(400, 30)
+        })
+        controller.up.onEvent(ControllerButtonEvent.Pressed, function () {
+            if (over || clearRows.length > 0) return
+            let n = 0
+            while (fits(cur, rot, cx, cy + 1)) { cy++; n++ }
+            score += n * 2
+            if (n > 0) lastRot = false
+            lockPiece()
+        })
+        last = control.millis()
         game.onUpdate(update)
         scene.createRenderable(0, function (t: Image, c: scene.Camera) { render(t) })
     }
 
+    // menu icon (drawn in the default palette; only the menu uses it)
     export function icon(): Image {
         const m = image.create(24, 24)
         m.fill(15)
-        m.fillRect(0, 9, 24, 7, 15)
-        m.fillRect(0, 8, 24, 1, 13); m.fillRect(0, 16, 24, 1, 13)
-        for (let x = 1; x < 24; x += 5) m.fillRect(x, 12, 3, 1, 5)
-        m.fillRect(3, 1, 7, 6, 14); m.fillRect(14, 18, 8, 5, 14)
-        m.fillRect(9, 10, 10, 5, 8); m.fillRect(12, 11, 4, 3, 15)
-        m.setPixel(18, 10, 5); m.setPixel(18, 14, 5)
-        m.fillRect(2, 18, 2, 2, 5); m.fillRect(5, 18, 2, 2, 5); m.fillRect(8, 18, 2, 2, 11)
-        m.fillRect(14, 2, 3, 3, 5); m.fillRect(19, 2, 3, 3, 5)
+        const cols = [9, 5, 10, 7, 2, 8, 4]
+        const cells = [0, 20, 1, 20, 2, 20, 3, 20, 3, 16, 4, 16, 4, 20, 0, 16, 1, 12, 1, 16, 2, 16, 2, 8]
+        for (let k = 0; k < cells.length; k += 2) {
+            const c = cols[(k >> 1) % 7]
+            const x = cells[k] * 4 + 2
+            const y = cells[k + 1]
+            m.fillRect(x, y, 4, 4, c)
+            m.setPixel(x, y, 1)
+        }
+        m.fillRect(10, 1, 4, 4, 10); m.fillRect(14, 1, 4, 4, 10); m.fillRect(14, 5, 4, 4, 10)
         return m
     }
 
-    OS.register(6, "CITY HEIST", "Open-world crime", "CRIME", start, icon)
+    OS.register(4, "BLOCK DROP", "Falling blocks", "PUZZLE", start, icon,
+        "LEFT/RT=MOVE (HOLD);DOWN=SOFT DROP;UP=HARD DROP;A=ROTATE;B=HOLD PIECE;LINES=100-800 X LV;T-SPIN=ROTATE T IN;B2B=REPEAT X1.5;COMBO=CLEAR IN A ROW;10 LINES=LEVEL UP")
 }
 
 // ============================================================
+OS.volume("VOLUME 1: ACTION")
 OS.boot()
