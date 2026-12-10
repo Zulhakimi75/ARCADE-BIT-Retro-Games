@@ -1,4 +1,4 @@
-# How Cytron-Retro (BIT-OS 5) works
+# How Cytron-Retro (BIT-OS 6) works
 
 ## Overview
 
@@ -91,7 +91,8 @@ and a **seed** for generated maps, so the map is regenerated identically instead
 
 ### Story scenes
 
-`OS.story()` shows a dialogue box with the speaker's 24 × 24 portrait over the frozen game:
+`OS.story()` shows a dialogue box with the speaker's portrait over the frozen game (24 × 24, or smaller:
+the face is centred in its frame, and Gloombound and Iron Storm use 20 × 20 to save flash):
 
 ```ts
 OS.story([
@@ -105,6 +106,9 @@ OS.story([
 - The scene opens a few frames after the call, from the game's own update loop, so a game can
   call `story()` anywhere, even in `start()`. The game is paused with `pushScene()` while it is
   open, exactly like the menu.
+- A `story()` called from a scene's `done` callback (a follow-up scene, or the answer to a choice)
+  waits a few frames too, so the snapshot of the game behind it is redrawn first and the old
+  box never shows through.
 - Text wraps at 19 characters a row, four rows a page; a longer line continues on the next page
   by itself. The text types out; **A** completes the line or moves on, **B** skips the scene.
 - The scene code is only compiled into a cartridge if one of its games calls `story()`: the hook

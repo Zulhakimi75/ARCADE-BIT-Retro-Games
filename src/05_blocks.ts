@@ -13,6 +13,8 @@
 //  double points), SPRINT 40 (clear 40 lines against the clock), ULTRA
 //  (best score in 2 minutes).
 //  THEMES (menu option): CLASSIC, NEON, POCKET (4-green handheld), CANDY, SUNSET.
+//  SCENES: an animated background in the well changes every level:
+//  starfield, rainstorm, bubbles, aurora, snowfall, digital rain.
 //
 //  Tech: static frame is pre-rendered once and blitted; each cell is a
 //  pre-made bevelled 5x5 image, so a full board is ~200 tiny blits.
@@ -42,6 +44,8 @@ namespace Blocks {
     const MODES = ["MARATHON", "TURBO", "SPRINT 40", "ULTRA 2:00"]
     const MDESC = ["CLASSIC: LEVEL UP EVERY 10", "FAST START, X2 POINTS", "CLEAR 40 LINES, FASTEST", "BEST SCORE IN 2 MINUTES"]
     const THEMES = ["CLASSIC", "NEON", "POCKET", "CANDY", "SUNSET"]
+    // animated scene behind the well: a new one every level
+    const SCENES = ["STARFIELD", "RAINSTORM", "BUBBLES", "AURORA", "SNOWFALL", "DIGITAL"]
     const PALS = [
         hex`000000ffffffff2121ff93c4ff8135fff609249ca378dc52003fad10a6dd8e2ec4a4839f5c406ce5cdc491463d000000`,
         hex`000000ffffffff2a6dff7ad9ff9a1ff5f52300b3a42bff883d5afe05f7ffc04bff6b5cc92e2366d0c8ffa8326e0b0820`,
@@ -277,6 +281,7 @@ namespace Blocks {
             if (big && b2b) pts = Math.floor(pts * 1.5)
             score += (pts * level + Math.max(0, combo) * 50 * level) * (mode == 1 ? 2 : 1)
             lines += n
+            const was = level
             if (mode == 1) level = 8 + Math.idiv(lines, 5)
             else if (mode == 2 || mode == 3) level = 1 + Math.idiv(lines, 10)
             else level = Math.idiv(lines, 10) + 1
@@ -286,6 +291,7 @@ namespace Blocks {
             if (combo > 0) msg = msg + " x" + (combo + 1)
             b2b = big
             msgT = 1.4
+            if (level > was) { msg = "LV " + level + " " + SCENES[(level - 1) % 6]; msgT = 2 }
             for (const y of clearRows) sparks(y)
             if (big) music.powerUp.play()
             else music.baDing.play()
@@ -484,10 +490,40 @@ namespace Blocks {
         OS.center(t, "THEME: " + THEMES[theme] + "  (MENU)", 107, 11, image.font5)
     }
 
+    // scene effects inside the well, behind the blocks (dim colours so pieces stay readable)
+    function wellFx(t: Image) {
+        const ms = control.millis()
+        const e = (level - 1) % 6
+        if (e == 3) {                                   // aurora: two slow waving curtains
+            for (let x = 0; x < 50; x += 2) {
+                const y = 18 + Math.floor(Math.sin(x * 0.13 + ms / 700) * 7 + Math.sin(x * 0.05 - ms / 1100) * 5)
+                t.fillRect(WX + x, WY + y, 2, 9, 12)
+                t.fillRect(WX + x, WY + y, 2, 1, 11)
+                t.fillRect(WX + x, WY + y + 30, 2, 5, 12)
+            }
+            return
+        }
+        for (let k = 0; k < 16; k++) {
+            let x = 0
+            let y = 0
+            let h = 1
+            let c = 12
+            if (e == 0) { x = (k * 37) % 50; y = (k * 53) % 100; if (((ms >> 8) + k) % 5 == 0) c = 11 }               // twinkling stars
+            else if (e == 1) { x = (k * 23 + (ms >> 6)) % 50; y = ((ms >> 2) + k * 41) % 100; h = 5 }                  // rain
+            else if (e == 2) { x = (k * 29 + 50 + Math.floor(Math.sin(ms / 400 + k) * 3)) % 50; y = 99 - ((ms >> 5) + k * 31) % 100; c = 11 }   // bubbles
+            else if (e == 4) { x = (k * 31 + 50 + Math.floor(Math.sin(ms / 500 + k) * 4)) % 50; y = ((ms >> 4) + k * 29) % 100; c = 11 }        // snow
+            else { x = (k * 13) % 50; y = ((ms >> 3) * (1 + k % 3) + k * 37) % 100; h = 6 }                               // digital rain
+            t.fillRect(WX + x, WY + y, 1, Math.min(h, 100 - y), c)
+            if (e == 2) t.setPixel(WX + x + 1, WY + y - 1, 12)
+            if (e == 5) t.setPixel(WX + x, WY + Math.min(99, y + h), 11)
+        }
+    }
+
     function render(t: Image) {
         if (picking) { drawPick(t); return }
         if (bgLevel != level || frameMode != mode) buildFrame()
         t.drawImage(bg, 0, 0)
+        wellFx(t)
         for (let y = 0; y < BH; y++) {
             const flashing = clearRows.indexOf(y) >= 0
             for (let x = 0; x < BW; x++) {

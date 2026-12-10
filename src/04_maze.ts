@@ -9,7 +9,9 @@
 //  SNEAK aims ahead of you, FLANK pincers with Brute, SHY hunts
 //  only from a distance. Scatter/chase waves, tunnels slow bugs.
 //
-//  Three maze layouts with their own colours rotate as levels go up.
+//  Six maze layouts rotate as levels go up, each with its own colours
+//  and an animated background (stars, sprinkles, rings, embers,
+//  bubbles, static); the background pulses blue while the bugs are.
 //
 //  Tech: walls and pellets pre-rendered per maze; eating a pellet clears
 //  4 pixels instead of redrawing the maze. Tile-step movement with
@@ -17,14 +19,14 @@
 // ============================================================
 namespace Maze {
     // three layouts (one string each, row by row); the ghost house, tunnel and start never move
-    const MAPS = [
-        "######################.........#.........##o##.###..#..###.##o##...................##.##.#.#######.#.##.##....#....#....#....######.###.#.###.##########.#.......#.##########.#.##-##.#.#####     ...#GGG#...     #####.#.#####.#.##########.#.......#.##########.#.#####.#.######.........#.........##o.#.....###.....#.o##....#.#.....#.#....##.###...#.#.#...###.##...................######################",
-        "######################...................##o##.##.##.##.##.##o##....#.........#....#####.#.###.###.#.#####......#.....#......######.###.#.###.##########.#.......#.##########.#.##-##.#.#####     ...#GGG#...     #####.#.#####.#.##########.#.......#.##########.#.#####.#.######...................##.##.###.#.#.###.##.##o.#...#.....#...#.o###.#.#.#.###.#.#.#.###...................######################",
-        "######################....#.........#....##o#..#.###.###.#..#o##.#...............#.##...##.#.###.#.##...####....#.....#....########.###.#.###.##########.#.......#.##########.#.##-##.#.#####     ...#GGG#...     #####.#.#####.#.##########.#.......#.##########.#.#####.#.######...................##o##.#.###.###.#.##o##...#...........#...##.#...#.#.#.#.#...#.##...................######################"
-    ]
-    const WALL_EDGE = hex`090003000700`
-    const WALL_IN = hex`08000a000600`
-    const WALL_FILL = hex`0f000f000f00`
+    // six layouts packed one bit per cell (1 = wall), row by row; the bug house, its gate
+    // and the tunnel row are the same in every maze and are added when a maze loads
+    const MBITS = hex`ffff3f8000b693db0000d8fa6b4308e177ddff02fa5f5b1f20027c7dfd2fa0fff5f503086082830c05851d15370000feff7fffff3f0000b66ddb1040f8baeb0341e077ddff02fa5f5b1f20027c7dfd2fa0fff5f5030060bbba4d0491abae3a0000feff7fffff3f041096eed202001aeb1a0f41f877ddff02fa5f5b1f20027c7dfd2fa0fff5f5030060ebae8d00884555340000feff7fffff3f0808766ddd000058f75d2308e277ddff02fa5f5b1f20027c7dfd2fa0fff5f50300606bad2d01a4b5b5350000feff7fffff3f0000d67dd72220daf5758380e077ddff02fa5f5b1f20027c7dfd2fa0fff5f50300605bb54d89948b357a0410ffff7fffff3f822056d7d502025a5f5f0308e077ddff02fa5f5b1f20027c7dfd2fa0fff5f5230062f55e2d88a05d55370808feff7f`
+    const MCORE = hex`2b003d00270139012b003d003c014e012b003d00270139012b003d003c014e012b003d00270139012b003d0027013901`     // four energy cores per maze (cell index)
+    const WALL_EDGE = hex`090003000700040006000200`
+    const WALL_IN = hex`08000a0006000e0008000c00`
+    const WALL_FILL = hex`0f000f000f000f000f000f00`
+    const MNAME = ["CLASSIC", "CANDY", "GARDEN", "EMBERS", "DEEP SEA", "STATIC"]
     let maze = 0
     const MW = 21
     const MH = 19
@@ -165,11 +167,11 @@ namespace Maze {
     }
 
     function loadMaze() {
-        maze = (level - 1) % 3
-        const m = MAPS[maze]
+        maze = (level - 1) % 6
         for (let i = 0; i < MW * MH; i++) {
-            const ch = m.charAt(i)
-            kind[i] = ch == "#" ? K_WALL : (ch == "-" ? K_GATE : (ch == "G" ? K_HOUSE : K_OPEN))
+            if (i == 8 * MW + 10) kind[i] = K_GATE
+            else if (i >= 9 * MW + 9 && i <= 9 * MW + 11) kind[i] = K_HOUSE
+            else kind[i] = (MBITS[maze * 50 + (i >> 3)] >> (i & 7)) & 1 ? K_WALL : K_OPEN
         }
         wallsImg = renderWalls(OS.rd(WALL_EDGE, maze), OS.rd(WALL_IN, maze))
         wallsWhite = renderWalls(1, 1)
@@ -206,8 +208,9 @@ namespace Maze {
         for (let y = 0; y < MH; y++)
             for (let x = 0; x < MW; x++) {
                 const i = y * MW + x
-                const ch = MAPS[maze].charAt(i)
-                dots[i] = ch == "." ? 1 : (ch == "o" ? 2 : 0)
+                let d = kind[i] == K_OPEN && !(y == TUNNEL_ROW && (x < 5 || x > 15)) ? 1 : 0
+                for (let k = 0; k < 4; k++) if (OS.rd(MCORE, maze * 4 + k) == i) d = 2
+                dots[i] = d
                 if (dots[i] == 1) dotsImg.fillRect(x * CS + 2, y * CS + 2, 2, 2, 13)
                 if (dots[i]) dotsLeft++
             }
@@ -504,9 +507,36 @@ namespace Maze {
         }
     }
 
+    // animated background behind the walls, one per maze (dim, so pellets stay clear);
+    // while the bugs are blue it pulses in their colour
+    function mazeFx(t: Image) {
+        const ms = control.millis()
+        const fr = frightT > 0
+        if (maze == 2 || (fr && maze != 4)) {             // rings spreading from the bug house
+            const r = (ms >> 4) % 64
+            t.drawCircle(OX + 63, OY + 57, r, fr ? 8 : 12)
+            t.drawCircle(OX + 63, OY + 57, (r + 32) % 64, fr ? 8 : 12)
+            if (!fr) return
+        }
+        for (let k = 0; k < 18; k++) {
+            let x = (k * 53) % 126
+            let y = (k * 29) % 114
+            let c = 12
+            if (maze == 0) { if (((ms >> 8) + k) % 4 == 0) c = 11 }                           // twinkling stars
+            else if (maze == 1) { x = (k * 41 + (ms >> 5)) % 126; c = k % 2 ? 3 : 12 }         // drifting sprinkles
+            else if (maze == 3) { y = 113 - ((ms >> 4) + k * 37) % 114; c = k % 3 ? 14 : 4 }  // rising embers
+            else if (maze == 4) { x = (x + 126 + Math.floor(Math.sin(ms / 500 + k) * 3)) % 126; y = 113 - ((ms >> 5) + k * 23) % 114; c = 8 }   // bubbles
+            else if (maze == 5) { y = ((ms >> 2) * (1 + k % 3) + k * 41) % 114; c = 12 }       // falling static
+            t.setPixel(OX + x, OY + y, c)
+            if (maze == 4) t.setPixel(OX + x + 1, OY + y - 1, 12)
+        }
+        if (maze == 5) t.fillRect(OX, OY + (ms >> 3) % 114, 126, 1, 12)                       // scanline
+    }
+
     function render(t: Image) {
         const flash = state == 3 && Math.floor(stateT * 6) % 2 == 0
-        t.drawImage(flash ? wallsWhite : wallsImg, OX, OY)
+        mazeFx(t)
+        t.drawTransparentImage(flash ? wallsWhite : wallsImg, OX, OY)
         t.drawTransparentImage(dotsImg, OX, OY)
         // energy cores blink
         if (Math.floor(animT * 4) % 2 == 0)
@@ -548,7 +578,11 @@ namespace Maze {
         if (freezeT > 0 && popS != "") t.print(popS, popX - popS.length * 3, popY - 2, 9, image.font5)
         if (freezeT <= 0) popS = ""
 
-        if (state == 0) OS.shadow(t, level > 1 ? "LEVEL " + level : "READY!", OX + 63 - (level > 1 ? 21 + ("" + level).length * 3 : 18), OY + 11 * CS, 5, 15, image.font5)
+        if (state == 0) {
+            const s0 = level > 1 ? "LEVEL " + level : "READY!"
+            OS.shadow(t, s0, OX + 63 - s0.length * 3, OY + 11 * CS, 5, 15, image.font5)
+            OS.shadow(t, MNAME[maze], OX + 63 - MNAME[maze].length * 3, OY + 13 * CS + 1, OS.rd(WALL_EDGE, maze), 15, image.font5)
+        }
 
         // side panel
         const x = 130
@@ -620,6 +654,6 @@ namespace Maze {
         `
     }
 
-    OS.register(3, "MAZE MUNCH", "Maze chase, 3 mazes", "ARCADE", start, icon,
+    OS.register(3, "MAZE MUNCH", "Maze chase, 6 mazes", "ARCADE", start, icon,
         "D-PAD=STEER (EARLY);PELLETS=EAT THEM ALL;BIG CORE=BUGS TURN BLUE;BLUE BUG=200-1600;GEM=BONUS POINTS;TUNNEL=WRAPS AROUND;BRUTE=HUNTS YOU;SNEAK=CUTS YOU OFF;FLANK=PINCERS;SHY=KEEPS AWAY;10K PTS=EXTRA LIFE")
 }

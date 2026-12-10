@@ -1,15 +1,17 @@
-
 // ============================================================
 //  GAME 12: DASH RUSH - high-speed momentum runner, 4 zones
 //   Left/Right run (build speed, use the hills), A jump (hold = higher)
 //   Down while running = roll, Down while still = crouch:
 //   tap A to rev a SPIN DASH, let go of Down to launch.
 //   Jump or roll into robots to smash them; chain smashes in the air
-//   for bigger points. Break item boxes: SHIELD, SPEED SHOES, 10
-//   SPARKS, 1-UP. Getting hit scatters your sparks; no sparks = a life.
+//   for bigger points. Item boxes show their prize: 10 SPARKS, SHIELD,
+//   F speed shoes, I invincibility, 1-UP. Getting hit scatters your
+//   sparks; no sparks = a life. The screen only scrolls forward.
 //   Zones change every stage: GREEN HILLS, SUNSET CANYON (rolling
 //   spike balls), NEON TECH (zappers, moving platforms), ICE CAP
-//   (slippery). Every 3rd stage ends with a boss: bounce on it 6 times.
+//   (slippery). Every 3rd stage ends with a boss that attacks in
+//   telegraphed patterns (bomb runs, dive slams with shockwaves) and
+//   rests after each one: bounce on it 5 times. Faster at 2 hits left.
 //
 //  Tech: the ground is a height-map (one byte per 2 px column) so
 //  slopes, angles and landing are a single lookup; momentum physics
@@ -48,6 +50,9 @@ namespace Dash {
     const K_BOX = 11
     const K_BOSS = 12
     const K_BOMB = 13
+    const K_WAVE = 14             // boss shockwave running along the ground
+    const ITEM = "+SFI1"          // box contents: 10 sparks, shield, fast shoes, invincible, 1-up
+    const PSEQ = [1, 2, 2, 1, 2, 1]  // boss attack order: bomb run, dive slam (a combo of 6)
 
     class Thing {
         kind: number
@@ -67,10 +72,6 @@ namespace Dash {
     let pR: Image[] = []                // idle, run1, run2, run3, fast (facing right)
     let pL: Image[] = []
     let ballImg: Image[] = []
-    let crawlImg: Image = null
-    let flyImg: Image[] = []
-    let boxImg: Image = null
-    let bossImg: Image = null
 
     // player
     let x = 40
@@ -90,6 +91,15 @@ namespace Dash {
     let inv = 0
     let shield = false
     let shoesT = 0
+    let starT = 0
+    let shake = 0
+    // boss brain
+    let bSt = 0                   // 0 hover, 1 bomb run, 2 dive slam, 4 rest (open), 5 exploding
+    let bT = 0
+    let bN = 0
+    let bHit = 0
+    let bTX = 0
+    let bGY = 0
     let chain = 0
     let dead = false
     let deadT = 0
@@ -142,6 +152,14 @@ namespace Dash {
         return plats[p] + plats[p + 3] * Math.sin(time * 1.4 + p)
     }
 
+    // item boxes decide their prize when placed, so you can see it
+    function box(bx: number, by: number) {
+        const b = new Thing(K_BOX, bx, by)
+        const r = rnd()
+        b.a = r < 0.35 ? 0 : (r < 0.58 ? 1 : (r < 0.76 ? 2 : (r < 0.92 ? 3 : 4)))
+        things.push(b)
+    }
+
     let gI = 0
     function put(v: number) {
         if (gI < H.length) { H[gI] = v; gI++ }
@@ -168,23 +186,25 @@ namespace Dash {
                 if (gI > 80) for (let k = 0; k < 5; k++) things.push(new Thing(K_SPARK, sx + 30 + k * 14, h - 12))
                 if (gI > 120) {
                     const q = rnd()
-                    if (q < 0.3 + stage * 0.03) things.push(new Thing(zone == 1 && rnd() < 0.5 ? K_ROLLER : K_CRAWL, sx + len, h))
-                    else if (q < 0.48) things.push(new Thing(zone == 2 ? K_ZAP : K_SPIKES, sx + len, h))
-                    else if (q < 0.62) things.push(new Thing(K_BOX, sx + len - 20, h))
+                    if (q < 0.42 + stage * 0.03) things.push(new Thing(zone == 1 && rnd() < 0.5 ? K_ROLLER : K_CRAWL, sx + len, h))
+                    else if (q < 0.62) things.push(new Thing(zone == 2 ? K_ZAP : K_SPIKES, sx + len, h))
+                    else if (q < 0.74) box(sx + len - 20, h)
                 }
             } else if (r < 0.42) {                                       // hill or valley
                 const amp = rint(14, 36) * (rnd() < 0.5 ? -1 : 1)
                 for (let k = 0; k < len * 2; k++) put(Math.max(70, Math.min(225, Math.round(h - amp * Math.sin(Math.PI * k / (len * 2))))))
                 if (amp > 0) for (let k = 0; k < 4; k++) things.push(new Thing(K_SPARK, sx + len * 2 - 20 + k * 12, h - amp - 30 - k * 2))
+                if (amp > 0 && rnd() < 0.5) { const f = new Thing(K_FLY, sx + len, h - amp - 34); f.a = f.y; things.push(f) }
                 if (zone == 1 && amp < 0) things.push(new Thing(K_ROLLER, sx + 10, h))
             } else if (r < 0.58) {                                       // slope to a new level
                 const nh = Math.max(80, Math.min(220, h + rint(-50, 50)))
                 for (let k = 0; k < len; k++) put(Math.round(h + (nh - h) * k / len))
+                if (rnd() < 0.45) things.push(new Thing(K_CRAWL, sx + len, nh))
                 h = nh
             } else if (r < 0.74) {                                       // launch ramp over a pit
                 const rise = rint(14, 26)
                 for (let k = 0; k < 30; k++) put(Math.round(h - rise * k / 30))
-                const gap = rint(20, 32) + Math.min(10, stage * 2)
+                const gap = rint(22, 34) + Math.min(16, stage * 3)
                 const lx = gI * 2
                 for (let k = 0; k < gap; k++) put(PIT)
                 for (let k = 0; k < 7; k++) things.push(new Thing(K_SPARK, lx + 10 + k * gap * 2 / 7, h - rise - 26 - Math.round(20 * Math.sin(Math.PI * k / 6))))
@@ -198,7 +218,7 @@ namespace Dash {
                 if (py > 30) {
                     plats.push(sx + 40); plats.push(py); plats.push(70); plats.push(zone == 2 ? 30 : 0)
                     for (let k = 0; k < 4; k++) things.push(new Thing(K_SPARK, sx + 50 + k * 14, py - 10))
-                    if (rnd() < 0.5) things.push(new Thing(K_BOX, sx + 100, py))
+                    if (rnd() < 0.5) box(sx + 100, py)
                     else { const f = new Thing(K_FLY, sx + 70, py - 26); f.a = py - 26; things.push(f) }
                 }
             } else {                                                     // dash pad down a slope
@@ -219,109 +239,248 @@ namespace Dash {
         boss = null
         if (bossOn) {
             arenaL = goalX - 170
-            boss = new Thing(K_BOSS, arenaL + 110, h - 50)
-            boss.a = 6
-            boss.vx = 50
+            boss = new Thing(K_BOSS, arenaL + 110, h - 56)
+            boss.a = 5
+            bGY = h
+            bSt = 0; bT = 0; bN = 0; bHit = 0
             things.push(boss)
         }
     }
 
     // ---------- art ----------
-    const UP = [
-        "......bbbb......",
-        ".....bbbbbbb....",
-        "...8bbbbbbbbb...",
-        "..88bbbbeeebb...",
-        "....bbbbe1ebb...",
-        "....bbbbbbbbbb..",
-        ".....bbbbbdd....",
-        "....2222222.....",
-        "..2.bbbdddbb....",
-        ".2..bbbdddb.b...",
-        "....b.bbbbb....."]
+    // player frames: idle, run1, run2, run3, fast (facing right)
+    const PRF: Image[] = [
+    img`
+        . . . . . . b b b b . . . . . .
+        . . . . . b b b b b b b . . . .
+        . . . 8 b b b b b b b b b . . .
+        . . 8 8 b b b b e e e b b . . .
+        . . . . b b b b e 1 e b b . . .
+        . . . . b b b b b b b b b b . .
+        . . . . . b b b b b d d . . . .
+        . . . . 2 2 2 2 2 2 2 . . . . .
+        . . 2 . b b b d d d b b . . . .
+        . 2 . . b b b d d d b . b . . .
+        . . . . b . b b b b b . . . . .
+        . . . . . . b . . b . . . . . .
+        . . . . . b b . . b b . . . . .
+        . . . . . b b . . b b . . . . .
+        . . . . 2 2 2 . . 2 2 2 . . . .
+        . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . b b b b . . . . . .
+        . . . . . b b b b b b b . . . .
+        . . . 8 b b b b b b b b b . . .
+        . . 8 8 b b b b e e e b b . . .
+        . . . . b b b b e 1 e b b . . .
+        . . . . b b b b b b b b b b . .
+        . . . . . b b b b b d d . . . .
+        . . . . 2 2 2 2 2 2 2 . . . . .
+        . . 2 . b b b d d d b b . . . .
+        . 2 . . b b b d d d b . b . . .
+        . . . . b . b b b b b . . . . .
+        . . . . . . b b . b b . . . . .
+        . . . . . b b . . . b b . . . .
+        . . . . b b . . . . . b 2 . . .
+        . . . 2 2 2 . . . . . 2 2 . . .
+        . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . b b b b . . . . . .
+        . . . . . b b b b b b b . . . .
+        . . . 8 b b b b b b b b b . . .
+        . . 8 8 b b b b e e e b b . . .
+        . . . . b b b b e 1 e b b . . .
+        . . . . b b b b b b b b b b . .
+        . . . . . b b b b b d d . . . .
+        . . . . 2 2 2 2 2 2 2 . . . . .
+        . . 2 . b b b d d d b b . . . .
+        . 2 . . b b b d d d b . b . . .
+        . . . . b . b b b b b . . . . .
+        . . . . . . b b b b . . . . . .
+        . . . . . . . b b . . . . . . .
+        . . . . . . b b b . . . . . . .
+        . . . . . . 2 2 2 . . . . . . .
+        . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . b b b b . . . . . .
+        . . . . . b b b b b b b . . . .
+        . . . 8 b b b b b b b b b . . .
+        . . 8 8 b b b b e e e b b . . .
+        . . . . b b b b e 1 e b b . . .
+        . . . . b b b b b b b b b b . .
+        . . . . . b b b b b d d . . . .
+        . . . . 2 2 2 2 2 2 2 . . . . .
+        . . 2 . b b b d d d b b . . . .
+        . 2 . . b b b d d d b . b . . .
+        . . . . b . b b b b b . . . . .
+        . . . . . . b b . b b . . . . .
+        . . . . . . b b . . b b . . . .
+        . . . . . 2 b b . . . b b . . .
+        . . . . . 2 2 . . . 2 2 2 . . .
+        . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . b b b b . . . . . .
+        . . . . . b b b b b b b . . . .
+        . . . 8 b b b b b b b b b . . .
+        . . 8 8 b b b b e e e b b . . .
+        . . . . b b b b e 1 e b b . . .
+        . . . . b b b b b b b b b b . .
+        . . . . . b b b b b d d . . . .
+        . . . . 2 2 2 2 2 2 2 . . . . .
+        . . 2 . b b b d d d b b . . . .
+        . 2 . . b b b d d d b . b . . .
+        . . . . b . b b b b b . . . . .
+        . . . . . b b b b b b . . . . .
+        . . . . b . . . . . . b . . . .
+        . . . . 2 . . . . . . 2 . . . .
+        . . . . . 2 2 2 2 2 2 . . . . .
+        . . . . . . . . . . . . . . . .
+    `
+    ]
+    const BALL0 = img`
+        . . . . . b b b b . . . . .
+        . . . b b b b b b b b . . .
+        . . b b b 8 b b b b b b . .
+        . b b b b b b b 8 b b b b .
+        . b b 8 b b b b b b b b b .
+        b b b b b b e e b b b 8 b b
+        b b b b b e 1 1 e b b b b b
+        b b 8 b b e e e b b b b b b
+        b b b b b b b b b b 8 b b b
+        . b b b b b 8 b b b b b b .
+        . b b b b b b b b b b b b .
+        . . b b b b 2 2 2 b b b . .
+        . . . b b b b b b b b . . .
+        . . . . . b b b b . . . . .
+    `
+    const CRAWL = img`
+        . . . . c c c c c c . . . .
+        . . c c c c 1 c c c c c . .
+        . c c 1 c c c c c 1 c c c .
+        c c c c c c c c 2 2 c c 1 c
+        c c c c c c c c c c c c c c
+        . e e e e e e e e e e e e .
+        . . e e . . e e . . e e . .
+        . . f f . . f f . . f f . .
+    `
+    const BOXI = img`
+        e e e e e e e e e e e e
+        e 1 f f f f f f f f 1 e
+        e f f f f f f f f f f e
+        e f f f f f f f f f f e
+        e f f f f f f f f f f e
+        e f f f f f f f f f f e
+        e f f f f f f f f f f e
+        e 1 f f f f f f f f 1 e
+        e e e e e e e e e e e e
+        . e e . . . . . . e e .
+        . e e . . . . . . e e .
+    `
+    const SPRING = img`
+        1 1 1 1 1 1 1 1 1 1
+        2 2 2 2 2 2 2 2 2 2
+        2 2 2 2 2 2 2 2 2 2
+        . . e e e e e e . .
+        . . e . e e . e . .
+        . . e e e e e e . .
+    `
+    const PAD = img`
+        . . 4 . . . . 4 . . . .
+        . . . 4 . . . . 4 . . .
+        . . . . 4 . . . . 4 . .
+        . . . 4 . . . . 4 . . .
+        e e e e e e e e e e e e
+        e e e e e e e e e e e e
+    `
+    const SPIKE = img`
+        . . 1 . . . 1 . . . 1 . . . 1 .
+        . . e . . . e . . . e . . . e .
+        . e e . . e e e . e e e . e e .
+        . e e e . e e e . e e e . e e e
+        e e e e e e e e e e e e e e e e
+        e e e e e e e e e e e e e e e e
+        e e e e e e e e e e e e e e e e
+    `
+    const FLY: Image[] = [img`
+        . . 1 1 . . . . 1 1 . .
+        . 1 1 1 1 . . 1 1 1 1 .
+        . . . c c c c c c . . .
+        . . c 4 c 4 c 4 c c . .
+        . c c 4 c 4 c 4 c 2 2 .
+        . . c c c c c c c c . .
+        . . . c . c c . c . . .
+        . . . . . . e . . . . .
+    `, img`
+        . . . . . . . . . . . .
+        1 1 1 1 . . . . 1 1 1 1
+        . 1 1 c c c c c c 1 1 .
+        . . c 4 c 4 c 4 c c . .
+        . c c 4 c 4 c 4 c 2 2 .
+        . . c c c c c c c c . .
+        . . . c . c c . c . . .
+        . . . . . . e . . . . .
+    `]
+    const BOSSI = img`
+        . . . . . . . . . . . . f f f f f f . . . . . . . . . . . .
+        . . . . . . . . . . f f 5 5 5 5 5 5 f f . . . . . . . . . .
+        . . . . . . . . . f 5 5 5 5 5 5 5 5 5 5 f . . . . . . . . .
+        . . . . . . . . f 5 5 1 1 1 1 5 5 5 5 5 5 f . . . . . . . .
+        . . . . . . . . f 5 5 1 1 1 1 5 5 5 5 5 5 f . . . . . . . .
+        . . . . . . . f 5 5 5 1 1 1 1 5 5 5 5 5 5 5 f . . . . . . .
+        . . . . . . . f 5 5 5 1 1 1 f f f f f 5 5 5 f . . . . . . .
+        . . . . . . . f 5 5 5 5 5 d f f f f f 5 5 5 f . . . . . . .
+        . . . . . . . f 5 5 5 5 5 d f f d f f 5 5 5 f . . . . . . .
+        . . . . . . f f f 1 e e e e e e e e e e e f f f . . . . . .
+        . . . . f f 1 e e e e e e e e e e e e e e e e e f f . . . .
+        . . . f 1 e e e e e e e e e e e e e e e e e e e e e f . . .
+        . . f 1 e e e e e e e e e e e e e e e e e e e e e e e f . .
+        . f 1 e c c 3 3 c c c c c c c c c c c c c c 3 3 c c e c f .
+        . f e e c c 3 3 c c c c c c c c c c c c c c 3 3 c c e c e f
+        f e e c e e e e e e e e e e e e e e e e e e e e e e c f e f
+        f e f f c c e e e e e e e 4 4 4 4 e e e e e e e c c f f e f
+        f e f . f f c c c e e e e 4 4 4 4 e e e e c c c f f . . f e
+        e e f . . f f f f c c c c c c c c c c c c f f f f f . . f e
+        e f . . . f f f . f f f f f f f f f f f f . . f f f . . f e
+        f f . . . f 4 f . . . . . . . . . . . . . . . f 4 f . . f f
+        . . . . . f 3 f . . . . . . . . . . . . . . . f 3 f . . . .
+    `
+    const BOSSA = img`
+        . . . . . . . . . . . . f f f f f f . . . . . . . . . . . .
+        . . . . . . . . . . f f 5 5 5 5 5 5 f f . . . . . . . . . .
+        . . . . . . . . . f 5 5 5 5 5 5 5 5 5 5 f . . . . . . . . .
+        . . . . . . . . f 5 5 1 1 1 1 5 5 5 5 5 5 f . . . . . . . .
+        . . . . . . . . f 5 5 1 1 1 1 5 5 5 5 5 5 f . . . . . . . .
+        . . . . . . . f 5 5 5 1 1 1 1 5 5 5 5 5 5 5 f . . . . . . .
+        . . . . . . . f 5 5 5 1 1 1 2 2 2 2 2 5 5 5 f . . . . . . .
+        . . . . . . . f 5 5 5 5 5 d 2 2 2 2 2 5 5 5 f . . . . . . .
+        . . . . . . . f 5 5 5 5 5 d f f d f f 5 5 5 f . . . . . . .
+        . . . . . . f f f 1 e e e e e e e e e e e f f f . . . . . .
+        . . . . f f 1 e e e e e e e e e e e e e e e e e f f . . . .
+        . . . f 1 e e e e e e e e e e e e e e e e e e e e e f . . .
+        . . f 1 e e e e e e e e e e e e e e e e e e e e e e e f . .
+        . f 1 e c c 3 3 c c c c c c c c c c c c c c 3 3 c c e c f .
+        . f e e c c 3 3 c c c c c c c c c c c c c c 3 3 c c e c e f
+        f e e c e e e e e e e e e e e e e e e e e e e e e e c f e f
+        f e f f c c e e e e e e e 2 2 2 2 e e e e e e e c c f f e f
+        f e f . f f c c c e e e e 2 2 2 2 e e e e c c c f f . . f e
+        e e f . . f f f f c c c c c c c c c c c c f f f f f . . f e
+        e f . . . f f f . f f f f f f f f f f f f . . f f f . . f e
+        f f . . . f 4 f . . . . . . . . . . . . . . . f 4 f . . f f
+        . . . . . f 3 f . . . . . . . . . . . . . . . f 3 f . . . .
+    `
 
     function buildArt() {
-        pR = [
-            OS.pic(UP.concat(["......b..b......", ".....bb..bb.....", ".....bb..bb.....", "....222..222....", "................"])),
-            OS.pic(UP.concat(["......bb.bb.....", ".....bb...bb....", "....bb.....b2...", "...222.....22...", "................"])),
-            OS.pic(UP.concat(["......bbbb......", ".......bb.......", "......bbb.......", "......222.......", "................"])),
-            OS.pic(UP.concat(["......bb.bb.....", "......bb..bb....", ".....2bb...bb...", ".....22...222...", "................"])),
-            OS.pic(UP.concat([".....bbbbbb.....", "....b......b....", "....2......2....", ".....222222.....", "................"]))
-        ]
+        pR = PRF
         pL = []
         for (const im of pR) pL.push(OS.flipped(im))
-        const b0 = OS.pic([
-            ".....bbbb.....",
-            "...bbbbbbbb...",
-            "..bbb8bbbbbb..",
-            ".bbbbbbb8bbbb.",
-            ".bb8bbbbbbbbb.",
-            "bbbbbbeebbb8bb",
-            "bbbbbe11ebbbbb",
-            "bb8bbeeebbbbbb",
-            "bbbbbbbbbb8bbb",
-            ".bbbbb8bbbbbb.",
-            ".bbbbbbbbbbbb.",
-            "..bbbb222bbb..",
-            "...bbbbbbbb...",
-            ".....bbbb....."])
-        ballImg = [b0]
-        const b1 = b0.clone(); b1.flipX(); ballImg.push(b1)
-        const b2 = b0.clone(); b2.flipX(); b2.flipY(); ballImg.push(b2)
-        const b3 = b0.clone(); b3.flipY(); ballImg.push(b3)
-        crawlImg = OS.pic([
-            "....cccccc....",
-            "..cccc1ccccc..",
-            ".cc1ccccc1ccc.",
-            "cccccccc22cc1c",
-            "cccccccccccccc",
-            ".eeeeeeeeeeee.",
-            "..ee..ee..ee..",
-            "..ff..ff..ff.."])
-        flyImg = [OS.pic([
-            "..11....11..",
-            ".1111..1111.",
-            "...cccccc...",
-            "..c4c4c4cc..",
-            ".cc4c4c4c22.",
-            "..cccccccc..",
-            "...c.cc.c...",
-            "......e....."]), OS.pic([
-            "............",
-            "1111....1111",
-            ".11cccccc11.",
-            "..c4c4c4cc..",
-            ".cc4c4c4c22.",
-            "..cccccccc..",
-            "...c.cc.c...",
-            "......e....."])]
-        boxImg = OS.pic([
-            "eeeeeeeeeeee",
-            "e1ffffffff1e",
-            "effffffffffe",
-            "effffffffffe",
-            "effffffffffe",
-            "effffffffffe",
-            "effffffffffe",
-            "e1ffffffff1e",
-            "eeeeeeeeeeee",
-            ".ee......ee.",
-            ".ee......ee."])
-        bossImg = OS.pic([
-            "........1111111.........",
-            "......11666666611.......",
-            ".....1666655556661......",
-            ".....16665dd5566610.....",
-            "......16666666661.......",
-            "..eeeeeeeeeeeeeeeeeeee..",
-            ".ee2eeeeeeeeeeeeeeee2ee.",
-            "eeeeeee444eeee444eeeeeee",
-            "ecccccccccccccccccccccce",
-            ".ecccccccccccccccccccce.",
-            "..eeeeeeeeeeeeeeeeeeee..",
-            ".....ee..........ee.....",
-            "....eee..........eee....",
-            "....4.4..........4.4...."])
+        ballImg = [BALL0]
+        const b1 = BALL0.clone(); b1.flipX(); ballImg.push(b1)
+        const b2 = BALL0.clone(); b2.flipX(); b2.flipY(); ballImg.push(b2)
+        const b3 = BALL0.clone(); b3.flipY(); ballImg.push(b3)
         buildZoneArt()
     }
 
@@ -357,7 +516,7 @@ namespace Dash {
     function pop(s: string, px: number, py: number) { popS = s; popX = px; popY = py; popT = 0.8 }
 
     function hurt(fromX: number) {
-        if (inv > 0 || dead || clearT > 0) return
+        if (inv > 0 || dead || clearT > 0 || starT > 0) return
         if (shield) {
             shield = false
             inv = 1.2
@@ -407,7 +566,8 @@ namespace Dash {
         inv = 1.5
         sparks = 0
         for (let i = things.length - 1; i >= 0; i--) if (things[i].kind == K_LOST || things[i].kind == K_BOMB) things.removeAt(i)
-        if (boss && boss.alive) boss.a = 6
+        camX = Math.max(0, checkX - 60)
+        if (boss && boss.alive) { boss.a = Math.max(boss.a, 3); bSt = 0; bT = 0 }
     }
 
     function land() {
@@ -549,7 +709,7 @@ namespace Dash {
         for (let i = things.length - 1; i >= 0; i--) {
             const t = things[i]
             if (!t.alive) { things.removeAt(i); continue }
-            if ((t.x < left || t.x > right) && t.kind != K_BOSS) { if (t.kind == K_LOST || t.kind == K_BOMB) things.removeAt(i); continue }
+            if ((t.x < left || t.x > right) && t.kind != K_BOSS) { if (t.kind == K_LOST || t.kind == K_BOMB || t.kind == K_WAVE) things.removeAt(i); continue }
             t.t += dt
             const dx = t.x - x
             const dy = t.y - (y - 6)
@@ -584,26 +744,33 @@ namespace Dash {
                 if (Math.abs(dx) < 9 && Math.abs(t.y - 6 - (y - 6)) < 11 && !dead) {
                     if (attacking()) {
                         t.alive = false
-                        const r = randint(0, 9)
-                        if (r < 4) { sparks += 10; pop("+10", t.x, t.y - 16) }
-                        else if (r < 7) { shield = true; pop("SHIELD", t.x, t.y - 16) }
-                        else if (r < 9) { shoesT = 10; pop("SPEED UP", t.x, t.y - 16) }
-                        else { lives++; pop("1-UP", t.x, t.y - 16) }
+                        const r = t.a
+                        if (r == 0) sparks += 10
+                        else if (r == 1) shield = true
+                        else if (r == 2) shoesT = 10
+                        else if (r == 3) { starT = 8; music.powerUp.play() }
+                        else lives++
+                        pop(["+10", "SHIELD", "SPEED UP", "INVINCIBLE!", "1-UP"][r], t.x, t.y - 16)
                         if (!onGround) vy = Math.min(vy, -200)
                         music.baDing.play()
                     } else if (onGround && Math.abs(dx) < 10) { gs = 0; x = t.x - OS.sgn(dx) * 10 }
                 }
             } else if (k == K_CRAWL || k == K_FLY || k == K_ROLLER) {
                 if (k == K_CRAWL || k == K_ROLLER) {
-                    const sp = k == K_ROLLER ? 70 : 25
+                    const sp = (k == K_ROLLER ? 70 : 25) + Math.min(25, stage * 4)
                     if (t.vx == 0) t.vx = -sp
                     t.x += t.vx * dt
                     const s = surf(t.x)
                     if (s == PIT || Math.abs(s - t.y) > 10) { t.vx = -t.vx; t.x += t.vx * dt * 2 } else t.y = s
                     if (k == K_ROLLER) t.a += t.vx * dt * 0.2
-                } else t.y = t.a + Math.sin(t.t * 3) * 10
+                } else {
+                    // flyers swoop at you when you get close
+                    if (Math.abs(dx) < 60) t.a += ((y - 14) - t.a) * dt * 0.9
+                    t.y = t.a + Math.sin(t.t * 3) * 10
+                }
                 if (Math.abs(dx) < 10 && Math.abs(dy) < 11 && !dead) {
-                    if (k == K_ROLLER && !(!onGround && vy > 0)) hurt(t.x)        // spikes: only a stomp from above works
+                    if (starT > 0) smash(t)
+                    else if (k == K_ROLLER && !(!onGround && vy > 0)) hurt(t.x)        // spikes: only a stomp from above works
                     else if (attacking()) smash(t)
                     else hurt(t.x)
                 }
@@ -618,33 +785,74 @@ namespace Dash {
                 }
             } else if (k == K_BOSS) {
                 if (camX < arenaL - 6) continue
-                t.x += t.vx * dt
-                if (t.x < arenaL + 20 || t.x > arenaL + 140) t.vx = -t.vx
-                t.y = t.a > 0 ? surf(t.x) - 50 + Math.sin(t.t * 2) * 6 : t.y + 60 * dt
-                if (t.a > 0 && Math.floor(t.t * 10) % 16 == 0 && t.vy <= 0) {
-                    t.vy = 0.3
-                    const b = new Thing(K_BOMB, t.x, t.y + 10)
-                    things.push(b)
-                }
-                if (t.vy > 0) t.vy -= dt
-                if (Math.abs(dx) < 14 && Math.abs(t.y - (y - 6)) < 12 && !dead && t.a > 0) {
-                    if (!onGround && vy > -50 && y < t.y + 4) {
-                        t.a--
-                        vy = -330
-                        chain = 0
-                        score += 500
-                        pop(t.a > 0 ? "HIT!" : "BOOM!", t.x, t.y - 16)
-                        OS.blip(150, 120)
-                        if (t.a <= 0) { music.bigCrash.play(); score += 5000 }
-                    } else hurt(t.x)
-                }
-                if (t.a <= 0 && t.y > surf(t.x)) t.alive = false
+                bossAI(t, dt, dx)
             } else if (k == K_BOMB) {
                 t.vy += 400 * dt
                 t.y += t.vy * dt
                 if (t.y > surf(t.x) - 3) { t.alive = false; continue }
                 if (Math.abs(dx) < 6 && Math.abs(dy) < 8) { t.alive = false; hurt(t.x) }
+            } else if (k == K_WAVE) {
+                t.x += t.vx * dt
+                t.y = surf(t.x)
+                if (t.t > 1.8 || t.x < arenaL - 4 || t.x > arenaL + 156) { t.alive = false; continue }
+                if (Math.abs(dx) < 6 && y > t.y - 9 && !dead) hurt(t.x)
             }
+        }
+    }
+
+    // the boss fights in telegraphed patterns, and rests (open to a bounce) after each one
+    function bossAI(t: Thing, dt: number, dx: number) {
+        let bx = t.x
+        let by = t.y
+        const k = t.a <= 2 ? 1.35 : 1                       // faster when it is nearly beaten
+        bT += dt * k
+        if (bHit > 0) bHit -= dt
+        let ty = bGY - 56
+        let go = 0                                           // where it wants to be (0 = stay)
+        if (bSt == 0) {                               // hover to the middle, then pick the next move
+            go = arenaL + 80
+            if (bT > 1.1) { bSt = PSEQ[bN % 6]; bN++; bT = 0; bTX = x; t.vx = bx < x ? -1 : 1 }
+        } else if (bSt == 1) {                               // bomb run: sweep across the arena dropping bombs
+            go = t.vx > 0 ? arenaL + 142 : arenaL + 18
+            ty = bGY - 64
+            if (bT > 0.5) { bT = 0; things.push(new Thing(K_BOMB, bx, by + 12)) }
+            if (Math.abs(go - bx) < 6) { bSt = 4; bT = 0 }
+        } else if (bSt == 2) {                               // dive slam: track you, flash, drop, shockwaves
+            ty = bGY - 84
+            if (bT < 1) { bTX = x; go = x }
+            else if (bT > 1.4) {
+                t.vy = Math.min(320, t.vy + 900 * dt)
+                by += t.vy * dt
+                ty = by
+                if (by >= bGY - 11) {
+                    by = bGY - 11; t.vy = 0; shake = 0.35; music.bigCrash.play()
+                    for (let s = -1; s <= 1; s += 2) { const w = new Thing(K_WAVE, bx + s * 14, bGY); w.vx = s * 95; things.push(w) }
+                    bSt = 4; bT = -0.6                              // dazed on the ground a little longer
+                }
+            }
+        } else {                                             // rest: low and slow, the core glows
+            ty = bGY - 30
+            if (bT > 1.5) { bSt = 0; bT = 0 }
+        }
+        if (go) bx += (go - bx) * dt * 2.4 * k
+        if (bSt != 2 || bT < 1.4) by += (ty + Math.sin(t.t * 3) * 3 - by) * dt * 4
+        t.x = bx
+        t.y = by
+        // contact: bounce on it from above to hit it, touching it any other way hurts
+        if (Math.abs(dx) < 15 && Math.abs(by - (y - 6)) < 13 && !dead && bSt != 5) {
+            if (!onGround && vy > -50 && y < by + 2 && bHit <= 0) {
+                t.a--
+                bHit = 0.8
+                vy = -340
+                chain = 0
+                score += 500
+                shake = 0.2
+                pop(t.a > 0 ? "HIT!" : "BOOM!", bx, by - 18)
+                OS.blip(150, 120)
+                if (t.a <= 0) { t.alive = false; shake = 0.5; music.bigCrash.play(); score += 5000; for (const o of things) if (o.kind == K_BOMB || o.kind == K_WAVE) o.alive = false }
+                else if (bSt != 4) bSt = 0
+                bT = 0
+            } else if (bHit <= 0) hurt(bx)
         }
     }
 
@@ -669,8 +877,9 @@ namespace Dash {
         }
         updateThings(dt)
         if (popT > 0) popT -= dt
-        const lead = Math.max(-40, Math.min(40, (onGround ? gs : vx) * 0.25))
-        camX += (x - 80 + lead - camX) * Math.min(1, dt * 6)
+        // the screen only scrolls forward: what you leave behind is gone
+        const lead = Math.max(0, Math.min(40, (onGround ? gs : vx) * 0.25))
+        camX = Math.max(camX, camX + (x - 70 + lead - camX) * Math.min(1, dt * 6))
         camY += (y - 72 - camY) * Math.min(1, dt * 4)
         // boss arena: the camera locks on one screen until the boss is beaten
         if (boss && boss.alive && x > arenaL) {
@@ -679,6 +888,9 @@ namespace Dash {
         }
         camX = Math.max(0, Math.min(LW - 160, camX))
         camY = Math.max(0, Math.min(130, camY))
+        if (x < camX + 6 && !dead) { x = camX + 6; if (gs < 0) gs = 0; if (vx < 0) vx = 0 }
+        if (shake > 0) shake -= dt
+        if (starT > 0) starT -= dt
     }
 
     // ---------- drawing ----------
@@ -699,8 +911,8 @@ namespace Dash {
     }
 
     function render(t: Image) {
-        const cx = Math.floor(camX)
-        const cy = Math.floor(camY)
+        const cx = Math.floor(camX) + (shake > 0 ? randint(-2, 2) : 0)
+        const cy = Math.floor(camY) + (shake > 0 ? randint(-2, 2) : 0)
         t.fillRect(0, 0, 160, 26, 6)
         t.fillRect(0, 26, 160, 24, 5)
         t.fillRect(0, 50, 160, 70, 5)
@@ -770,25 +982,20 @@ namespace Dash {
                 if (k == K_LOST && th.t > 3 && blink) continue
                 if (blink) { t.fillCircle(tx, ty, 2, 3); t.setPixel(tx - 1, ty - 1, 1) } else { t.fillRect(tx - 1, ty - 2, 2, 5, 3); t.setPixel(tx - 1, ty - 1, 1) }
             } else if (k == K_SPRING) {
-                const sq = th.t < 0.2 ? 2 : 0
-                t.fillRect(tx - 5, ty - 6 + sq, 10, 3, 2)
-                t.fillRect(tx - 5, ty - 6 + sq, 10, 1, 1)
-                t.fillRect(tx - 3, ty - 3 + sq, 6, 3 - sq, 14)
+                t.drawTransparentImage(SPRING, tx - 5, ty - (th.t < 0.2 ? 4 : 6))
             } else if (k == K_PAD) {
-                t.fillRect(tx - 6, ty - 2, 12, 2, 14)
-                for (let j = 0; j < 2; j++) { t.drawLine(tx - 4 + j * 5, ty - 5, tx - 2 + j * 5, ty - 3, 4); t.drawLine(tx - 2 + j * 5, ty - 3, tx - 4 + j * 5, ty - 1, 4) }
+                t.drawTransparentImage(PAD, tx - 6, ty - 6)
             } else if (k == K_SPIKES) {
-                for (let j = 0; j < 4; j++) { t.drawLine(tx - 8 + j * 4, ty, tx - 6 + j * 4, ty - 6, 14); t.drawLine(tx - 6 + j * 4, ty - 6, tx - 4 + j * 4, ty, 14); t.setPixel(tx - 6 + j * 4, ty - 6, 1) }
+                t.drawTransparentImage(SPIKE, tx - 8, ty - 6)
             } else if (k == K_ZAP) {
                 t.fillRect(tx - 1, ty - 28, 3, 28, 14)
                 t.fillRect(tx - 2, ty - 30, 5, 3, 14)
                 if (Math.floor(th.t / 1.2) % 2 == 0)
                     for (let j = 0; j < 6; j++) t.setPixel(tx + randint(-3, 3), ty - 4 - j * 4, j % 2 ? 7 : 1)
             } else if (k == K_CRAWL) {
-                const im = th.vx > 0 ? crawlImg : crawlImg
-                t.drawTransparentImage(im, tx - 7, ty - 8)
+                t.drawTransparentImage(CRAWL, tx - 7, ty - 8)
             } else if (k == K_FLY) {
-                t.drawTransparentImage(flyImg[blink], tx - 6, ty - 4)
+                t.drawTransparentImage(FLY[blink], tx - 6, ty - 4)
             } else if (k == K_ROLLER) {
                 t.fillCircle(tx, ty - 6, 5, 14)
                 t.fillCircle(tx - 1, ty - 7, 2, 1)
@@ -797,8 +1004,9 @@ namespace Dash {
                     t.drawLine(tx + Math.round(Math.cos(a) * 5), ty - 6 + Math.round(Math.sin(a) * 5), tx + Math.round(Math.cos(a) * 8), ty - 6 + Math.round(Math.sin(a) * 8), 12)
                 }
             } else if (k == K_BOX) {
-                t.drawTransparentImage(boxImg, tx - 6, ty - 11)
-                t.fillCircle(tx, ty - 7, 2, blink ? 3 : 1)
+                t.drawTransparentImage(BOXI, tx - 6, ty - 11)
+                if (th.a == 0) t.fillCircle(tx, ty - 7, 2, blink ? 3 : 1)
+                else t.print(ITEM.charAt(th.a), tx - 2, ty - 9, th.a == 3 && blink ? 2 : 3, image.font5)
             } else if (k == K_CHECK) {
                 t.fillRect(tx, ty - 24, 2, 24, 14)
                 t.fillCircle(tx + 1, ty - 26, 3, checkX >= th.x ? 2 : 6)
@@ -808,10 +1016,16 @@ namespace Dash {
                 t.fillRect(tx + 1 - w, ty - 44, w * 2, 14, boss && boss.alive ? 14 : 3)
                 t.drawRect(tx + 1 - w, ty - 44, w * 2, 14, 1)
             } else if (k == K_BOSS) {
-                if (th.a > 0 || blink) t.drawTransparentImage(bossImg, tx - 12, ty - 8)
-                if (th.a > 0 && camX >= arenaL - 6) {
-                    for (let j = 0; j < 6; j++) t.fillRect(56 + j * 8, 30, 6, 3, j < th.a ? 2 : 14)
+                if (bSt == 2 && bT < 1.4) {                    // where the slam will land
+                    const mx = Math.floor(bTX) - cx
+                    const gy = bGY - cy
+                    t.drawLine(mx - 4, gy - 4, mx + 4, gy + 2, 2); t.drawLine(mx - 4, gy + 2, mx + 4, gy - 4, 2)
                 }
+                if (!(bHit > 0 && blink) || bSt == 5) t.drawTransparentImage(th.a <= 2 || (bSt == 2 && bT > 1) ? BOSSA : BOSSI, tx - 15, ty - 11)
+                if (bSt == 4) t.fillCircle(tx, ty + 6, 3 + blink, 3)              // open: the core glows
+                if (bSt != 5) for (let j = 0; j < 5; j++) t.fillRect(56 + j * 10, 30, 8, 3, j < th.a ? 2 : 14)
+            } else if (k == K_WAVE) {
+                t.fillRect(tx - 4, ty - 4, 8, 4, 4); t.fillRect(tx - 2, ty - 6, 4, 2, 3); t.setPixel(tx, ty - 7, 1)
             } else if (k == K_BOMB) {
                 t.fillCircle(tx, ty, 3, 15)
                 t.setPixel(tx + 1, ty - 4, blink ? 4 : 2)
@@ -821,20 +1035,21 @@ namespace Dash {
         const zy = Math.floor(y) - cy
         if (!(inv > 0 && blink) && !over) drawZip(t, zx, zy)
         if (shield && !dead) t.drawCircle(zx, zy - 7, 10, blink ? 5 : 1)
+        if (starT > 0 && !dead) for (let j = 0; j < 4; j++) t.setPixel(zx + randint(-10, 10), zy - 7 + randint(-10, 10), [1, 3, 4, 11][j])
         if (onGround && Math.abs(gs) > 300 && !dead) {
             for (let j = 0; j < 3; j++) t.drawLine(zx - face * (10 + j * 6), zy - 4 - j * 3, zx - face * (18 + j * 6), zy - 4 - j * 3, shoesT > 0 ? 3 : 1)
         }
         if (charge > 0) t.fillRect(zx - 8, zy + 2, charge * 2, 2, 4)
         if (popT > 0) OS.shadow(t, popS, Math.floor(popX) - cx - popS.length * 3, Math.floor(popY) - cy - Math.floor((0.8 - popT) * 20), 1, 15, image.font5)
         // HUD
-        OS.shadow(t, "SCORE", 3, 3, 3, 15, image.font5); OS.shadow(t, "" + score, 36, 3, 1, 15, image.font5)
+        OS.shadow(t, "SCORE " + score, 3, 3, 3, 15, image.font5)
         const sec = Math.floor(time)
-        OS.shadow(t, "TIME", 3, 11, 3, 15, image.font5)
-        OS.shadow(t, Math.idiv(sec, 60) + ":" + (sec % 60 < 10 ? "0" : "") + (sec % 60), 36, 11, 1, 15, image.font5)
-        OS.shadow(t, "SPARKS", 3, 19, sparks == 0 && blink ? 2 : 3, 15, image.font5); OS.shadow(t, "" + sparks, 42, 19, 1, 15, image.font5)
+        OS.shadow(t, "TIME " + Math.idiv(sec, 60) + ":" + (sec % 60 < 10 ? "0" : "") + (sec % 60), 3, 11, 3, 15, image.font5)
+        OS.shadow(t, "SPARKS " + sparks, 3, 19, sparks == 0 && blink ? 2 : 3, 15, image.font5)
         t.drawTransparentImage(ballImg[0], 128, 2)
         OS.shadow(t, "x" + Math.max(0, lives), 144, 6, 1, 15, image.font5)
-        if (shoesT > 0) OS.shadow(t, "FAST", 128, 18, blink ? 3 : 4, 15, image.font5)
+        if (shoesT > 0) OS.shadow(t, "F", 128, 18, blink ? 3 : 4, 15, image.font5)
+        if (starT > 0) OS.shadow(t, "I", 136, 18, blink ? 1 : 3, 15, image.font5)
         if (time < 2.5 && clearT <= 0) {
             t.fillRect(30, 40, 100, 26, 15)
             t.drawRect(30, 40, 100, 26, 3)
@@ -923,5 +1138,6 @@ e e e e e e e e e e e e e e e e e e e e e e e e
     }
 
     OS.register(11, "DASH RUSH", "High-speed runner, 4 zones", "SPEED", start, icon,
-        "LEFT/RT=RUN;A=JUMP (HOLD HIGH);DOWN+RUN=ROLL ATTACK;STILL+DN=CROUCH;CROUCH+A=REV SPIN DASH;RELEASE=LAUNCH DASH;SPIN=SMASH ROBOTS;CHAIN=DOUBLE POINTS;BOXES=SHIELD, SHOES;ROLLERS=STOMP ONLY;BOSS=BOUNCE ON TOP;SPARKS=100 = 1-UP")
+        "LEFT/RT=RUN;A=JUMP (HOLD HIGH);DOWN+RUN=ROLL ATTACK;STILL+DN=CROUCH;CROUCH+A=REV SPIN DASH;RELEASE=LAUNCH DASH;SPIN=SMASH ROBOTS;CHAIN=DOUBLE POINTS;BOX S=SHIELD;BOX F=SPEED SHOES;BOX I=INVINCIBLE;ROLLERS=STOMP ONLY;BOSS=BOUNCE WHEN IT RESTS;X MARK=DIVE SLAM, JUMP THE WAVES;SPARKS=100 = 1-UP")
 }
+

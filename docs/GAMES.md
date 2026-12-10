@@ -11,7 +11,7 @@ The game is frozen while the menu is open. Saving is refused, with a "CAN'T SAVE
 in a few in-between states (a fight in progress, a battle, a select screen). Several games also
 **autosave** at checkpoints, noted below.
 
-Story scenes (Dead Night, Night Hunter, Crystal Saga) freeze the game under a dialogue box with
+Story scenes (Dead Night, Night Hunter, Crystal Saga, Gloombound) freeze the game under a dialogue box with
 the speaker's portrait: **A** shows the rest of the line or moves on, **B** skips the scene.
 
 Contents: [Volume 1: ACTION](#volume-1-action) · [Volume 2: ARCADE](#volume-2-arcade) · [Volume 3: RPG](#volume-3-rpg)
@@ -22,10 +22,11 @@ Contents: [Volume 1: ACTION](#volume-1-action) · [Volume 2: ARCADE](#volume-2-a
 
 ### Hellbit · raycast FPS
 
-<img src="screenshots/hellbit.png" width="240"> <img src="screenshots/hellbit_wheel.png" width="240"> <img src="screenshots/hellbit_minimap.png" width="240">
+<img src="screenshots/hellbit.png" width="240"> <img src="screenshots/hellbit_walls.png" width="240"> <img src="screenshots/hellbit_demons.png" width="240">
+<br><img src="screenshots/hellbit_tech.png" width="240"> <img src="screenshots/hellbit_inferno.png" width="240"> <img src="screenshots/hellbit_wheel.png" width="240">
 
-Fixed-point raycaster with four levels. Kill every demon on a level and you move on to the
-next one; clearing a level autosaves.
+Fixed-point raycaster with four levels: **Hell's Gate**, **Tech Base**, **Stone Keep** and
+**Inferno**. Kill every demon on a level and you move on to the next one; clearing a level autosaves.
 
 | Control | Action |
 |---|---|
@@ -38,6 +39,10 @@ next one; clearing a level autosaves.
 
 - **Weapons:** pistol, shotgun, chaingun, plasma.
 - **Enemies:** grunts, fiends, brutes and the baron boss (plasma bolts); the HUD face reacts to damage.
+- **Hell everywhere:** every level has its own burning sky with jagged peaks that turn with
+  you, a shaded floor, embers rising through the air and a dark-red glow that slowly pulses.
+  Hell-rock walls are split by glowing lava cracks; brick, stone and tech walls are bloodied.
+  Distant demons fade into the dark, and a hit flashes them white.
 - **Menu option:** **MINIMAP: ON/OFF**, a corner map of the level (remembered).
 - Hold-B is the wheel, so only MENU opens the game menu.
 
@@ -65,6 +70,10 @@ the rescue helicopter.
 - **Endings:** the final scene changes with how many survivors you saved, and whether Priya, who
   carries Hale's cure notes, got out.
 - **Six zombie types:** walker, runner, crawler, spitter, tank and the abomination (nights 5 and 10).
+  Walkers, crawlers and the abomination **grab** you ("GRABBED!"), slowing you down: keep moving.
+- **Horde:** from night 4, a pack of runners breaks in halfway through each night.
+- **Blackout** on nights 8 and 9: the streetlights are dead and the light is dimmer.
+- Streets are kept clear, every building has a door on each side, and you slide round corners.
 - **Infection:** bites raise an infection meter. **Above 50 % it keeps rising on its own**; at 100 %
   you turn. Antidotes take 50 % off.
 - **Flashlight battery** drains (twice as fast in the **fog of night 7**); battery pickups recharge it.
@@ -108,6 +117,8 @@ the rescue helicopter.
   - **ULTRA 2:00**: the highest score you can make in two minutes.
 - Each mode keeps its own record (Marathon's is the console high score).
 - **Themes** (game menu, remembered): CLASSIC, NEON, POCKET (four greens), CANDY, SUNSET.
+- **Scenes:** an animated background in the well changes every level: starfield, rainstorm,
+  bubbles, aurora, snowfall, digital rain.
 - Scoring: 100–800 × level for lines, **T-spins**, **back-to-back** ×1.5, combos.
 - SAVE GAME stores the whole board, the mode and its timer.
 
@@ -115,28 +126,41 @@ the rescue helicopter.
 
 ## Volume 2: ARCADE
 
-### City Heist · open-world crime
+### Gloombound · dark monster-taming RPG
 
-<img src="screenshots/heist.png" width="240">
+<img src="screenshots/gloom_intro.png" width="240"> <img src="screenshots/gloom_choice.png" width="240"> <img src="screenshots/gloom_village.png" width="240">
+<br><img src="screenshots/gloom_woods.png" width="240"> <img src="screenshots/gloom_battle.png" width="240"> <img src="screenshots/move_list.png" width="240">
 
-Top-down open-world crime with an 80s neon HUD: clock, money, wanted stars, weapon
-icon and a round radar.
+The **Hollow King** has woken, and his shadow is turning the beasts of the vale into
+**Hollowed** monsters: violet aura, red eyes. **Wren**, a warden's child, carries a soul lantern
+that can burn the dark out of a weakened beast and bind it as a companion.
 
 | Control | Action |
 |---|---|
-| D-pad | walk; in a car the car **steers toward the direction you press**, opposite reverses |
-| A | shoot / punch |
-| tap B | enter a car · B when slow: get out |
-| hold B while driving | handbrake (drift) |
-| hold B on foot | swap weapon |
+| D-pad | walk |
+| A | talk · use a shrine |
+| B | your beasts and the bestiary |
+| in battle | D-pad + A to choose, B to go back |
+| story scenes | A next line, B skip |
 
-- **Weapons:** fist, pistol, uzi, shotgun. The equipped weapon shows on the HUD and in your hand.
-- **Cars:** Stallion, Infernus, Cheetah, Sentinel, Voodoo, police. Deliver stolen cars to the pink garage for cash.
-- **Wanted stars (1–5):** crimes raise them; get away to lose the cops.
-- **Day and night** palettes follow the in-game clock.
-- **Save:** walk into the cassette at the safehouse, or use SAVE GAME in the menu.
-- **Menu options:** **STEER: DIRECT / TANK** (TANK keeps the old rotate-and-throttle controls), **RADAR: ON / OFF**.
-- Only MENU opens the game menu.
+- **Places:** Ashfall village, the Whispering Woods (a fork), the Sunken Marsh or the Bone Crag,
+  the Ruined Chapel, and the Hollow itself. Dark grass, reeds, bone fields and crystals hide
+  wild Hollowed beasts.
+- **Battles:** FIGHT (up to three moves per beast; level 7 unlocks the third), **TAME** (uses a
+  lantern; the weaker the beast, the better the odds; you can bind up to four), TONIC (+40 HP), SWAP, RUN.
+  Elements: **EMBER beats ROOT beats MIRE beats EMBER**, and DUSK hurts DUSK.
+- **Monsters:** 21 in all. **18 can be tamed** (the bestiary counts them); three are bosses that
+  can't be: the **Bog Mother** in the marsh, the **Bone Tyrant** on the crag, and the Hollow King.
+  Beating a route boss leaves 3 lanterns and 2 tonics.
+- **Choose your own adventure:**
+  - your first beast: **Cindrake** (ember), **Mirefang** (mire) or **Bramblehart** (root);
+  - **Morwen** the marsh witch blesses your lanterns (more lanterns, easier taming) or your beast (+2 levels);
+  - **Grisk** the crag hermit gives the **Ember Sigil** (all your beasts hit harder) or five tonics;
+  - after beating the rival **Vesper** at the chapel: let her go (she gives you 4 lanterns and holds
+    back the King's shadows, so he fights weaker) or take her lantern (+1 level to every beast);
+  - at the end: **tame** the Hollow King or **destroy** him. Four endings.
+- **Shrines** heal your beasts, **save the game** and mark where you wake if your whole party falls.
+- Saving also works from the menu, except during a battle or a scene.
 
 ### Iron Storm · run-and-gun
 
@@ -152,8 +176,11 @@ Side-scrolling commando through jungle stages with parallax, water pits and a co
 | Up / Up + side | aim up / diagonally |
 | Down | go prone · in the air: shoot down |
 
-- **Weapon pods:** **M** machine gun, **S** spread shot, **L** piercing laser.
-- Saves record the stage.
+- **Weapon pods:** **M** machine gun, **S** spread shot, **L** piercing laser. Grab the gun you
+  already hold to **power it up** (the powered machine gun fires a second barrel).
+- **Three hearts per life:** a hit costs a heart and your power-up.
+- **Story:** Col. **Stone** briefs you before every stage, and General **Krag** taunts you.
+- Destroy the fortress core to clear a stage. Saves record the stage.
 
 ### Dash Rush · high-speed runner
 
@@ -167,23 +194,31 @@ Side-scrolling commando through jungle stages with parallax, water pits and a co
 | Down standing, then A | rev a spin dash · release Down to launch |
 
 - **Zones:** Green Hills, Sunset Canyon, Neon Tech, Ice Cap, each with its own terrain and enemies.
-- **Item boxes:** shield, speed shoes. 100 sparks = extra life. Spinning chains double points.
-- Every 3rd stage is a **boss** in a locked arena: bounce on top of it.
+- **Item boxes show their prize:** 10 sparks, **S** shield, **F** speed shoes, **I** invincibility,
+  1-up. 100 sparks = extra life. Chaining smashes in the air doubles the points.
+- Getting hit scatters your sparks; with no sparks a hit costs a life.
+- **The screen only scrolls forward.** Rolling spike balls (Sunset Canyon) can only be stomped from above.
+- Every 3rd stage ends with a **boss** that attacks in telegraphed patterns: bomb runs, and dive
+  slams marked with an **X** that send shockwaves along the ground (jump them). After each attack it
+  rests with its core glowing: bounce on it then. Five hits; it speeds up with two left.
 
 ### Fist Clash · 1-on-1 fighter
 
-<img src="screenshots/fist.png" width="240"> <img src="screenshots/fist_select.png" width="240"> <img src="screenshots/fist_stage.png" width="240">
+<img src="screenshots/fist.png" width="240"> <img src="screenshots/fist_select.png" width="240">
 
 | Control | Action |
 |---|---|
 | Left / Right | walk · hold away to block |
 | Up / Down | jump / crouch |
 | A / B | punch / kick (Down + A low punch, Down + B sweep, in the air: jump attacks) |
-| ↓ ↘ → + A | ki blast |
-| → ↓ ↘ + A | rising strike |
-| ↓ ↘ → + B | **super** (full meter; hits fill it) |
+| Forward + A | ki blast |
+| Back + A | rising strike (anti-air, invincible start) |
+| Forward + B | **super** (full meter; hits fill it) |
+| tap A while hits land | **combo**: jab, jab, kick, ki blast · B in the chain for a sweep finisher |
 
-- **Fighters:** Kai, Raza, Tora, Lin, Bruno, Kage. **Stages:** Rooftop, Dojo, Temple, Harbor, or AUTO.
+- **Fighters:** Kai, Raza, Tora, Lin, Bruno, Kage. Best of 3 rounds; beat 5 rivals.
+- **Stages:** Rooftop, Dojo, Temple, Harbor. The first fight is on a random stage, and the stage
+  changes with every new rival.
 - Saving works between fights, not during one.
 
 ---
@@ -198,13 +233,16 @@ Side-scrolling commando through jungle stages with parallax, water pits and a co
 |---|---|
 | Left / Right | run · hold B to sprint |
 | A / Up | jump (hold for higher) · **press again in the air to double jump** |
+| Down in the air | **ground pound** (crushes even spiky shells, opens gem blocks below) |
 
 - **Worlds:** Grassland, Desert, Cave, Snowfield, Castle, with moving platforms and springs.
 - **Springs** launch you high (to the coin ledges above them) whether or not you hold jump.
 - **No going back:** the screen only scrolls forward, and its left edge is a wall.
 - **Losing a life restarts the level** from its beginning, with the coins and score you had when
   you entered it. At GAME OVER, A retries the same level with 3 fresh lives.
-- Stomp beetles, hoppers and bats; never stomp the spiky ones. Head-bump gem blocks.
+- Stomp beetles, hoppers and swooping bats; never stomp the spiky ones (ground-pound them).
+- Head-bump **gem blocks** for a **heart** (up to 3) or a **STAR**: a few seconds of
+  invincibility, where enemies burst on touch.
 - 100 coins = extra life. Reach the flag to clear a level.
 
 ### Night Hunter · gothic action
@@ -265,6 +303,8 @@ Whip action under a blood moon.
 |---|---|
 | D-pad | steer (press early to turn at the next junction) |
 
-- Three mazes. Eat every pellet; a big core turns the bugs blue (200–1600 points each). Tunnels wrap around.
+- **Six mazes** rotate as the levels go up (Classic, Candy, Garden, Embers, Deep Sea, Static),
+  each with its own colours and an animated background that pulses while the bugs are blue.
+- Eat every pellet; a big core turns the bugs blue (200–1600 points each). Tunnels wrap around.
 - Bugs: **Brute** hunts you, **Sneak** cuts you off, **Flank** pincers, **Shy** keeps away.
 - Extra life at 10 000 points.

@@ -1,6 +1,44 @@
 # Changelog
 
-## v5.0 · stories, modes and a real battery gauge (current)
+## v6.0 · Gloombound, a hellish Hellbit, upgraded games (current)
+
+**Console**
+- **Gloombound replaces City Heist** on volume 2 (City Heist could crash on NEW GAME, most
+  likely running out of RAM). Volume 2 is now Gloombound, Iron Storm, Dash Rush, Fist Clash.
+- Story scenes: portraits of any size are centred (Gloombound and Iron Storm use 20 × 20 to save
+  flash), and a scene started from another scene's callback waits for a fresh snapshot, so the
+  previous box never shows behind it.
+- All three cartridges are full: 384, 288 and 240 bytes free.
+- Art scripts for the new sprites are in `art/` (Hellbit demons, Dead Night zombies and tiles,
+  Iron Storm, Dash Rush, Pip's Quest, Gloombound).
+
+**Games**
+- **Gloombound (new):** a dark monster-taming RPG. The Hollow King's shadow turns beasts into
+  Hollowed monsters; weaken them and tame them with soul lanterns. Six places linked by two
+  routes, 21 monsters (18 tameable, 3 bosses), elements, portrait story scenes, choices
+  (first beast, two blessings, Vesper's fate, the King's fate) and four endings. Shrines heal
+  and save. The route bosses and three kinds of foe come from the Roguelike Dungeon asset
+  bundle (see the licence note in the README).
+- **Hellbit:** no more red tint. Each level has its own burning sky with peaks that turn with
+  you, a dithered floor, rising embers and a pulsing dark-red glow; lava-cracked hell rock and
+  bloodied brick, stone and tech walls; warmer, ash-toned greys; new demon art and burning
+  braziers. **Faster sprite drawing:** each visible run of a sprite is one scaled native
+  `blit` (a close demon used to cost up to about 2,000 calls a frame).
+- **Dead Night:** a runner horde from night 4, zombies that grab and slow you, a blackout on
+  nights 8–9, new zombie art and tiles, clear streets and doors on every side of each building.
+- **Iron Storm:** three hearts per life, gun power-ups, Col. Stone's briefings and General
+  Krag's taunts with portraits, stronger guns, easier stages.
+- **Dash Rush:** forward-only screen, item boxes that show their prize (sparks, shield, speed
+  shoes, invincibility, 1-up), rolling spike balls, harder stages, and a fairer boss with
+  telegraphed bomb runs and dive slams that rests after each attack.
+- **Pip's Quest:** ground pound, heart and STAR power-ups from gem blocks, swooping bats,
+  new sprites.
+- **Fist Clash:** simple specials (Forward + A, Back + A, Forward + B), combo chains, a random
+  first stage that changes with every rival.
+- **Block Drop:** an animated scene in the well that changes every level.
+- **Maze Munch:** six mazes with their own colours and animated backgrounds.
+
+## v5.0 · stories, modes and a real battery gauge
 
 **Console**
 - **Story dialogue** shared by the OS: a box with the speaker's portrait, typed-out text,

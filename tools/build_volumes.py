@@ -20,7 +20,7 @@ VOLUMES = [
         ("05_blocks.ts",  "BLOCK DROP   falling blocks"),
     ]),
     ("bit_os_volume2.ts", "VOLUME 2: ARCADE", [
-        ("07_heist.ts",   "CITY HEIST   open-world crime"),
+        ("07_gloom.ts",   "GLOOMBOUND   dark monster-taming RPG"),
         ("09_iron.ts",    "IRON STORM   run-and-gun"),
         ("12_dash.ts",    "DASH RUSH    high-speed runner"),
         ("08_fist.ts",    "FIST CLASH   1-on-1 fighter"),

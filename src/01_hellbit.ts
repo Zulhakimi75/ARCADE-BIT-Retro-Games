@@ -30,7 +30,7 @@ const AMMO_MAX = [200, 50, 150]
 const AMMO_CH = "BSC"
 
 // ---------- palette: gritty browns, greys, blood red, toxic green ----------
-const PAL_NORMAL = hex`000000ffffffd01010ff8c1affe0404a2c167a4a26b48454383838686868a0a0a02e5a1e60c83c2418107a0a0a000000`
+const PAL_NORMAL = hex`000000ffffffd01010ff8c1affe0404a2c167a4a26b484543c2a266e4e46a8887a2e5a1e60c83c2418107a0a0a000000`
 // 1 white 2 red 3 orange 4 yellow 5 dk brown 6 brown 7 tan 8 dk grey 9 grey 10 lt grey
 // 11 dk green 12 green 13 near-black brown 14 dark red 15 black
 
@@ -85,16 +85,40 @@ function buildCamX() {
 // g grunt  f fiend  b brute  K baron (boss)
 // h medkit  a clip  s shells  c cells  r armor  G shotgun  C chaingun  Z plasma rifle
 const MAPS = [
-    "SSSSSSSSSSSSSSSSSSSSSSSSS.....a..S......g...h.sSS.P......S.............SS........D....TTTTT....SS...g....S....TTXTT....SS........S.....f.......SSSSSDSSSSS.............S#......#...#####D#####.S#..G...#...#.........#.S#......D...#..g...f..#.S#..h...#...#.........#.S####D###...###...#####.S#......#...............S#.g..a.#...TTT...TTT...S#......D...T.....r.T.g.S#.f....#...T..f....T...S#......#...TTT...TTT...S#####.###..............S#..s.....#....g....a...S#.......f#.............S#..g.....D...f......h..S#.....h..#...........s.S#..a.....#....r..g.....S########################",
+    "RRRRRRRRRRRRRRRRRRRRRRRRRF....a.FR......g...h.sRR.P......R.............RR........D....TTTTT....RR...g....R....TTXTT....RR........R.....f.......RRRRRDRRRRR.............R#F.....#...#####D#####.R#..G...#...#F.......F#.R#......D...#..g...f..#.R#..h...#...#.........#.R####D###...###...#####.R#......#...............R#.g..a.#...TTT...TTT...R#......D...T.....r.T.g.R#.f....#...T..f....T...R#......#...TTT...TTT...R#####.###..............R#F.s....F#....g....a...R#.......f#.............R#..g.....D...f......h..R#.....h..#...........s.R#..a.....#....r..g.....R########################",
     "TTTTTTTTTTTTTTTTTTTTTTTTT......T.......g.......TT.P....D...............TT......T...TTTDTTT..f..TTTTDTTTT...T.....T.....TT......T...T..s..T.....TT..g...T...T..C..T..g..TT......D...TTTTTTT.....TT..a...T...............TTTTTTTTT...SSSSDSSSS...TT..........S......S....TT..f.......S..g...S..h.TT..........S......S....TT.....TTT..SSSSSSSS....TT.g...TcT..............TT.....TDT....g.....b...TT..............TTDTT...TTTTDTTTTTTT....T...T...TT.........T....T.c.T...TT..b...g..D....T...T.g.TT.........T....TTTTT...TT..h...s..T...........aTT.....r...T....f.......TTTTTTTTTTTTTTTTTTTTTTTTT",
     "SSSSSSSSSSSSSSSSSSSSSSSSS..........S...........SS.P........D.....g.....SS..........S...........SS...####...S..#######..SS...#.h#...S..#..f..#..SS...#..D...S..#.....#..SS...####...S..###D###..SS.g........S...........SSSSSSDSSSSSSSSSSSDSSSSSSS.........b............SS..####.......####..g..SS..#.s#..f....#.c#.....SS..#..D.......D..#.....SS..####...b...####.....SS........RRRR..........SS..g.....RssR.....f....SSSSSDSSSSRRDRSSSSSSSDSSSS.......#.....#........SS.f.....D..Z..D....g...SS.......#.....#........SS..h....#######....b...SS..a......g.........h..SSSSSSSSSSSSSSSSSSSSSSSSS",
     "RRRRRRRRRRRRRRRRRRRRRRRRR......R.........R..c..RR.P....R...f.....R..f..RR......D.........D.....RR..h...R...RRRRR.R.....RRRRDRRRR...R.s.R.RRRDRRRR..........R...R.......RR...f......RRDRR...b...RR.....................gRR..g....b........f.....RRRRRRRRRRRRDDRRRRRRRRRRRR......................RR..RR..............RR..RR..RR......f.......RR..RR......................RR..h.......K........c..RR......................RR..RR..............RR..RR..RR..b........b..RR..RR......................RR.s..a..............h..RR...r..........c....a..RR......................RRRRRRRRRRRRRRRRRRRRRRRRR"
 ]
-const LNAME = ["THE HANGAR", "TECH BASE", "STONE KEEP", "INFERNO"]
+const LNAME = ["HELL'S GATE", "TECH BASE", "STONE KEEP", "INFERNO"]
 // ceiling / floor colour bands per level (top to bottom)
-const CEIL = hex`090815150a09080f08090f0f0e0d0f0f`
-const FLOOR = hex`0f0d0505080f0908080d050f0d0d0e0e`
+const CEIL = hex`0f0d0e020f080e020f0d0e030d0e0203`
+const FLOOR = hex`0f0d0e050f0d08050f0d05050f0d0e05`
 const MW = 24
+let SKY: Image = null
+let FLR: Image = null
+const BAY = hex`00020301`
+// dithered 4-colour gradient; v = 0..15 in quarter steps
+function band(L: number, v: number, x: number, y: number): number {
+    let b = v >> 2
+    if ((v & 3) > BAY[(x & 1) + (y & 1) * 2] && b < 3) b++
+    return L + (b < 0 ? 0 : b > 3 ? 3 : b)
+}
+// a burning sky with jagged peaks (tiles every 128 px, turns with the view) and a dim floor
+function buildSky() {
+    const L = level * 4
+    SKY = image.create(128, HORIZON)
+    FLR = image.create(16, VIEW_H - HORIZON)
+    for (let x = 0; x < 128; x++) {
+        const a = x * 0.0491
+        const m = HORIZON - 8 - Math.floor(4 * Math.sin(a * 2) + 3 * Math.sin(a * 5 + 1) + 2 * Math.sin(a * 13))
+        for (let y = 0; y < HORIZON; y++) {
+            SKY.setPixel(x, y, y > m ? (y > m + 1 ? 15 : 13) :
+                CEIL[band(L, Math.floor((y + 3 * Math.sin(a * 3 + y * 0.3)) * 16 / HORIZON), x, y)])
+            if (x < 16 && y < VIEW_H - HORIZON) FLR.setPixel(x, y, FLOOR[band(L, Math.floor(y * 16 / (VIEW_H - HORIZON)), x, y)])
+        }
+    }
+}
 const MH = 24
 
 const T_BRICK = 1
@@ -104,81 +128,117 @@ const T_DOOR = 4
 const T_EXIT = 5
 const T_HELL = 6
 
-// ---------- procedural wall textures ----------
-function noise(x: number, y: number): number {
-    return (x * 73 + y * 151 + x * y * 17) % 97
-}
-
-function makeTex(kind: number): Image {
-    const im = image.create(16, 16)
-    for (let y = 0; y < 16; y++) {
-        for (let x = 0; x < 16; x++) {
-            const n = noise(x, y)
-            let c = 0
-            if (kind == T_BRICK) {
-                const row = Math.idiv(y, 4)
-                const off = (row % 2) * 4
-                const bx = (x + off) % 8
-                if (y % 4 == 3) c = 13
-                else if (bx == 0) c = 5
-                else {
-                    c = 6
-                    if (y % 4 == 0 || bx == 1) c = 7          // lit top/left edge of each brick
-                    if (n < 8) c = 7
-                    else if (n > 88) c = 14
-                    if (y % 4 == 2 && bx == 7) c = 5
-                }
-            } else if (kind == T_STONE) {
-                const off = (Math.idiv(y, 5) % 2) * 3
-                if (y % 5 == 4 || (x + off) % 6 == 0) c = 8
-                else {
-                    c = 9
-                    if (y % 5 == 0) c = 10
-                    if (n < 12) c = 10
-                    else if (n > 84) c = 8
-                    if (n == 40 || n == 41) c = 11            // moss
-                }
-            } else if (kind == T_TECH || kind == T_EXIT) {
-                c = 8
-                if (x == 0 || y == 0) c = 10
-                if (x == 15 || y == 15) c = 15
-                if (kind == T_TECH) {
-                    if (x >= 3 && x <= 12 && y >= 2 && y <= 10) {
-                        c = 9
-                        if (x == 3 || y == 2) c = 10
-                        if (x == 12 || y == 10) c = 15
-                        if (y >= 4 && y <= 8 && x >= 5 && x <= 10 && (y & 1) == 0) c = 8   // vent slats
-                    }
-                    if (y == 13 && (x == 4 || x == 7 || x == 10)) c = 12
-                    if (y == 13 && x == 13) c = 2
-                    if (x == 1 && y > 1 && y < 14) c = 9
-                } else {
-                    if (y == 1 && x >= 2 && x <= 13) c = 2
-                    if (y == 2 && x >= 2 && x <= 13) c = 14
-                    if (x >= 4 && x <= 11 && y >= 4 && y <= 13) c = 10
-                    if (x >= 6 && x <= 9 && y >= 6 && y <= 11) c = 9
-                    if (x >= 7 && x <= 8 && y >= 5 && y <= 9) c = 12
-                }
-            } else if (kind == T_DOOR) {
-                c = 9
-                if (x % 4 == 0) c = 8
-                if (x == 1 || x == 5 || x == 9 || x == 13) c = 10
-                if (y == 0 || y == 15 || x == 0 || x == 15) c = 5
-                if (y >= 7 && y <= 8) c = ((x + y) % 4 < 2) ? 4 : 15
-            } else {
-                // hell rock: dark red stone with glowing cracks
-                c = 14
-                if (n < 20) c = 2
-                if (n > 80) c = 13
-                const crack = (x * 5 + y * 3) % 23
-                if (crack == 0 || (x == ((y * 7) % 16) && y % 3 == 0)) c = 3
-                if (y % 8 == 7 && (x + Math.idiv(y, 8) * 5) % 9 > 1) c = 13
-            }
-            im.setPixel(x, y, c)
-        }
-    }
-    return im
-}
+// ---------- wall textures (16 x 16): brick, stone, tech, door, exit, hell rock ----------
+const TEX_ART: Image[] = [
+img`
+5 7 7 7 7 7 7 7 5 7 7 7 7 7 7 7
+5 7 6 6 6 6 6 7 5 7 6 6 6 6 6 6
+5 7 6 6 6 6 6 5 5 7 6 6 6 6 6 5
+d d d d d d d d d d d d d d d d
+7 7 7 2 5 7 e 7 7 7 7 7 5 7 7 7
+6 6 7 2 5 e 6 6 6 6 7 6 5 e 6 6
+6 6 e e 5 7 6 e 6 6 6 5 5 7 6 6
+d d d d d d d d d d d d d d d d
+5 7 7 e 7 7 7 7 5 7 2 7 7 7 7 7
+5 7 6 7 6 6 e 6 5 e 2 e e 6 6 e
+5 7 6 6 6 6 6 5 5 7 2 6 6 6 6 5
+d d d d d d d d d d d d d d d d
+7 7 7 7 5 e 7 7 7 7 e 7 5 7 7 7
+6 6 6 6 5 7 6 6 6 6 e 6 5 7 6 6
+6 7 6 5 5 7 7 6 6 6 6 5 5 7 6 6
+d d d d d 3 2 3 d d d d d d d d
+`,
+img`
+8 a a a a a 8 a a a a 2 8 a a a
+8 9 b 9 9 9 8 a 8 8 9 2 e 9 9 9
+8 9 9 b 9 9 8 9 8 a 9 2 8 9 9 9
+8 8 9 9 9 a 8 9 8 9 9 2 8 9 9 9
+8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8
+a b a 8 a 8 a a a 8 a 2 a 8 a 8
+9 9 8 8 9 9 9 8 9 8 9 2 8 9 9 8
+8 8 9 8 9 9 9 9 9 8 9 e 9 9 9 8
+9 9 9 8 a 9 9 9 9 8 a e 9 9 9 8
+8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8
+8 a a a a a 8 a a a a a 8 a a a
+8 9 9 e 9 9 8 8 9 9 8 9 8 8 9 9
+8 9 9 2 e 8 8 9 9 9 9 a 8 9 9 9
+8 9 9 2 9 9 8 9 9 9 9 9 8 9 9 9
+8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8
+a a a 8 8 a a a a 8 a a 8 a a 8
+`,
+img`
+a a a a a a a a a a a a a a a f
+a 8 8 8 8 8 8 8 8 8 8 8 8 8 8 f
+a 9 8 a a a a a a a a a f 8 8 f
+a 9 8 a 9 9 9 9 9 9 9 9 f 8 8 f
+a 9 8 a 9 8 8 8 8 8 8 9 f 8 8 f
+a 9 8 a 9 9 9 9 9 9 9 9 f 8 8 f
+a 9 8 a 9 8 8 8 8 8 8 9 f 8 8 f
+a 9 8 a 9 9 9 9 9 9 9 9 f 8 8 f
+a 9 8 a 9 8 8 8 8 8 8 9 f 8 8 f
+a 9 8 a 9 9 9 9 9 9 9 9 f 8 8 f
+a 9 8 f e f f f f f f f f 8 8 f
+a 9 8 8 2 2 8 8 8 8 8 8 8 8 8 f
+a 9 8 8 e 2 2 8 8 8 8 8 8 8 8 f
+a 9 8 8 c e 2 c 8 8 c 8 8 2 8 f
+a 8 8 8 8 8 e 8 8 8 8 8 8 8 8 f
+f f f f f f f f f f f f f f f f
+`,
+img`
+5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5
+5 a 9 9 8 a 9 9 8 a 9 9 8 a 9 5
+5 a 9 9 8 a 9 9 8 a 9 9 8 a 9 5
+5 a 9 9 8 a 9 9 8 a 9 9 8 a 9 5
+5 a 9 9 8 a 9 9 8 a 9 9 8 a 9 5
+5 a 9 9 8 a 9 9 8 a 9 9 8 a 9 5
+5 a 9 9 8 a 9 9 8 a 9 9 8 a 9 5
+f 4 4 f f 4 4 f f 4 4 f f 4 4 f
+4 4 f f 4 4 f f 4 4 f f 4 4 f f
+5 a 9 9 8 a 9 9 8 a 9 9 8 a 9 5
+5 a 9 9 8 a 9 9 8 a 9 9 8 a 9 5
+5 a 9 9 8 a 9 9 8 a 9 9 8 a 9 5
+5 a 9 9 8 a 9 9 8 a 9 9 8 a 9 5
+5 a 9 9 8 a 9 9 8 a 9 9 8 a 9 5
+5 a 9 9 8 a 9 9 8 a 9 9 8 a 9 5
+5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5
+`,
+img`
+a a a a a a a a a a a a a a a f
+a 8 2 2 2 2 2 2 2 2 2 2 2 2 8 f
+a 8 e e e e e e e e e e e e 8 f
+a 8 8 8 8 8 8 8 8 8 8 8 8 8 8 f
+a 8 8 8 a a a a a a a a 8 8 8 f
+a 8 8 8 a a a c c a a a 8 8 8 f
+a 8 8 8 a a 9 c c 9 a a 8 8 8 f
+a 8 8 8 a a 9 c c 9 a a 8 8 8 f
+a 8 8 8 a a 9 c c 9 a a 8 8 8 f
+a 8 8 8 a a 9 c c 9 a a 8 8 8 f
+a 8 8 8 a a 9 9 9 9 a a 8 8 8 f
+a 8 8 8 a a 9 9 9 9 a a 8 8 8 f
+a 8 8 8 a a a a a a a a 8 8 8 f
+a 8 8 8 a a a a a a a a 8 8 8 f
+a 8 8 8 8 8 8 8 8 8 8 8 8 8 8 f
+f f f f f f f f f f f f f f f f
+`,
+img`
+5 6 6 5 5 d 3 5 6 6 6 5 5 5 d 2
+6 5 5 5 d 2 3 d 5 5 5 5 d d 2 3
+5 5 5 d 2 3 d 5 6 5 5 d 2 3 3 d
+5 5 d 2 3 d 5 6 5 5 d 2 3 d 5 5
+d d 2 3 d 6 6 5 5 d 2 3 d 5 6 6
+2 3 3 4 3 2 d 5 d 2 3 d 5 6 5 5
+d d 2 3 2 3 2 d 2 3 d 5 6 5 5 d
+6 5 d d d 2 3 3 3 d 5 5 5 5 d 2
+6 5 5 5 5 d 2 4 2 d 5 5 5 d 2 3
+5 5 5 5 d 2 3 d 2 3 d d d 2 3 d
+5 5 d d 2 3 d 5 d 2 3 3 3 3 d 5
+d d 2 3 3 d 6 6 5 d d 2 4 d 5 5
+2 3 d d d 5 5 5 5 5 d 2 3 d 5 6
+d d 6 6 5 5 5 d 5 5 d 3 d 6 5 5
+6 5 5 5 5 5 d 2 d 5 d 2 d 5 5 5
+5 5 5 5 5 d 2 3 d 5 d 3 2 d 5 5
+`
+]
 
 function shadeImage(src: Image, map: Buffer): Image {
     const out = src.clone()
@@ -190,7 +250,7 @@ function shadeImage(src: Image, map: Buffer): Image {
 const TEX: Image[][] = [[]]
 function buildTex() {
     for (let k = 1; k <= 6; k++) {
-        const base = makeTex(k)
+        const base = TEX_ART[k - 1]
         const lv: Image[] = []
         for (let l = 0; l < 4; l++) lv.push(shadeImage(base, SHADE[l]))
         TEX.push(lv)
@@ -198,18 +258,6 @@ function buildTex() {
 }
 
 // ---------- sprites (rows are bottom-aligned in a 16x16 frame) ----------
-function spr(rows: string[]): Image {
-    const im = image.create(16, 16)
-    const top = 16 - rows.length
-    for (let y = 0; y < rows.length; y++) {
-        const r = rows[y]
-        for (let x = 0; x < 16; x++) {
-            const ch = r.charAt(x)
-            if (ch != "." && ch != "") im.setPixel(x, top + y, "0123456789abcdef".indexOf(ch))
-        }
-    }
-    return im
-}
 
 // A monster frame plus its hitbox: one bit per texture column that holds
 // a solid part of the body (at least 2 opaque pixels).
@@ -219,9 +267,9 @@ class Frame {
     constructor(img: Image) {
         this.img = img
         let m = 0
-        for (let x = 0; x < 16; x++) {
+        for (let x = 0; x < img.width; x++) {
             let n = 0
-            for (let y = 0; y < 16; y++) if (img.getPixel(x, y) != 0) n++
+            for (let y = 0; y < img.height; y++) if (img.getPixel(x, y) != 0) n++
             if (n >= 2) m |= 1 << x
         }
         this.mask = m
@@ -236,10 +284,405 @@ let SPR_PLASMA: Image = null
 let SPR_PUFF: Image = null
 let SPR_BLOOD: Image = null
 
-function frames(upper: string[], l1: string[], l2: string[], atk: string[], die: string[], dead: string[]): Frame[] {
-    return [new Frame(spr(upper.concat(l1))), new Frame(spr(upper.concat(l2))),
-        new Frame(spr(atk)), new Frame(spr(die)), new Frame(spr(dead))]
-}
+// ---- monster art, 24 x 24 (generated by art/hellbit_art.py): [kind][walk1, walk2, attack, dying, dead] ----
+const MON_ART: Image[][] = [
+    [
+    img`
+        . . . . . . . . f f f f f f f f . . . . . . . .
+        . . . . . . . f b b b b b b b d f . . . . . . .
+        . . . . . . . f b b b b b b b d f . . . . . . .
+        . . . . . . . f c c c c c c c c f . . . . . . .
+        . . . . . . . f 7 7 7 7 7 7 7 7 f . . . . . . .
+        . . . . . . . f 7 2 4 7 7 2 4 7 f . . . . . . .
+        . . . . . . . . f 7 7 7 7 7 7 f . . . . . . . .
+        . . . . . . . f f 7 e e e e 7 f f . . . . . . .
+        . . . . . f f b b b d 7 7 b b b b f f . . . . .
+        . . . . f b b d c c c c c c c c b b d f . . . .
+        . . . . f b b d c e c c c c c c b b d f f f f .
+        . . . . f b b b c c c c c c c 9 9 9 9 9 9 9 9 f
+        . . . . f b b b b b d c c b d 8 8 8 8 8 8 8 8 f
+        . . . . f b b b b b d c c b b e b d 6 6 f f f .
+        . . . . f b b d e b d c c b b b b d 6 6 f . . .
+        . . . . f 7 7 5 5 5 5 5 4 5 5 5 5 7 7 f . . . .
+        . . . . . f f 5 5 5 5 5 5 5 5 5 5 f f . . . . .
+        . . . . . . f d d d f f f f d d d f . . . . . .
+        . . . . . . f d d d f . . f d d d f . . . . . .
+        . . . . . . f d d d f . . f d d d f . . . . . .
+        . . . . . . f d d d f . . f d d d f . . . . . .
+        . . . . . f 5 5 5 5 f . . f d d d f . . . . . .
+        . . . . . f 5 5 5 5 f . . f d d d f . . . . . .
+        . . . . . . f f f f . . . f 5 5 5 5 f . . . . .
+    `,
+    img`
+        . . . . . . . . f f f f f f f f . . . . . . . .
+        . . . . . . . f b b b b b b b d f . . . . . . .
+        . . . . . . . f b b b b b b b d f . . . . . . .
+        . . . . . . . f c c c c c c c c f . . . . . . .
+        . . . . . . . f 7 7 7 7 7 7 7 7 f . . . . . . .
+        . . . . . . . f 7 2 4 7 7 2 4 7 f . . . . . . .
+        . . . . . . . . f 7 7 7 7 7 7 f . . . . . . . .
+        . . . . . . . f f 7 e e e e 7 f f . . . . . . .
+        . . . . . f f b b b d 7 7 b b b b f f . . . . .
+        . . . . f b b d c c c c c c c c b b d f . . . .
+        . . . . f b b d c e c c c c c c b b d f f f f .
+        . . . . f b b b c c c c c c c 9 9 9 9 9 9 9 9 f
+        . . . . f b b b b b d c c b d 8 8 8 8 8 8 8 8 f
+        . . . . f b b b b b d c c b b e b d 6 6 f f f .
+        . . . . f b b d e b d c c b b b b d 6 6 f . . .
+        . . . . f 7 7 5 5 5 5 5 4 5 5 5 5 7 7 f . . . .
+        . . . . . f f 5 5 5 5 5 5 5 5 5 5 d f . . . . .
+        . . . . . . . f d d d f f f f d d d f . . . . .
+        . . . . . . . f d d d f . . f d d d f . . . . .
+        . . . . . . . f d d d f . . f d d d f . . . . .
+        . . . . . . . f d d d f . . f d d d f . . . . .
+        . . . . . . . f d d d f . . f 5 5 5 5 f . . . .
+        . . . . . . . f d d d f . . f 5 5 5 5 f . . . .
+        . . . . . . f 5 5 5 5 f . . . f f f f . . . . .
+    `,
+    img`
+        . . . . . . . . f f f f f f f f . . . . . . . .
+        . . . . . . . f b b b b b b b d f . . . . . . .
+        . . . . . . . f b b b b b b b d f . . . . . . .
+        . . . . . . . f c c c c c c c c f . . . . . . .
+        . . . . . . . f 7 7 7 7 7 7 7 7 f . . . . . . .
+        . . . . . . . f 7 2 4 7 7 2 4 7 f . . . . . . .
+        . . . . . . . . f 7 7 7 7 7 7 f . . . . . . . .
+        . . . . . . . f f 7 e e e e 7 f f . . . . . . .
+        . . . . . f f b b b d 7 7 b b b b f f . . f f f
+        . . . . f b b d c c c c c c c c b b d f f 3 4 4
+        . . . . f b b d c 9 9 9 9 9 9 9 9 9 9 9 9 4 4 1
+        . . . . f d d b c 8 8 8 8 8 8 8 8 8 8 8 8 4 4 4
+        . . . . . f f b b b d 6 6 b b b d f f f f 3 f f
+        . . . . . . f b b b d 6 6 b b e d f . . . f . .
+        . . . . . . f d e b d c c b b b d f . . . . . .
+        . . . . . . f 5 5 5 5 5 4 5 5 5 5 f . . . . . .
+        . . . . . . f 5 5 5 5 5 5 5 5 5 5 f . . . . . .
+        . . . . . . . f d d d f f f d d d f . . . . . .
+        . . . . . . . f d d d f . f d d d f . . . . . .
+        . . . . . . . f d d d f . f d d d f . . . . . .
+        . . . . . . . f d d d f . f d d d f . . . . . .
+        . . . . . . . f d d d f . f d d d f . . . . . .
+        . . . . . . f 5 5 5 5 f . f 5 5 5 5 f . . . . .
+        . . . . . . f 5 5 5 5 f . f 5 5 5 5 f . . . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . f . . . . . . . . . .
+        . . . . . . . . . . . . f 2 f . . . . . . . . .
+        . . . . . . . . . f f f f f . f . . . . . . . .
+        . . . . . . f . f 7 7 7 7 f f 2 f . . . . . . .
+        . . . . . f 2 f 7 7 7 7 7 7 f f . . . . . . . .
+        . . . . . . f f 7 7 7 7 7 7 f . . . . . . . . .
+        . . . . . . . f 7 7 2 7 2 7 f . . . f . . . . .
+        . . . . f . . f 7 7 7 7 7 7 b f f f 2 f . . . .
+        . . . f 2 f f b b 7 7 7 7 b b b b f f . . . . .
+        . . . . f f b b b b b b b b b b b b f . . . . .
+        . . . . f b b b b b b b b b b b b b b f . . . .
+        . . . . f b b b b b b b b b b b b b b f . . . .
+        . . . . f b b b b b b b b b b b b b b f . . . .
+        . . . . f b b b b b b b b b b b b b b f . . . .
+        . . . . . f b b b b b b b b b b b b f . . . . .
+        . . . . . . f b d d d d d d d d b f . . . . . .
+        . . . f f f e e e e e e e e e e e e f f f . . .
+        . . f e e e e e e e e e e e e e e e e e e f . .
+        . . . f f f e e e e e e e e e e e e f f f . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . f f . . . . . . . . . . . . . . . . . .
+        . . . f 7 7 f f f f f f f f f f f f f f f f . .
+        . . f 7 7 7 7 b b b b b b b d d d d d d d d f .
+        . f 7 7 2 7 7 7 b b b b b b d d d d d d d d f .
+        . f b 7 e e e e e 2 e e e e e e 9 9 9 9 9 9 f .
+        f e e e e e e e e e e e e e e e e e e e e e e f
+        . f f f e e e e e e e e e e e e e e e e f f f .
+    `
+    ],
+    [
+    img`
+        . . . . . f 7 f . . . f f . . . f 7 f . . . . .
+        . . . . . f 7 7 f f f 6 6 f f f 7 7 f . . . . .
+        . . . . . . f 7 7 6 6 6 6 6 6 7 7 f . . . . . .
+        . . . . . . . f 6 6 6 6 6 6 6 5 f . . . . . . .
+        . . . . . . . f 5 3 4 6 5 3 4 5 f . . . . . . .
+        . . . . . . . f 6 3 3 6 6 3 3 5 f f f . . . . .
+        . . . . . . f 7 6 6 6 6 6 6 6 5 7 7 7 f . . . .
+        . . . . . . f 7 7 5 f f f f 6 7 7 7 7 f . . . .
+        . . . . . . f 6 6 6 1 6 6 1 6 6 6 f f . . . . .
+        . . . . . f 6 6 6 6 6 6 6 6 6 6 6 6 f . . . . .
+        . . . . f 6 6 6 5 5 5 5 5 5 5 6 6 6 5 f . . . .
+        . . . . f 6 6 6 6 5 5 5 5 5 5 6 6 6 6 f . . . .
+        . . . f 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 5 f . . .
+        . . . f 6 6 5 6 6 5 5 5 5 5 5 6 6 5 6 6 f . . .
+        . . f 6 6 5 f 6 6 6 6 6 6 6 6 6 5 f 6 6 5 f . .
+        . . f 6 6 5 f 6 6 6 6 6 6 6 6 6 5 f 5 6 5 f . .
+        . . f 6 5 f f 6 6 6 5 5 5 5 6 6 5 f f 6 5 f . .
+        . . f 7 f 7 f 6 6 5 f f f f 6 6 5 f f 7 f 7 f .
+        . . . f . f f 6 6 5 f . . f 6 6 5 f . f . f . .
+        . . . . . . f 6 6 5 f . . f 6 6 5 f . . . . . .
+        . . . . . f 5 5 5 5 f . . f 6 6 5 f . . . . . .
+        . . . . . f 5 5 5 5 f . . f 6 6 5 f . . . . . .
+        . . . . . . f f 7 7 f . . f 5 7 7 5 f . . . . .
+        . . . . . . . . f f . . . f 5 5 5 5 f . . . . .
+    `,
+    img`
+        . . . . . f 7 f . . . f f . . . f 7 f . . . . .
+        . . . . . f 7 7 f f f 6 6 f f f 7 7 f . . . . .
+        . . . . . . f 7 7 6 6 6 6 6 6 7 7 f . . . . . .
+        . . . . . . . f 6 6 6 6 6 6 6 5 f . . . . . . .
+        . . . . . . . f 5 3 4 6 5 3 4 5 f . . . . . . .
+        . . . . . . . f 6 3 3 6 6 3 3 5 f f f . . . . .
+        . . . . . . f 7 6 6 6 6 6 6 6 5 7 7 7 f . . . .
+        . . . . . . f 7 7 5 f f f f 6 7 7 7 7 f . . . .
+        . . . . . . f 6 6 6 1 6 6 1 6 6 6 f f . . . . .
+        . . . . . f 6 6 6 6 6 6 6 6 6 6 6 6 f . . . . .
+        . . . . f 6 6 6 5 5 5 5 5 5 5 6 6 6 5 f . . . .
+        . . . . f 6 6 6 6 5 5 5 5 5 5 6 6 6 6 f . . . .
+        . . . f 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 5 f . . .
+        . . . f 6 6 5 6 6 5 5 5 5 5 5 6 6 5 6 6 f . . .
+        . . f 6 6 5 f 6 6 6 6 6 6 6 6 6 6 f 6 6 5 f . .
+        . . f 6 6 5 f 5 6 6 6 6 6 6 6 6 6 6 5 6 5 f . .
+        . . f 6 5 f . f 6 6 6 5 5 5 5 6 6 5 f 6 5 f . .
+        . . f 7 f 7 f f 6 6 5 f f f f 6 6 5 f 7 f 7 f .
+        . . . f . f . f 6 6 5 f . . f 6 6 5 f f . f . .
+        . . . . . . . f 6 6 5 f . . f 6 6 5 f . . . . .
+        . . . . . . . f 6 6 5 f . . f 5 5 5 5 f . . . .
+        . . . . . . . f 6 6 5 f . . f 5 5 5 5 f . . . .
+        . . . . . . f 5 7 7 5 f . . f 7 7 f f . . . . .
+        . . . . . . f 5 5 5 5 f . . . f f . . . . . . .
+    `,
+    img`
+        . . f f . f 7 f . . . f f . . . f 7 f f 3 3 f .
+        . f 3 3 f f 7 7 f f f 6 6 f f f 7 7 f 3 4 4 3 f
+        f 3 3 3 3 f f 7 7 6 6 6 6 6 6 7 7 f 3 4 4 1 4 3
+        f 3 3 4 3 f . f 6 6 6 6 6 6 6 5 f f 3 4 4 4 4 3
+        . f 3 3 6 f . f 5 3 4 6 5 3 4 5 f . f 3 4 4 3 f
+        . . f 6 6 5 f f 6 3 3 6 6 3 3 5 f f 6 6 3 3 f .
+        . . f 5 6 6 f 7 6 6 6 6 6 6 6 5 7 7 6 6 5 f . .
+        . . . f 6 6 6 7 7 5 f f f f 6 7 7 6 6 5 f . . .
+        . . . f 5 6 6 6 6 6 1 6 6 1 6 6 6 6 6 5 f . . .
+        . . . . f 5 6 6 6 6 6 6 6 6 6 6 6 6 5 f . . . .
+        . . . . . f 6 6 5 5 5 5 5 5 5 6 6 5 f . . . . .
+        . . . . . f 6 6 6 5 5 5 5 5 5 6 6 5 f . . . . .
+        . . . . . f 6 6 6 6 6 6 6 6 6 6 6 5 f . . . . .
+        . . . . . f 5 6 6 5 5 5 5 5 5 6 6 5 f . . . . .
+        . . . . . . f 6 6 6 6 6 6 6 6 6 5 f . . . . . .
+        . . . . . . f 5 6 6 6 6 6 6 6 6 5 f . . . . . .
+        . . . . . . . f 6 6 6 5 5 5 6 6 5 f . . . . . .
+        . . . . . . . f 6 6 5 f f f 6 6 5 f . . . . . .
+        . . . . . . . f 6 6 5 f . f 6 6 5 f . . . . . .
+        . . . . . . . f 6 6 5 f . f 6 6 5 f . . . . . .
+        . . . . . . . f 6 6 5 f . f 6 6 5 f . . . . . .
+        . . . . . . f 5 5 5 5 f . f 5 5 5 5 f . . . . .
+        . . . . . . f 5 7 7 5 f . f 5 7 7 5 f . . . . .
+        . . . . . . . f f f f . . . f f f f . . . . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . f . . . . . f . . . . f . . . . . .
+        . . . . . f 7 f . . . f 2 f . . f 7 f . . . . .
+        . . . . . . f 7 f f f f f f f f 7 f . . . . . .
+        . . . . . . f 7 7 6 6 6 6 6 6 7 7 f . . . . . .
+        . . . . . . . f 7 6 6 6 6 6 6 7 f . . . . . . .
+        . . . . . . . f 6 6 6 6 6 6 6 6 f . . f . . . .
+        . . . . . f . f 6 6 6 6 6 6 6 6 f . f 2 f . . .
+        . . . . f 2 f f 6 6 6 6 6 6 6 6 f . . f . . . .
+        . . . . . f f 6 6 6 6 6 6 6 6 6 6 f . . . . . .
+        . . . . . f 6 6 6 6 6 6 6 6 6 6 6 6 f . . . . .
+        . . . . . f 6 6 6 6 6 6 6 6 6 6 6 6 f . . . . .
+        . . . f f 6 6 6 6 6 6 6 6 6 6 6 6 6 6 f f . . .
+        . . f 2 f 6 6 6 6 6 6 6 6 6 6 6 6 6 6 f 2 f . .
+        . . . f f 6 6 6 6 6 6 6 6 6 6 6 6 6 6 f f . . .
+        . . . . f 6 6 6 6 6 6 6 6 6 6 6 6 6 6 f . . . .
+        . . . . . f 6 6 6 6 6 6 6 6 6 6 6 6 f . . . . .
+        . . . . . f 6 6 6 6 6 6 6 6 6 6 6 6 f . . . . .
+        . . . . . . f 6 6 6 6 6 6 6 6 6 6 f . . . . . .
+        . . . f f f e e e e e e e e e e e e f f f . . .
+        . . f e e e e e e e e e e e e e e e e e e f . .
+        . . . f f f e e e e e e e e e e e e f f f . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . f . . . . . . . . . . . . . . . . . . . . . .
+        f 7 f . . . . . . . . . . . . . . . . . . . . .
+        . f 7 f f f . . . . . . . . . . . . . . . . . .
+        . f 6 6 6 6 f f f f f f f f f f f f f f . . . .
+        f 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 f f . .
+        f 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 7 6 6 6 f .
+        . f 6 6 e e 2 e e e e e e e 2 e e e e e 6 6 f .
+        f e e e e e e e e e e e e e e e e e e e e e e f
+        . f f f e e e e e e e e e e e e e e e e f f f .
+    `
+    ],
+    [
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . f f f f f f f f f f . . . . . . .
+        . . . . . . f e e e 2 2 2 e e e e f . . . . . .
+        . . . . . . f 2 1 4 2 2 2 2 4 4 2 f . . . . . .
+        . . . . . f 2 2 2 2 2 2 2 2 2 2 2 e f . . . . .
+        . . . . . f 2 2 2 2 2 2 2 2 2 2 2 2 f . . . . .
+        . . . . f 2 2 2 2 2 2 2 2 2 2 2 2 2 2 f . . . .
+        . . . f 2 2 e 1 f 1 f 1 f 1 f 1 f 2 2 e f . . .
+        . f f f 2 2 e f f f f f f f f f f 2 2 2 f f f .
+        f 2 2 2 2 2 2 f 1 f 1 f 1 f 1 f 1 2 2 2 2 2 e f
+        f 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 e f
+        f 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 e f
+        f 2 2 2 2 2 e e e e e e e e e e e e e 2 2 2 e f
+        f 2 2 2 2 2 2 2 2 2 2 e e 2 2 2 2 2 2 2 2 2 e f
+        f 2 2 2 2 2 2 2 2 2 2 e e 2 2 2 2 2 2 2 2 2 e f
+        e e e e 2 2 2 2 2 2 2 e e 2 2 2 2 2 2 e e e e e
+        e e e e e 2 2 2 2 2 2 e e 2 2 2 2 2 2 e e e e e
+        e e e e f e 2 2 2 2 2 e e 2 2 2 2 2 e f e e e e
+        f f f f . f 2 2 2 2 e e e e 2 2 2 e f . f f f f
+        . . . . . f 2 2 2 e f f f f 2 2 2 e f . . . . .
+        . . . . . f 2 2 2 e f . . f 2 2 2 e f . . . . .
+        . . . . f e e e e e f . . f 2 2 2 e f . . . . .
+        . . . . f e e e e e f . . f 2 2 2 e f . . . . .
+        . . . . . f f f f f . . . f e e e e e f . . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . f f f f f f f f f f . . . . . . .
+        . . . . . . f e e e 2 2 2 e e e e f . . . . . .
+        . . . . . . f 2 1 4 2 2 2 2 4 4 2 f . . . . . .
+        . . . . . f 2 2 2 2 2 2 2 2 2 2 2 e f . . . . .
+        . . . . . f 2 2 2 2 2 2 2 2 2 2 2 2 f . . . . .
+        . . . . f 2 2 2 2 2 2 2 2 2 2 2 2 2 2 f . . . .
+        . . . f 2 2 e 1 f 1 f 1 f 1 f 1 f 2 2 e f . . .
+        . f f f 2 2 e f f f f f f f f f f 2 2 2 f f f .
+        f 2 2 2 2 2 2 f 1 f 1 f 1 f 1 f 1 2 2 2 2 2 e f
+        f 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 e f
+        f 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 e f
+        f 2 2 2 2 2 e e e e e e e e e e e e e 2 2 2 e f
+        f 2 2 2 2 2 2 2 2 2 2 e e 2 2 2 2 2 2 2 2 2 e f
+        f 2 2 2 2 2 2 2 2 2 2 e e 2 2 2 2 2 2 2 2 2 e f
+        e e e e 2 2 2 2 2 2 2 e e 2 2 2 2 2 2 e e e e e
+        e e e e e 2 2 2 2 2 2 e e 2 2 2 2 2 2 e e e e e
+        e e e e f e e 2 2 2 2 e e 2 2 2 2 2 e f e e e e
+        f f f f . f f 2 2 2 2 e e e e 2 2 2 e f f f f f
+        . . . . . . f 2 2 2 e f f f f 2 2 2 e f . . . .
+        . . . . . . f 2 2 2 e f . . f 2 2 2 e f . . . .
+        . . . . . . f 2 2 2 e f . . f e e e e e f . . .
+        . . . . . . f 2 2 2 e f . . f e e e e e f . . .
+        . . . . . f e e e e e f . . . f f f f f . . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . f f f f f f f f f f . . . . . . .
+        . . . . . . f e e e 2 2 2 e e e e f . . . . . .
+        . . . . . . f 2 1 4 2 2 2 2 4 4 2 f . . . . . .
+        . . . . . f 2 2 2 2 2 2 2 2 2 2 2 e f . . . . .
+        . . . . . f 2 2 2 2 2 2 2 2 2 2 2 2 f . . . . .
+        . . . . f e 1 f 1 f 1 f 1 f 1 f 1 f 2 f . . . .
+        . . . f 2 e 1 f f f f f f f f f f 1 2 e f . . .
+        . f f f 2 e f f f f f f f f f f f f 2 2 f f f .
+        f 2 2 2 2 e f f f f f f f f f f f f 2 2 2 2 e f
+        f 2 2 2 2 e f f e e e e e e e e f f 2 2 2 2 e f
+        f 2 2 2 2 e e e e e e e e e e e e e 2 2 2 2 e f
+        f 2 2 2 2 2 e 1 e 1 e 1 e 1 e 1 e 1 e 2 2 2 e f
+        f 2 2 2 2 2 2 2 e e e e e e e e 2 2 2 2 2 2 e f
+        f 2 2 2 2 2 2 2 2 2 2 e e 2 2 2 2 2 2 2 2 2 e f
+        e e e e 2 2 2 2 2 2 2 e e 2 2 2 2 2 2 e e e e e
+        e e e e e 2 2 2 2 2 2 e e 2 2 2 2 2 2 e e e e e
+        e e e e f e e 2 2 2 2 e e 2 2 2 2 2 e f e e e e
+        f f f f . f f 2 2 2 2 e e e 2 2 2 e f . f f f f
+        . . . . . . f 2 2 2 e f f f 2 2 2 e f . . . . .
+        . . . . . . f 2 2 2 e f . f 2 2 2 e f . . . . .
+        . . . . . . f 2 2 2 e f . f 2 2 2 e f . . . . .
+        . . . . . f e e e e e f . f e e e e e f . . . .
+        . . . . . f e e e e e f . f e e e e e f . . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . f . . . . . . . . . . .
+        . . . . . . . . . . . f e f . . . . . . . . . .
+        . . . . . . . . . f f f f f f . . . . . . . . .
+        . . . . . . . f f 2 2 2 2 2 2 f f . . . . . . .
+        . . . . . . f 2 2 2 2 2 2 2 2 2 2 f . . f . . .
+        . . . f . f 2 2 2 2 2 2 2 2 2 2 2 2 f f e f . .
+        . . f e f f 2 2 2 2 2 2 2 2 2 2 2 2 f . f . . .
+        . . . f . f 2 2 2 2 2 2 2 2 2 2 2 2 f . . . . .
+        . . . . . f 2 2 2 2 2 2 2 2 2 2 2 2 f . . . . .
+        . . . . f 2 2 f 1 1 1 1 1 1 1 1 f 2 2 f . . . .
+        . . f f 2 2 2 f f f f f f f f f f 2 2 2 f . . .
+        . f e 2 2 2 2 f f f f f f f f f f 2 2 2 2 f . .
+        . . f 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 e f .
+        . . f 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 f . .
+        . . f 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 f . .
+        . . . f 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 f . . .
+        . . . . f 2 2 2 2 2 2 2 2 2 2 2 2 2 2 f . . . .
+        . . . . . f 2 2 2 2 2 2 2 2 2 2 2 2 f . . . . .
+        . . f f f e e e e e e e e e e e e e e f f f . .
+        . f e e e e e e e e e e e e e e e e e e e e f .
+        . . f f f e e e e e e e e e e e e e e f f f . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . f f f f f f f f f f f f f f f f . . . .
+        . . f f 2 2 1 2 2 2 2 2 2 2 2 2 2 2 2 2 f f . .
+        . f 2 2 1 1 1 1 1 2 e 2 2 2 e 2 2 2 e 2 2 2 f .
+        f 2 2 2 1 1 1 1 1 2 2 2 2 2 2 2 2 2 2 2 2 2 2 f
+        f e e e e e e e e e e e e e e e e e e e e e e f
+        f e e e e e e e e e e e e e e e e e e e e e e f
+        . f f f f f f f f f f f f f f f f f f f f f f .
+    `
+    ]
+]
 
 function recolor(src: Frame[], map: Buffer): Frame[] {
     const out: Frame[] = []
@@ -248,269 +691,227 @@ function recolor(src: Frame[], map: Buffer): Frame[] {
 }
 
 function buildSprites() {
-    // Grunt: possessed soldier with a rifle
-    const GU = [
-        "......777.......",
-        ".....7a7a7......",
-        ".....7f7f7......",
-        ".....77e77......",
-        "......777.......",
-        "....bbbbbbb.....",
-        "...bbcbbbcbb....",
-        "...bbcbbbcbb888.",
-        "...7bbbbbbb7.9..",
-        "...7.bbbbb.7....",
-        ".....55555......"
-    ]
-    FR.push(frames(GU, [
-        ".....bb.bb......",
-        ".....bb.bb......",
-        ".....bb.bb......",
-        ".....55.55......",
-        "....555.555....."
-    ], [
-        ".....bb..bb.....",
-        "....bb...bb.....",
-        "....bb....bb....",
-        "....55....55....",
-        "...555....555..."
-    ], [
-        "......777.......",
-        ".....7a7a7......",
-        ".....7f7f7......",
-        ".....77e77......",
-        "......777.......",
-        "....bbbbbbb.....",
-        "...bbcbbbcbb....",
-        "...bbbb8888843..",
-        "...7bbb7....4...",
-        "....bbbbb.......",
-        ".....55555......",
-        ".....bb.bb......",
-        ".....bb.bb......",
-        ".....bb.bb......",
-        ".....55.55......",
-        "....555.555....."
-    ], [
-        "......777.......",
-        ".....7f7f7......",
-        "....bbbbbbb.....",
-        "...ebbcbbbcbe...",
-        "..e2bbbbbbb2e...",
-        "...ebbbbbbbe....",
-        "....e55555e.....",
-        "...e2e22e2e.....",
-        "..e22222222e...."
-    ], [
-        "......7f7.......",
-        "..e.bbbbbbbbe...",
-        ".e2ebbcbbcb2e5..",
-        "ee22e222e2222ee."
-    ]))
-
-    // Fiend: horned brown demon that throws fireballs and claws up close
-    const FU = [
-        "...5........5...",
-        "...65......56...",
-        "....66666666....",
-        "....63666636....",
-        "....66777766....",
-        "....6e1e1ee6....",
-        "...5566666655...",
-        "..556666666655..",
-        ".55.66666666.55.",
-        ".5..66655666..5.",
-        ".7..66666666..7.",
-        "....66655666....",
-        "....666..666...."
-    ]
-    const fiend = frames(FU, [
-        "....55....55....",
-        "....55....55....",
-        "...555....555..."
-    ], [
-        "...55......55...",
-        "..55........55..",
-        ".555........555."
-    ], [
-        "...5........5...",
-        "...65......56...",
-        "....66666666....",
-        "....63666636....",
-        "....66777766....",
-        "....6e1e1ee6....",
-        "...5566666655...",
-        "..556666666655..",
-        "355.66666666.553",
-        "34..66655666..43",
-        "....66666666....",
-        "....66655666....",
-        "....666..666....",
-        "....55....55....",
-        "....55....55....",
-        "...555....555..."
-    ], [
-        "......5..5......",
-        ".....666666.....",
-        "....63666636....",
-        "...e66666666e...",
-        "..e6666666666e..",
-        "..e2666666662e..",
-        "...ee666666ee...",
-        "....e2e22e2e....",
-        "...e22222222e..."
-    ], [
-        "....5..3...5....",
-        "..e66666666666e.",
-        ".e2e666e66e662e.",
-        "ee222e2222e222ee"
-    ])
-    FR.push(fiend)
-
-    // Brute: hulking red beast that charges and bites
-    const BU = [
-        ".....eeeeee.....",
-        "...ee222222ee...",
-        "..e2224224222e..",
-        "..e2222222222e..",
-        ".e22e111111e22e.",
-        ".e22ee1e1eee22e.",
-        "e222eeeeeeee222e",
-        "e22222222222222e",
-        "e22e22222222e22e",
-        ".ee.e222222e.ee.",
-        "....e222222e...."
-    ]
-    FR.push(frames(BU, [
-        "....e22..22e....",
-        "....e22..22e....",
-        "...ee2e..e2ee...",
-        "..eee......eee.."
-    ], [
-        "...e22....22e...",
-        "..e22......22e..",
-        "..ee2e....e2ee..",
-        ".eee........eee."
-    ], [
-        ".....eeeeee.....",
-        "...ee222222ee...",
-        "..e2224224222e..",
-        "..e2222222222e..",
-        ".e22e1ffff1e22e.",
-        ".e22ef1ff1fe22e.",
-        "e222effffffe222e",
-        "e22222222222222e",
-        "e22e22222222e22e",
-        ".ee.e222222e.ee.",
-        "....e222222e....",
-        "....e22..22e....",
-        "....e22..22e....",
-        "...ee2e..e2ee...",
-        "..eee......eee.."
-    ], [
-        "....eeeeeeee....",
-        "...e22222222e...",
-        "..e2e222222e2e..",
-        "..e22eeeeee22e..",
-        ".e222222222222e.",
-        ".ee2e222222e2ee.",
-        "..ee22e22e22ee..",
-        "..e2222222222e.."
-    ], [
-        "..e22e222e22e...",
-        ".e2222e22e2222e.",
-        "ee222222222222ee",
-        "eeeeeeeeeeeeeeee"
-    ]))
-
+    for (let k = 0; k < 3; k++) {
+        const fr: Frame[] = []
+        for (const im of MON_ART[k]) fr.push(new Frame(im))
+        FR.push(fr)
+    }
     // Baron (boss): the fiend body in hell-red with burning eyes
     const bm = control.createBuffer(16)
     for (let i = 0; i < 16; i++) bm[i] = i
     bm[6] = 14; bm[5] = 13; bm[7] = 2; bm[3] = 4; bm[14] = 3
-    FR.push(recolor(fiend, bm))
+    FR.push(recolor(FR[1], bm))
 
     // pickups: med, clip, shells, shotgun, armor, cells, chaingun, plasma rifle
-    SPR_ITEM = [spr([
-        "...1111111111...",
-        "..111112211111..",
-        "..111222222111..",
-        "..111112211111..",
-        "..111112211111..",
-        "..aaaaaaaaaaaa.."
-    ]), spr([
-        ".....4.4.4......",
-        ".....3.3.3......",
-        "....88888888....",
-        "....86666668....",
-        "....86666668....",
-        "....88888888...."
-    ]), spr([
-        "...2222222222...",
-        "...2e4e4e4e42...",
-        "...2222222222...",
-        "...2eeeeeeee2...",
-        "...2222222222..."
-    ]), spr([
-        ".a888888888855..",
-        ".9999999996655..",
-        "..........555..."
-    ]), spr([
-        "....cc....cc....",
-        "...cccc..cccc...",
-        "...cccccccccc...",
-        "...ccc1bb1ccc...",
-        "...cccbbbbccc...",
-        "....cccccccc....",
-        "....cccccccc....",
-        ".....cccccc....."
-    ]), spr([
-        "......8888......",
-        ".....8cccc8.....",
-        ".....8c11c8.....",
-        ".....8cccc8.....",
-        ".....8bbbb8.....",
-        ".....8cccc8.....",
-        "......8888......"
-    ]), spr([
-        ".a99999999655...",
-        ".8888888886665..",
-        ".a99999999655...",
-        "..........555..."
-    ]), spr([
-        "..ccc8888886....",
-        ".c1c99999996655.",
-        "..ccc8888886555.",
-        "..........55...."
-    ])]
-    SPR_FIREBALL = spr([
-        ".......44.......",
-        ".....334433.....",
-        "....33414433....",
-        "....33444433....",
-        ".....334433.....",
-        ".......33......."
-    ])
-    SPR_PLASMA = spr([
-        "......bccb......",
-        ".....bc11cb.....",
-        ".....c1111c.....",
-        ".....bc11cb.....",
-        "......bccb......"
-    ])
-    SPR_PUFF = spr([
-        "......a.a.......",
-        ".....a9a9a......",
-        "......9a9.......",
-        ".......a........"
-    ])
-    SPR_BLOOD = spr([
-        ".....2...2......",
-        "....2e2.2e2.....",
-        ".....2e2e2......",
-        "....e22e22e.....",
-        ".....2e2e.......",
-        "......2.2......."
-    ])
+    SPR_ITEM = [img`
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . 1 1 1 1 1 1 1 1 1 1 . . .
+. . 1 1 1 1 1 2 2 1 1 1 1 1 . .
+. . 1 1 1 2 2 2 2 2 2 1 1 1 . .
+. . 1 1 1 1 1 2 2 1 1 1 1 1 . .
+. . 1 1 1 1 1 2 2 1 1 1 1 1 . .
+. . a a a a a a a a a a a a . .
+`, img`
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . 4 . 4 . 4 . . . . . .
+. . . . . 3 . 3 . 3 . . . . . .
+. . . . 8 8 8 8 8 8 8 8 . . . .
+. . . . 8 6 6 6 6 6 6 8 . . . .
+. . . . 8 6 6 6 6 6 6 8 . . . .
+. . . . 8 8 8 8 8 8 8 8 . . . .
+`, img`
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . 2 2 2 2 2 2 2 2 2 2 . . .
+. . . 2 e 4 e 4 e 4 e 4 2 . . .
+. . . 2 2 2 2 2 2 2 2 2 2 . . .
+. . . 2 e e e e e e e e 2 . . .
+. . . 2 2 2 2 2 2 2 2 2 2 . . .
+`, img`
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. a 8 8 8 8 8 8 8 8 8 8 5 5 . .
+. 9 9 9 9 9 9 9 9 9 6 6 5 5 . .
+. . . . . . . . . . 5 5 5 . . .
+`, img`
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . c c . . . . c c . . . .
+. . . c c c c . . c c c c . . .
+. . . c c c c c c c c c c . . .
+. . . c c c 1 b b 1 c c c . . .
+. . . c c c b b b b c c c . . .
+. . . . c c c c c c c c . . . .
+. . . . c c c c c c c c . . . .
+. . . . . c c c c c c . . . . .
+`, img`
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . 8 8 8 8 . . . . . .
+. . . . . 8 c c c c 8 . . . . .
+. . . . . 8 c 1 1 c 8 . . . . .
+. . . . . 8 c c c c 8 . . . . .
+. . . . . 8 b b b b 8 . . . . .
+. . . . . 8 c c c c 8 . . . . .
+. . . . . . 8 8 8 8 . . . . . .
+`, img`
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. a 9 9 9 9 9 9 9 9 6 5 5 . . .
+. 8 8 8 8 8 8 8 8 8 6 6 6 5 . .
+. a 9 9 9 9 9 9 9 9 6 5 5 . . .
+. . . . . . . . . . 5 5 5 . . .
+`, img`
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . c c c 8 8 8 8 8 8 6 . . . .
+. c 1 c 9 9 9 9 9 9 9 6 6 5 5 .
+. . c c c 8 8 8 8 8 8 6 5 5 5 .
+. . . . . . . . . . 5 5 . . . .
+`]
+    SPR_FIREBALL = img`
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . 4 4 . . . . . . .
+. . . . . 3 3 4 4 3 3 . . . . .
+. . . . 3 3 4 1 4 4 3 3 . . . .
+. . . . 3 3 4 4 4 4 3 3 . . . .
+. . . . . 3 3 4 4 3 3 . . . . .
+. . . . . . . 3 3 . . . . . . .
+`
+    SPR_PLASMA = img`
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . b c c b . . . . . .
+. . . . . b c 1 1 c b . . . . .
+. . . . . c 1 1 1 1 c . . . . .
+. . . . . b c 1 1 c b . . . . .
+. . . . . . b c c b . . . . . .
+`
+    SPR_PUFF = img`
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . a . a . . . . . . .
+. . . . . a 9 a 9 a . . . . . .
+. . . . . . 9 a 9 . . . . . . .
+. . . . . . . a . . . . . . . .
+`
+    SPR_BLOOD = img`
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . 2 . . . 2 . . . . . .
+. . . . 2 e 2 . 2 e 2 . . . . .
+. . . . . 2 e 2 e 2 . . . . . .
+. . . . e 2 2 e 2 2 e . . . . .
+. . . . . 2 e 2 e . . . . . . .
+. . . . . . 2 . 2 . . . . . . .
+`
 }
 
 // ---------- game objects ----------
@@ -596,6 +997,8 @@ let grid: number[] = []
 let doorAmt: number[] = []
 let openingDoors: number[] = []
 let monsters: Monster[] = []
+let braziers: number[] = []      // x, y pairs: burning braziers (decoration)
+let palBase: Buffer = null       // live palette (colour 14 glows and fades)
 let items: Item[] = []
 let fireballs: Shot[] = []
 let bolts: Shot[] = []
@@ -777,15 +1180,17 @@ function traceMonster(spread: number, maxPerp: number): Monster {
         const tx = (cosA * sy - sinA * sx) / PLANE
         const screenX = (SCR_W / 2) * (1 + tx / ty)
         const sprH = VIEW_H / ty * K_SCALE[m.kind]
-        const texel = sprH / 16
+        const fr = monsterFrame(m)
+        const N = fr.img.width
+        const texel = sprH / N
         const u = Math.floor((hx - (screenX - sprH / 2)) / texel)
         let tol = Math.ceil(2 / texel)
         if (tol < 1) tol = 1
         if (tol > 3) tol = 3
-        if (u < -tol || u > 15 + tol) continue
-        const mask = monsterFrame(m).mask
+        if (u < -tol || u > N - 1 + tol) continue
+        const mask = fr.mask
         for (let k = u - tol; k <= u + tol; k++) {
-            if (k >= 0 && k < 16 && ((mask >> k) & 1) != 0) {
+            if (k >= 0 && k < N && ((mask >> k) & 1) != 0) {
                 best = m
                 bestTy = ty
                 break
@@ -950,6 +1355,7 @@ function loadLevel(n: number) {
     doorAmt = []
     openingDoors = []
     monsters = []
+    braziers = []
     items = []
     fireballs = []
     bolts = []
@@ -968,6 +1374,7 @@ function loadLevel(n: number) {
             else if (ch == "X") t = T_EXIT
             else if (ch == "R") t = T_HELL
             else if (ch == "P") { px = cx; py = cy }
+            else if (ch == "F") { braziers.push(cx); braziers.push(cy) }
             else {
                 const mk = "gfbK".indexOf(ch)
                 if (mk >= 0) monsters.push(new Monster(mk, cx, cy))
@@ -978,6 +1385,9 @@ function loadLevel(n: number) {
             doorAmt.push(0)
         }
     }
+    buildSky()
+    OS.palette(palBase)
+    palState = 0
     totalMonsters = monsters.length
     kills = 0
     ang = 0; vx = 0; vy = 0; turnVel = 0
@@ -1037,7 +1447,7 @@ function finish(win: boolean) {
     endT = control.millis()
     hurtT = 0
     bonusT = 0
-    image.setPalette(PAL_NORMAL)
+    image.setPalette(palBase)
     palState = 0
     if (win) music.powerUp.play(); else music.wawawawaa.play()
 }
@@ -1430,12 +1840,9 @@ function updatePalette() {
     let want = 0
     if (hurtT > 0) want = hurtT > 0.3 ? 2 : 1
     else if (bonusT > 0) want = 3
-    if (want == palState) return
+    palBase[42] = 0x68 + Math.floor(0x28 * Math.sin(control.millis() / 280))
     palState = want
-    if (want == 0) image.setPalette(PAL_NORMAL)
-    else if (want == 1) image.setPalette(PAL_HURT1)
-    else if (want == 2) image.setPalette(PAL_HURT2)
-    else image.setPalette(PAL_BONUS)
+    image.setPalette(want == 0 ? palBase : want == 1 ? PAL_HURT1 : want == 2 ? PAL_HURT2 : PAL_BONUS)
 }
 
 // ---------- rendering ----------
@@ -1481,16 +1888,8 @@ function addBB(img: Image, x: number, y: number, scale: number, lift: number, fl
 }
 
 function drawWorld(t: Image) {
-    // ceiling and floor: four colour bands each, darkest at the horizon
-    const L4 = level * 4
-    t.fillRect(0, 0, SCR_W, 10, CEIL[L4])
-    t.fillRect(0, 10, SCR_W, 10, CEIL[L4 + 1])
-    t.fillRect(0, 20, SCR_W, 14, CEIL[L4 + 2])
-    t.fillRect(0, 34, SCR_W, HORIZON - 34, CEIL[L4 + 3])
-    t.fillRect(0, HORIZON, SCR_W, 10, FLOOR[L4])
-    t.fillRect(0, HORIZON + 10, SCR_W, 12, FLOOR[L4 + 1])
-    t.fillRect(0, HORIZON + 22, SCR_W, 12, FLOOR[L4 + 2])
-    t.fillRect(0, HORIZON + 34, SCR_W, VIEW_H - HORIZON - 34, FLOOR[L4 + 3])
+    for (let x = -(Math.floor(ang * 139) & 127); x < SCR_W; x += 128) t.drawImage(SKY, x, 0)
+    for (let x = 0; x < SCR_W; x += 16) t.drawImage(FLR, x, HORIZON)
 
     pxF = Math.floor(px * ONE)
     pyF = Math.floor(py * ONE)
@@ -1535,6 +1934,13 @@ function drawWorld(t: Image) {
     }
 }
 
+const S24 = image.create(24, 24)
+const S16 = image.create(16, 16)
+const WHITE = hex`00010101010101010101010101010101`
+function seen(x: number, tyF: number): boolean {
+    const c = Math.floor(x / COL_W)
+    return c >= 0 && c < COLS && tyF < zbuf[c]
+}
 function drawBillboards(t: Image) {
     bbN = 0
     for (const m of monsters) {
@@ -1543,6 +1949,10 @@ function drawBillboards(t: Image) {
     for (const it of items) {
         if (it.taken) continue
         addBB(SPR_ITEM[it.kind], it.x, it.y, 0.5, 0, false, false)
+    }
+    for (let i = 0; i < braziers.length; i += 2) {
+        const fl = (Math.floor(control.millis() / 90) + i) % 3
+        addBB(SPR_FIREBALL, braziers[i], braziers[i + 1], 0.5 + fl * 0.05, 0, false, true)
     }
     for (const f of fireballs) addBB(SPR_FIREBALL, f.x, f.y, 0.4, 0.3, false, true)
     for (const b of bolts) addBB(SPR_PLASMA, b.x, b.y, 0.35, 0.35, false, true)
@@ -1574,11 +1984,7 @@ function drawBillboards(t: Image) {
         const bottom = HORIZON + size / 2 - b.lift * size
         const top = bottom - sprH
         const left = screenX - sprH / 2
-        let c0 = Math.floor(left / COL_W)
-        let c1 = Math.floor((left + sprH) / COL_W)
-        if (c1 < 0 || c0 >= COLS) continue
-        if (c0 < 0) c0 = 0
-        if (c1 >= COLS) c1 = COLS - 1
+        if (left + sprH < 0 || left >= SCR_W) continue
 
         let lvl = 0
         if (!b.bright) {
@@ -1586,37 +1992,27 @@ function drawBillboards(t: Image) {
             if (ty > 8) lvl++
             if (flashT > 0 && lvl > 0) lvl--
         }
-        const shade = SHADE[lvl]
-        const th = sprH / 16
-        const uScale = 16 / sprH
+        let im = b.img
+        const N = im.width                      // 16 for pickups/effects, 24 for monsters
+        if (lvl > 0 || b.flash) {               // shaded / hit-flash copy in a reused scratch image
+            const sc = N > 16 ? S24 : S16
+            sc.fill(0)
+            sc.drawImage(im, 0, 0)
+            sc.mapRect(0, 0, N, N, b.flash ? WHITE : SHADE[lvl])
+            im = sc
+        }
+        const th = sprH / N
         const tyF = ty * ONE
-        const im = b.img
-
-        // neighbouring visible columns sampling the same texture column merge into one span
-        let c = c0
-        while (c <= c1) {
-            if (tyF >= zbuf[c]) { c++; continue }
-            const u = Math.floor((c * COL_W + 1 - left) * uScale)
-            let c2 = c + 1
-            while (c2 <= c1 && tyF < zbuf[c2] && Math.floor((c2 * COL_W + 1 - left) * uScale) == u) c2++
-            if (u >= 0 && u <= 15) {
-                const x = c * COL_W
-                const w = (c2 - c) * COL_W
-                let v = 0
-                while (v < 16) {
-                    const col = im.getPixel(u, v)
-                    if (col == 0) { v++; continue }
-                    let v2 = v + 1
-                    while (v2 < 16 && im.getPixel(u, v2) == col) v2++
-                    let y0 = Math.floor(top + v * th)
-                    let y1 = Math.floor(top + v2 * th)
-                    if (y0 < 0) y0 = 0
-                    if (y1 > VIEW_H) y1 = VIEW_H
-                    if (y1 > y0) t.fillRect(x, y0, w, y1 - y0, b.flash ? 1 : shade[col])
-                    v = v2
-                }
-            }
-            c = c2
+        // visible runs of texel columns, each one scaled blit
+        let u = 0
+        while (u < N) {
+            let u2 = u
+            while (u2 < N && seen(left + (u2 + 0.5) * th, tyF)) u2++
+            if (u2 > u) {
+                const xa = Math.floor(left + u * th)
+                t.blit(xa, Math.floor(top), Math.floor(left + u2 * th) - xa, Math.ceil(sprH), im, u, 0, u2 - u, N, true, false)
+                u = u2
+            } else u++
         }
     }
 }
@@ -1944,6 +2340,13 @@ function render(target: Image) {
     }
     drawWorld(target)
     drawBillboards(target)
+    const ms = control.millis()
+    for (let i = 0; i < 14; i++) {
+        const y = VIEW_H - 1 - Math.floor((ms * (9 + i * 3) / 1000 + i * 37) % VIEW_H)
+        const x = ((Math.floor(i * 53 + 5 * Math.sin(ms / 400 + i) - ang * 139) % SCR_W) + SCR_W) % SCR_W
+        target.setPixel(x, y, y < 30 ? 14 : y < 60 ? 2 : 3 + (i & 1))
+        if (i % 3 == 0) target.setPixel(x, y + 1, 14)
+    }
     drawWeapon(target)
     drawCrosshair(target)
     if (mmOn) drawMinimap(target)
@@ -1975,6 +2378,7 @@ export function start() {
     PAL_HURT1 = tintPal(255, 0, 0, 0.25)
     PAL_HURT2 = tintPal(255, 0, 0, 0.5)
     PAL_BONUS = tintPal(255, 230, 80, 0.25)
+    palBase = tintPal(0, 0, 0, 0)
     OS.palette(PAL_NORMAL)
     OS.noCombo()                     // A + hold B is a normal move here
     buildShade()

@@ -4,17 +4,20 @@
 //   Left/Right walk (hold AWAY from the opponent to block)
 //   Up jump, Down crouch, A punch, B kick
 //   Crouch + A low punch, Crouch + B sweep (knockdown), air A/B
-//   KI BLAST      Down, Down-Forward, Forward + A
-//   RISING STRIKE Forward, Down, Down-Forward + A  (anti-air, invincible start)
-//   SUPER (meter full) Down, Down-Forward, Forward + B
-//   Pick 1 of 6 fighters and a stage (or AUTO = each rival's home),
-//   best of 3 rounds, beat 5 rivals to become champion.
+//   KI BLAST      Forward + A
+//   RISING STRIKE Back + A  (anti-air, invincible start)
+//   SUPER         Forward + B when the meter is full
+//   COMBOS        keep tapping A while your hits land: jab, jab, kick,
+//                 ki blast; press B in the chain for a sweep finisher
+//   Pick 1 of 6 fighters; the fights start on a random stage and the
+//   stage changes after every fight. Best of 3 rounds, beat 5 rivals.
 //
 //  Tech: fighters are drawn from ~14 rectangles per pose in two passes
 //  (black outline, then colour), so any palette works and memory stays
 //  tiny; each stage is pre-rendered once into one image; frame data
 //  (startup/active/recovery, hit/hurt boxes) lives in flat tables;
-//  motion inputs are read from a short timestamped direction buffer.
+//  specials are one direction + one button, combos cancel a move that
+//  connected into the next link of a fixed chain.
 // ============================================================
 namespace Fist {
     const FLOOR = 104
@@ -41,7 +44,7 @@ namespace Fist {
     const MV_KD = hex`000000000000010000000000000001000100`
     const MV_STUN = hex`dc004001dc00f40140011801900158025802`
     const MV_PUSH = hex`3200500028003c003c0032005a0028005a00`
-    // roster: name, gi, belt, skin, hair, hair style, hp, power %, speed %, ki colour, home stage
+    // roster: name, gi, belt, skin, hair, hair style, hp, power %, speed %, ki colour
     const NAMES = ["KAI", "RAZA", "TORA", "LIN", "BRUNO", "KAGE"]
     const GI = hex`010002000400060008000f00`
     const BELT = hex`0f000f000500050005000200`
@@ -52,20 +55,20 @@ namespace Fist {
     const POW = hex`64006e0069005a007d007300`
     const SPD = hex`64005f006900780050006e00`
     const KI = hex`090004000500060002000a00`
-    const HOME = hex`000001000200030001000200`
-    const SNAMES = ["ROOFTOP", "DOJO", "TEMPLE", "HARBOR", "AUTO"]
+    const SNAMES = ["ROOFTOP", "DOJO", "TEMPLE", "HARBOR", "RANDOM"]
+    const CHAIN = [0, 0, 1, 6]          // tap A while hits land: jab, jab, kick, ki blast
 
     class Fighter {
         def: number; x: number; y: number; vx: number; vy: number; face: number
         hp: number; disp: number; state: number; t: number; move: number; hit: boolean; stun: number
         crouch: boolean; back: boolean; cpu: boolean; wins: number; flash: number; projCd: number; walkT: number
-        inDir: number; aiT: number; aiHold: number; meter: number
+        inDir: number; aiT: number; aiHold: number; meter: number; chain: number
         constructor(def: number, cpu: boolean) {
             this.def = def; this.cpu = cpu; this.wins = 0
             this.x = 0; this.y = FLOOR; this.vx = 0; this.vy = 0; this.face = 1
             this.hp = OS.rd(MAXHP, def); this.disp = this.hp; this.state = ST_IDLE; this.t = 0; this.move = -1
             this.hit = false; this.stun = 0; this.crouch = false; this.back = false; this.flash = 0
-            this.projCd = 0; this.walkT = 0; this.inDir = 0; this.aiT = 0; this.aiHold = 0; this.meter = 0
+            this.projCd = 0; this.walkT = 0; this.inDir = 0; this.aiT = 0; this.aiHold = 0; this.meter = 0; this.chain = 0
         }
     }
     class Ball {
@@ -101,10 +104,9 @@ namespace Fist {
     let aEdge = false
     let bEdge = false
     let upEdge = false
-    // direction history for motion inputs (numpad notation relative to facing)
-    const hDir: number[] = [5, 5, 5, 5, 5, 5, 5, 5]
-    const hTime: number[] = [0, 0, 0, 0, 0, 0, 0, 0]
-    let lastDir = 5
+    let startStage = 0          // first fight's stage; each new rival brings the next one
+    let combo = 0               // hits in the current combo (yours)
+    let comboT = 0
 
     // ---------- stages (pre-rendered once per match) ----------
     function skyline(c: number, win: number) {
@@ -147,8 +149,7 @@ namespace Fist {
             for (let k = 0; k < 3; k++) { const lx = 30 + k * 50; bg.drawLine(lx, 12, lx, 20, 15); bg.fillCircle(lx, 26, 6, 2); bg.fillRect(lx - 6, 25, 13, 1, 4); bg.fillRect(lx - 2, 32, 5, 2, 15) }
             // hanging scroll with brush strokes
             bg.fillRect(70, 30, 20, 46, 1); bg.fillRect(68, 28, 24, 3, 14); bg.fillRect(68, 75, 24, 3, 14)
-            bg.fillRect(78, 36, 3, 10, 15); bg.fillRect(74, 40, 11, 2, 15); bg.fillRect(76, 52, 8, 2, 15)
-            bg.fillRect(79, 54, 2, 12, 15); bg.fillRect(75, 62, 3, 6, 15); bg.fillRect(84, 66, 2, 2, 2)
+            bg.fillRect(78, 36, 3, 30, 15); bg.fillRect(74, 40, 11, 2, 15); bg.fillRect(84, 66, 2, 2, 2)
             bg.fillRect(0, 84, 160, 12, 4)
             bg.fillRect(0, 96, 160, 24, 14)
             for (let y = 99; y < 120; y += 5) bg.drawLine(0, y, 159, y, 4)
@@ -186,8 +187,8 @@ namespace Fist {
             bg.fillRect(40, 38, 6, 10, 15); bg.fillRect(52, 40, 4, 8, 15)
             for (let k = 0; k < 5; k++) bg.fillRect(36 + k * 5, 51, 2, 2, 8)
             // crates + crane
-            bg.fillRect(120, 70, 18, 16, 14); bg.drawRect(120, 70, 18, 16, 15); bg.drawLine(120, 70, 137, 85, 15)
-            bg.fillRect(146, 30, 3, 66, 4); bg.fillRect(110, 30, 40, 3, 4); bg.drawLine(114, 33, 114, 60, 15)
+            bg.fillRect(120, 70, 18, 16, 14); bg.drawRect(120, 70, 18, 16, 15)
+            bg.fillRect(146, 30, 3, 66, 4); bg.fillRect(110, 30, 40, 3, 4)
             bg.fillRect(0, 86, 160, 10, 14)
             bg.fillRect(0, 96, 160, 24, 14)
             for (let y = 96; y < 120; y += 4) bg.drawLine(0, y, 159, y, 15)
@@ -212,7 +213,7 @@ namespace Fist {
         p1.wins = 0
         p1.meter = 0
         round = 1
-        buildStage(stagePick == 4 ? OS.rd(HOME, p2.def) : stagePick)
+        buildStage((startStage + ladder - 1) % 4)
         resetRound()
     }
     function buildOrder() {
@@ -223,6 +224,7 @@ namespace Fist {
         order.push(boss)
     }
     function beginRun() {
+        startStage = randint(0, 3)
         p1 = new Fighter(pick, false)
         buildOrder()
         newMatch()
@@ -313,7 +315,12 @@ namespace Fist {
             tgt.flash = 0.1
             tgt.stun = OS.rdf(MV_STUN, m)
             tgt.move = -1
-            if (att == p1) score += scaled * 10
+            if (att == p1) {
+                score += scaled * 10
+                combo = comboT > 0 ? combo + 1 : 1
+                comboT = 1.2
+                if (combo >= 2) score += combo * 50
+            }
             if (OS.rd(MV_KD, m) || tgt.y < FLOOR - 1) { tgt.state = ST_DOWN; tgt.vy = -150; tgt.vx = -tgt.face * push; tgt.stun = 0.9 }
             else { tgt.state = ST_HIT; tgt.vx = -tgt.face * push }
             if (OS.rd(MV_DMG, m) >= 10) shake = 0.15
@@ -398,24 +405,6 @@ namespace Fist {
     }
 
     // ---------- input ----------
-    function recordDir(d: number) {
-        if (d == lastDir) return
-        lastDir = d
-        for (let i = 7; i > 0; i--) { hDir[i] = hDir[i - 1]; hTime[i] = hTime[i - 1] }
-        hDir[0] = d
-        hTime[0] = control.millis()
-    }
-    function hasSeq(a: number, b: number, c: number): boolean {
-        const now = control.millis()
-        let want = 2
-        const seq = [a, b, c]
-        for (let i = 0; i < 8 && want >= 0; i++) {
-            if (now - hTime[i] > 500) break
-            if (hDir[i] == seq[want]) want--
-        }
-        return want < 0
-    }
-
     function playerInput() {
         const l = controller.left.isPressed()
         const r = controller.right.isPressed()
@@ -423,19 +412,27 @@ namespace Fist {
         const dn = controller.down.isPressed()
         let h = (r ? 1 : 0) - (l ? 1 : 0)
         const fwd = h * p1.face
-        recordDir((dn ? 1 : (u ? 7 : 4)) + (fwd > 0 ? 2 : (fwd < 0 ? 0 : 1)))
         p1.inDir = fwd
         p1.back = fwd < 0
         p1.crouch = dn && p1.state != ST_JUMP && p1.y >= FLOOR - 0.5
         if (rstate != 1) { aEdge = false; bEdge = false; upEdge = false; return }
+        // combo: a move that connected can be cancelled into the next link of the chain
+        if (p1.state == ST_ATTACK && p1.hit && p1.move <= 2 && p1.chain < 3 && (aEdge || bEdge)) {
+            p1.chain++
+            startMove(p1, aEdge ? CHAIN[p1.chain] : 3)
+            if (bEdge) p1.chain = 3
+            aEdge = false; bEdge = false; upEdge = false
+            return
+        }
         if (canAct(p1)) {
             const air = p1.y < FLOOR - 0.5
+            p1.chain = 0
             if (aEdge) {
-                if (!air && hasSeq(6, 2, 3)) startMove(p1, 7)
-                else if (!air && hasSeq(2, 3, 6)) startMove(p1, 6)
+                if (!air && fwd < 0) startMove(p1, 7)                 // Back + A: rising strike
+                else if (!air && fwd > 0) startMove(p1, 6)            // Forward + A: ki blast
                 else startMove(p1, air ? 5 : (p1.crouch ? 2 : 0))
             } else if (bEdge) {
-                if (!air && p1.meter >= 100 && hasSeq(2, 3, 6)) startMove(p1, 8)
+                if (!air && fwd > 0 && p1.meter >= 100) startMove(p1, 8)   // Forward + B, meter full: super
                 else startMove(p1, air ? 4 : (p1.crouch ? 3 : 1))
             }
             else if (upEdge && !air && p1.state == ST_IDLE) {
@@ -496,6 +493,7 @@ namespace Fist {
         if (flashT > 0) { flashT -= dt; dt *= 0.25 }               // super flash: the world slows
         if (rstate == 2) dt *= rT > 1.6 ? 0.3 : 1         // slow-motion on the deciding hit
         if (shake > 0) shake -= dt
+        if (comboT > 0) { comboT -= dt; if (comboT <= 0) combo = 0 }
         if (sparkT > 0) sparkT -= dt
         playerInput()
         cpuThink(dt)
@@ -650,7 +648,6 @@ namespace Fist {
 
     function render(t: Image) {
         if (rstate == 5) { renderPick(t); return }
-        if (rstate == 6) { renderStagePick(t); return }
         sx = shake > 0 ? randint(-2, 2) : 0
         t.drawImage(bg, sx, 0)
         if (sx != 0) t.fillRect(sx > 0 ? 0 : 158, 0, 2, 120, 15)
@@ -678,6 +675,10 @@ namespace Fist {
         }
         bar(t, 4, p1, false)
         bar(t, 90, p2, true)
+        if (combo >= 2 && comboT > 0) {
+            const cs = combo + " HITS!"
+            t.print(cs, 4, 30, Math.floor(comboT * 10) % 2 == 0 ? 5 : 4, image.font8)
+        }
         const ts = "" + Math.ceil(timer)
         t.fillRect(72, 2, 16, 11, 15)
         t.print(ts, 80 - ts.length * 3, 4, timer < 10 ? 2 : 1, image.font5)
@@ -695,23 +696,6 @@ namespace Fist {
     }
 
     // ---------- fighter / stage select ----------
-    function portrait(t: Image, d: number, x: number, y: number) {
-        const skin = OS.rd(SKIN, d)
-        const hair = OS.rd(HAIR, d)
-        const st = OS.rd(STYLE, d)
-        t.fillRect(x + 4, y + 4, 14, 14, skin)
-        t.fillRect(x + 2, y + 18, 18, 6, OS.rd(GI, d) == 15 ? 12 : OS.rd(GI, d))
-        if (st == 4) { t.fillRect(x + 4, y + 2, 14, 7, 15); t.fillRect(x + 4, y + 11, 14, 7, 12) }
-        else if (st != 3) {
-            t.fillRect(x + 3, y + 2, 16, 5, hair)
-            if (st == 1) { t.fillRect(x + 4, y, 3, 3, hair); t.fillRect(x + 10, y - 1, 3, 3, hair); t.fillRect(x + 15, y, 3, 3, hair) }
-            if (st == 2) t.fillRect(x + 1, y + 4, 3, 14, hair)
-        }
-        t.fillRect(x + 7, y + 10, 2, 2, st == 4 ? 1 : 15); t.fillRect(x + 13, y + 10, 2, 2, st == 4 ? 1 : 15)
-        if (st != 4) t.fillRect(x + 8, y + 15, 6, 1, 14)
-        if (st != 4 && d != 4) t.fillRect(x + 3, y + 6, 16, 2, OS.rd(BELT, d) == 15 ? 2 : OS.rd(BELT, d))
-    }
-
     function renderPick(t: Image) {
         t.drawImage(bg, 0, 0)
         t.fillRect(0, 0, 160, 12, 15)
@@ -722,7 +706,10 @@ namespace Fist {
             const on = i == pick
             t.fillRect(x - 2, y - 2, 28, 30, on ? 5 : 12)
             t.fillRect(x, y, 24, 26, on ? 8 : 15)
-            portrait(t, i, x + 1, y + 2)
+            // a tile in the fighter's colours with their initial
+            t.fillRect(x + 3, y + 3, 18, 20, OS.rd(GI, i) == 15 ? 12 : OS.rd(GI, i))
+            t.fillRect(x + 6, y + 6, 12, 8, OS.rd(SKIN, i))
+            OS.shadow(t, NAMES[i].charAt(0), x + 8, y + 14, 1, 15, image.font8)
         }
         const px = 104
         t.fillRect(px - 4, 14, 58, 60, 15)
@@ -743,26 +730,11 @@ namespace Fist {
         t.print("B: BIT-OS", 4, 110, 11, image.font5)
     }
 
-    function renderStagePick(t: Image) {
-        t.drawImage(bg, 0, 0)
-        t.fillRect(0, 0, 160, 12, 15)
-        OS.center(t, "CHOOSE A STAGE", 3, 5, image.font5)
-        t.fillRect(20, 40, 120, 40, 15)
-        t.drawRect(20, 40, 120, 40, 5)
-        OS.center(t, "< " + SNAMES[stagePick] + " >", 48, 1, image.font8)
-        OS.center(t, stagePick == 4 ? "RIVAL'S HOME STAGES" : "EVERY FIGHT HERE", 62, 9, image.font5)
-        if (Math.floor(control.millis() / 400) % 2 == 0) OS.center(t, "A: FIGHT!   B: BACK", 70, 5, image.font5)
-    }
-
     function selKey(dx: number, dy: number) {
         if (rstate == 5) {
             const c = pick % 3
             const r = Math.idiv(pick, 3)
             pick = ((r + dy + 2) % 2) * 3 + (c + dx + 3) % 3
-            OS.blip(880, 20)
-        } else if (rstate == 6 && dx != 0) {
-            stagePick = (stagePick + dx + 5) % 5
-            buildStage(stagePick == 4 ? 0 : stagePick)
             OS.blip(880, 20)
         }
     }
@@ -785,14 +757,12 @@ namespace Fist {
         clock = new OS.Clock()
         controller.A.onEvent(ControllerButtonEvent.Pressed, function () {
             if (rstate == 4) newGame()
-            else if (rstate == 5) { rstate = 6; OS.blip(990, 40); buildStage(stagePick == 4 ? 0 : stagePick) }
-            else if (rstate == 6) { music.powerUp.play(); beginRun() }
+            else if (rstate == 5) { music.powerUp.play(); beginRun() }
             else aEdge = true
         })
         controller.B.onEvent(ControllerButtonEvent.Pressed, function () {
             if (rstate == 4) OS.toMenu()
             else if (rstate == 5) OS.toMenu()
-            else if (rstate == 6) { rstate = 5; buildStage(0) }
             else bEdge = true
         })
         controller.left.onEvent(ControllerButtonEvent.Pressed, function () { selKey(-1, 0) })
@@ -833,5 +803,5 @@ e e e e e e e e e e e e e e e e e e e e e e e e
     }
 
     OS.register(7, "FIST CLASH", "6 fighters, 4 stages", "FIGHT", start, icon,
-        "LEFT/RT=WALK;AWAY=BLOCK;UP=JUMP;DOWN=CROUCH;A=PUNCH;B=KICK;DOWN+A=LOW PUNCH;DOWN+B=SWEEP;AIR A/B=JUMP ATTACKS;D,DF,F+A=KI BLAST;F,D,DF+A=RISING STRIKE;D,DF,F+B=SUPER (FULL);HITS=FILL SUPER")
+        "LEFT/RT=WALK;AWAY=BLOCK;UP=JUMP;DOWN=CROUCH;A=PUNCH;B=KICK;FWD+A=KI BLAST;BACK+A=RISING STRIKE;FWD+B=SUPER (FULL);TAP A ON HIT=COMBO CHAIN;B IN CHAIN=SWEEP FINISH;DOWN+A=LOW PUNCH;DOWN+B=SWEEP;AIR A/B=JUMP ATTACKS;HITS=FILL SUPER")
 }

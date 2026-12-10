@@ -1,10 +1,10 @@
-# Retro-Bit · Cytron-Retro (BIT-OS 5)
+# Retro-Bit · Cytron-Retro (BIT-OS 6)
 
 **Cytron-Retro** is a retro game console for the **micro:bit V2** in the **ARCADE:BIT** shield,
 built in **MakeCode Arcade**. It comes as **three cartridges**, each a home screen and **four games**:
-12 original games in total, from a raycast FPS to an island-hopping RPG. Every game has
-the same title screen, in-game menu, move list and **save game** slot, and three of them tell
-full stories with portrait dialogue (Dead Night, Night Hunter, Crystal Saga).
+12 original games in total, from a raycast FPS to a dark monster-taming RPG. Every game has
+the same title screen, in-game menu, move list and **save game** slot, and four of them tell
+full stories with portrait dialogue (Dead Night, Night Hunter, Crystal Saga, Gloombound).
 
 <p>
 <img src="docs/screenshots/boot.png" width="320" alt="Cytron-Retro boot screen">
@@ -27,7 +27,7 @@ saved games stay in the micro:bit's flash until you flash a different program.
 
 | Volume 1: ACTION | Volume 2: ARCADE | Volume 3: RPG |
 |---|---|---|
-| **Hellbit**: raycast FPS, 4 levels | **City Heist**: open-world crime | **Pip's Quest**: platformer, 5 worlds |
+| **Hellbit**: raycast FPS, 4 levels | **Gloombound**: dark monster-taming RPG | **Pip's Quest**: platformer, 5 worlds |
 | **Dead Night**: survival horror, 10-night story | **Iron Storm**: run-and-gun | **Night Hunter**: gothic action, 7-stage story |
 | **Nitro Run**: pseudo-3D racer, 4 tracks | **Dash Rush**: high-speed runner | **Crystal Saga**: story RPG across 4 islands |
 | **Block Drop**: falling blocks, 4 modes | **Fist Clash**: 1-on-1 fighter | **Maze Munch**: maze chase |
@@ -39,7 +39,7 @@ saved games stay in the micro:bit's flash until you flash a different program.
 <img src="docs/screenshots/racer.png" width="200">
 <img src="docs/screenshots/blocks.png" width="200">
 <br>
-<img src="docs/screenshots/heist.png" width="200">
+<img src="docs/screenshots/gloom_battle.png" width="200">
 <img src="docs/screenshots/iron.png" width="200">
 <img src="docs/screenshots/dash.png" width="200">
 <img src="docs/screenshots/fist.png" width="200">
@@ -55,6 +55,11 @@ saved games stay in the micro:bit's flash until you flash a different program.
 <img src="docs/screenshots/night_story.png" width="200">
 <img src="docs/screenshots/saga_story.png" width="200">
 <img src="docs/screenshots/saga_battle.png" width="200">
+<br>
+<img src="docs/screenshots/gloom_intro.png" width="200">
+<img src="docs/screenshots/gloom_choice.png" width="200">
+<img src="docs/screenshots/gloom_woods.png" width="200">
+<img src="docs/screenshots/hellbit_inferno.png" width="200">
 </p>
 
 Every game, with its full move list, options and tips: **[docs/GAMES.md](docs/GAMES.md)**.
@@ -72,8 +77,8 @@ Every game, with its full move list, options and tips: **[docs/GAMES.md](docs/GA
 | In any game | **MENU** (or hold **A + B**) | game menu: **RESUME**, **MOVE LIST**, **SAVE GAME**, game options, **SOUND**, **EXIT TO BIT-OS** |
 | Exit | A / B | confirm / cancel ("unsaved progress will be lost") |
 
-The game stops completely while its menu is open (enemies can't hurt you). Hellbit, Dead
-Night and City Heist use hold-B for weapon swaps, so in those three only MENU opens the menu.
+The game stops completely while its menu is open (enemies can't hurt you). Hellbit and Dead
+Night use hold-B for weapon swaps, so in those two only MENU opens the menu.
 
 <p>
 <img src="docs/screenshots/title.png" width="240" alt="Game title screen">
@@ -107,6 +112,8 @@ tools/
   art.py               small pixel-art kit used by the art/ scripts
 art/                   scripts that draw the story portraits, monsters and tiles
                        and print them as MakeCode img literals
+  bundle/bundle.ts     Gloombound creatures converted from a third-party asset bundle
+                       (not MIT: see Licence)
 docs/
   GAMES.md             every game: rules, move list, options, saving
   HARDWARE.md          ARCADE:BIT, flash and RAM budget, battery gauge
@@ -128,8 +135,11 @@ and paste the regenerated cartridge file into MakeCode Arcade. See **[docs/BUILD
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE). All code, characters, stories and art are original. The games
-borrow genres and mechanics from classic games, which copyright does not protect, but a few
-details still echo specific titles (for example some City Heist car names). Review those before
-any commercial release. MakeCode Arcade itself is MIT-licensed; keep its licence notice with
+MIT. See [LICENSE](LICENSE). The code, characters and stories are original, and so is the art,
+with one exception: in **Gloombound**, the Bog Mother and Bone Tyrant bosses and the Grave Goblin,
+Bonewalker and Bog Slime foes are converted from the third-party *Roguelike Dungeon* asset bundle
+(`art/bundle/bundle.ts`). That bundle came without a licence file, so those sprites are **not**
+covered by this repository's MIT licence: check the bundle's terms before any commercial release,
+or replace them. The games borrow genres and mechanics from classic games, which copyright does
+not protect. MakeCode Arcade itself is MIT-licensed; keep its licence notice with
 any binaries you distribute.

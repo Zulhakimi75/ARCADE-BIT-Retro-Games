@@ -1,11 +1,11 @@
 // ============================================================
-//  CYTRON-RETRO  (BIT-OS 4)  -  game console for MakeCode Arcade
+//  CYTRON-RETRO  (BIT-OS 6)  -  game console for MakeCode Arcade
 //  micro:bit V2 + arcade shield (160 x 120)
 //
 //  Paste into arcade.makecode.com -> JavaScript tab -> Download
 //
 //  VOLUME 2: ARCADE
-//   CITY HEIST   open-world crime
+//   GLOOMBOUND   dark monster-taming RPG
 //   IRON STORM   run-and-gun
 //   DASH RUSH    high-speed runner
 //   FIST CLASH   1-on-1 fighter
@@ -258,7 +258,8 @@ namespace OS {
     export function story(lines: string[], names: string[], faces: Image[], col: number[], done: () => void, pal: Buffer) {
         if (lines.length == 0) { if (done) done(); return }
         stQ = lines; stNames = names; stFaces = faces; stCol = col; stDone = done; stPal = pal
-        if (stFrames == 0) { stFrames = 1; game.onUpdate(storyTick) }   // hooked on first use only
+        if (stFrames == 0) game.onUpdate(storyTick)   // hooked on first use only
+        stFrames = 1                                    // wait a few frames so the screen behind is current
     }
     export function storyPending(): boolean { return stQ != null }
     function storyTick() {
@@ -322,7 +323,8 @@ namespace OS {
             t.fillRect(0, 80, 160, 40, tkCol[0])
             t.drawRect(2, 82, 156, 36, tkCol[1])
             t.fillRect(5, 86, 28, 28, 15)
-            t.drawImage(tkFaces[tkWho], 7, 88)
+            const fc = tkFaces[tkWho]
+            t.drawImage(fc, 19 - (fc.width >> 1), 100 - (fc.height >> 1))
             const nm = tkNames[tkWho]
             t.fillRect(4, 72, nm.length * 6 + 6, 10, tkCol[1])
             t.print(nm, 7, 73, tkCol[3], image.font5)
@@ -935,1387 +937,1943 @@ namespace OS {
         })
     }
 }
-
 // ============================================================
-//  GAME 7: CITY HEIST - top-down open-world crime (Vice City style)
-//   ON FOOT  D-pad walk, A attack with the weapon in your hand,
-//            tap B steal / enter the nearest car, hold B swap weapon
-//   IN A CAR (DIRECT steering, default) press the direction you want
-//            to go - the car turns and drives that way; press the
-//            opposite way to reverse. A drive-by shot, hold B handbrake
-//            (drift), tap B when slow to get out.
-//            (TANK steering in the MENU: Up gas, Down brake, L/R turn)
-//   Deliver stolen cars to the pink garage for cash. Crimes raise your
-//   WANTED stars (1-5). Lose the cops, then walk into the cassette at
-//   the safehouse to save. Clock, radar, weapon icon, money: VC HUD.
+//  GAME 7: GLOOMBOUND - dark monster-taming RPG
+//   The Hollow King has woken and his shadow is turning the beasts of
+//   the vale into HOLLOWED monsters (violet aura, red eyes). Wren, a
+//   warden's child, carries a soul lantern that can burn the dark out
+//   of a weakened beast and bind it as a companion.
 //
-//  Tech: 42x42 tile city in a Buffer (seeded, so saves rebuild it);
-//  cars pre-rotated to 16 angles at load; player and police cars use
-//  a grip/drift model; traffic follows lanes with a tiny grid rule;
-//  police share one BFS flow field rebuilt 3x a second; the radar is
-//  one pre-drawn 42x42 image.
+//   OVERWORLD  D-pad walk, A talk / use a shrine, B party & bestiary
+//              Dark grass, reeds, bone fields and crystals hide wild
+//              Hollowed. Shrines heal and mark where you wake if you
+//              fall. Six places: Ashfall village, the Whispering Woods
+//              (a fork), the Sunken Marsh or the Bone Crag, the Ruined
+//              Chapel and the Hollow itself.
+//   BATTLE     FIGHT (3 moves per beast), TAME (uses a lantern; the
+//              weaker the beast, the better the odds), TONIC (+40 HP),
+//              SWAP, RUN. Elements: EMBER > ROOT > MIRE > EMBER, DUSK
+//              hurts DUSK. Level 7 unlocks each beast's third move.
+//   CHOICES    Your first beast; Morwen's or Grisk's blessing (or
+//              both); spare Vesper or take her lantern; tame or destroy
+//              the Hollow King. Four endings.
+//
+//  Tech: 20x15 maps of 16x16 tiles (one byte per tile), grid walking
+//  with tweening, a pre-built vignette for the dark places, battle
+//  backdrops painted once per fight, messages queued with the HP
+//  values they should show so bars drain in step with the text.
 // ============================================================
-namespace Heist {
-    const PAL = hex`000000ffffffe03030801818ffe04040e0ff70c8ff70e0603a9a401a6a2a505058303038a0a0a8ff70c8e8c898101010`
-    // 1 white | 2 red | 3 dark red | 4 yellow | 5 cyan | 6 sky blue | 7 money green | 8 grass
-    // 9 dark green | 10 asphalt | 11 dark grey | 12 light grey | 13 VC pink | 14 sand | 15 black
-    const MW = 42
-    const MH = 42
-    const TS = 8
-    const WPX = MW * TS
-    const NK = 5                    // roads at k*64 px, k = 0..NK
-    const T_ROAD = 0
-    const T_SIDE = 1
-    const T_GRASS = 2
-    const T_TREE = 3                // >= 3 is solid
-    const T_BLD = 4
-    const DIRX = [1, 0, -1, 0]      // E S W N
-    const DIRY = [0, 1, 0, -1]
-    const DIRANG = [0, Math.PI / 2, Math.PI, -Math.PI / 2]
-    const CIV_SPEED = 34
-    const CAR_MAX = 100
-    const COP_MAX = 92
-    const MAX_CIV_CARS = 9
-    const MAX_PEDS = 10
-    const CAR_NAMES = ["STALLION", "INFERNUS", "CHEETAH", "SENTINEL", "VOODOO", "POLICE"]
-    // weapons: fist, pistol, uzi, shotgun
-    const W_NAME = ["FIST", "PISTOL", "UZI", "SHOTGUN"]
-    const W_CD = [0.35, 0.3, 0.09, 0.8]
-    const W_RANGE = [11, 110, 100, 70]
-    const W_MAXAMMO = [0, 120, 300, 40]
+namespace Gloom {
+    const PAL = hex`000000f0eadcc8283c6a1428f08c28f8d86058d0d01c5a646a9a3a2a4a2a9a5ad04a24688a8a9a3c3c507a5030120c18`
+    // 1 bone | 2 blood | 3 dark red | 4 ember | 5 gold | 6 spirit | 7 deep teal | 8 moss
+    // 9 dark green | 10 violet | 11 dark violet | 12 grey | 13 slate | 14 brown | 15 black
 
-    class Car {
-        x: number; y: number; vx: number; vy: number; ang: number; spd: number; col: number; hp: number
-        driver: number              // 0 empty, 1 civilian, 2 player, 3 police
-        dir: number; nextDir: number; inInter: boolean; stuckT: number; revT: number; deployT: number; dead: boolean
-        constructor(x: number, y: number, dir: number, col: number, driver: number) {
-            this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.dir = dir; this.ang = DIRANG[dir]; this.spd = 0; this.col = col
-            this.hp = 100; this.driver = driver; this.nextDir = -1; this.inInter = false
-            this.stuckT = 0; this.revT = 0; this.deployT = 0; this.dead = false
+    // ---- art generated by art/gloom_art.py ----
+    const TILE: Image[] = [
+    img`
+        9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+        9 9 8 9 9 9 8 9 9 9 9 8 8 8 9 9
+        9 9 9 9 9 9 9 f 9 f 9 9 9 8 9 9
+        9 9 8 8 8 9 9 9 9 9 9 8 9 9 9 9
+        9 8 9 8 9 9 9 9 9 9 8 9 9 9 9 9
+        9 9 9 9 9 9 9 f 9 8 9 9 9 9 9 9
+        9 9 9 8 9 9 9 9 9 9 9 9 9 9 9 9
+        9 8 9 8 9 9 9 9 9 9 9 9 9 9 9 9
+        9 9 9 9 9 9 9 9 9 9 9 8 9 9 9 9
+        9 9 9 9 9 9 9 9 9 9 9 8 9 9 9 9
+        9 9 9 9 9 9 9 9 9 9 9 9 9 8 9 9
+        9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+        9 8 9 9 9 9 8 9 9 9 9 9 9 9 9 9
+        9 9 8 9 9 9 8 9 9 8 9 9 9 9 9 9
+        9 9 9 9 9 9 9 9 9 9 f 9 9 9 8 9
+        9 9 9 9 9 9 8 9 9 f 9 9 9 9 9 9
+    `,
+    img`
+        f f f f f f f f f f f f f f f f
+        f f 8 f f f 8 f f f 8 f f f 8 f
+        f f 9 f f f 9 f f f 9 f f f 9 f
+        f f 9 f f f 9 f f f 9 f f f 9 f
+        f 9 9 f f 9 9 f f 9 9 f f 9 9 f
+        f 9 f 9 f 9 f f f 9 f 9 f 9 f f
+        f 9 f 9 f 9 f f f 9 f 9 f 9 f 9
+        f 9 f 9 f 9 f 9 f 9 f 9 f 9 f 9
+        b f f 9 f 8 f 9 f f f 9 f 8 b 8
+        f f f 9 f 8 f 9 f f f 9 b 8 f 8
+        f f 9 9 f 8 f 9 f 8 b 9 9 8 f 8
+        f 8 9 8 9 8 9 9 b 8 f 8 9 8 9 8
+        9 8 9 8 9 8 b 8 9 8 9 8 9 8 9 8
+        9 8 9 8 b 8 9 8 9 8 9 8 9 8 9 8
+        9 8 b 8 9 8 9 8 9 8 9 8 9 8 9 8
+        9 8 9 8 9 8 9 8 9 8 9 8 9 8 9 8
+    `,
+    img`
+        e e e e e e e e e e e d e e e e
+        e e d e e e e e e e e e e d e 3
+        e e d e e e e e e e e e e e e 3
+        e e e e e 3 e e e e e e e e e e
+        e e e e e e e e e e e e e e e e
+        e e e e e e e e e e e e e e e e
+        e e e e e e e e e e e e e e e e
+        e e e e 3 e e e e e e e e e e e
+        e e e e e e e e e e e e 3 e e e
+        e e e e e e 3 e e e e e e e e e
+        e e d e e d e e e e e e e e e e
+        e e e e e e e e e e d e e e d e
+        e e e e e e e e e d e c 3 e e e
+        e e e d c e e e c e e e e e e e
+        e e e e e 3 e e e d e e e e e d
+        e e e e d e e e d e e e e e e e
+    `,
+    img`
+        9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+        9 9 9 9 9 9 9 9 9 9 f f 9 9 9 9
+        9 9 9 9 8 8 8 8 9 9 9 f f 9 9 9
+        9 9 9 8 8 8 8 8 8 9 9 9 f f 9 9
+        9 9 9 f 8 f 8 8 8 9 9 f 9 f f 9
+        9 9 9 8 f 8 8 8 8 9 9 9 f f f 9
+        9 9 9 8 8 8 8 8 8 9 9 9 9 f f 9
+        9 9 9 9 8 8 8 8 9 9 9 9 9 f f 9
+        9 f 9 9 9 9 9 9 9 9 9 9 f f f 9
+        9 f f 9 9 9 9 9 9 9 9 f f f f 9
+        9 9 f f 9 9 9 9 9 9 f f f f 9 9
+        9 9 9 f f f f f f f f f f 9 9 9
+        9 9 9 9 f f f e e f f f 9 9 9 9
+        9 9 9 9 9 9 9 e f 9 9 9 9 9 9 9
+        9 9 9 9 9 9 9 e e 9 9 9 9 9 9 9
+        9 9 9 9 9 9 9 e e 9 9 9 9 9 9 9
+    `,
+    img`
+        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+        7 7 7 6 6 6 7 7 7 6 6 6 7 7 7 6
+        f 7 7 7 7 7 7 7 7 7 f 7 7 7 7 7
+        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+        7 6 6 6 7 7 7 6 f 6 7 7 7 6 6 6
+        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+        7 7 7 7 7 7 7 7 7 7 7 7 7 f 7 7
+        7 7 7 7 7 7 7 7 7 7 7 7 f 7 7 7
+        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+        7 f 6 6 6 7 7 7 6 6 6 7 7 7 6 6
+        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+    `,
+    img`
+        f f f f f f f f f f f f f f f f
+        f e e e e e e e f e e e e e e e
+        f e e e e e e e f e e e e e e e
+        f e e e e e e e f e e e e e e e
+        f f f f f f f f f f f f f f f f
+        e e e e f f f f f f f e f e e e
+        e e e e f f 5 5 4 5 f e f e e e
+        e e e e f f 5 5 4 5 f e f e e e
+        f f f f f f 4 4 4 4 f f f f f f
+        f e e e e f 5 5 4 5 f e e e e e
+        f e e e e f f f f f f e e e e e
+        f e e e e e e e f e e e e e e e
+        f f f f f f f f f f f f f f f f
+        e e e e f e e e e e e e f e e e
+        e e e e f e e e e e e e f e e e
+        e e e e f e e e e e e e f e e e
+    `,
+    img`
+        f f f f f f f f f f f f f f f f
+        2 3 3 3 3 3 2 3 3 3 3 3 2 3 3 3
+        3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3
+        f f f f f f f f f f f f f f f f
+        3 3 3 2 3 3 3 3 3 2 3 3 3 3 3 2
+        3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3
+        f f f f f f f f f f f f f f f f
+        2 3 3 3 3 3 2 3 3 3 3 3 2 3 3 3
+        3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3
+        f f f f f f f f f f f f f f f f
+        3 3 3 2 3 3 3 3 3 2 3 3 3 3 3 2
+        3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3
+        f f f f f f f f f f f f f f f f
+        2 3 3 3 3 3 2 3 3 3 3 3 2 3 3 3
+        3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3
+        f f f f f f f f f f f f f f f f
+    `,
+    img`
+        9 9 9 8 9 9 9 9 9 9 9 8 9 9 9 9
+        9 9 9 9 9 9 9 9 9 9 8 9 8 9 9 9
+        9 9 9 9 9 9 8 9 9 8 9 9 9 9 9 9
+        9 9 9 8 8 d d d d d d 9 9 9 9 9
+        9 9 9 f c c c c d d d d f 9 9 9
+        9 9 f c c c c c c d d d d f 9 8
+        8 9 d c c c c c c d d d d d 9 9
+        9 f d d c c c f d d d d d d f 9
+        9 f d d d d d d d d d d d d f 9
+        f f d d d d d d d d d d d d f 9
+        9 f f d d d d d d d d d d f f 9
+        9 9 f f d d d d d d f d f f 9 9
+        9 9 f f f d d d d d d f f f 9 9
+        9 9 9 f f f f f f f f f f 9 9 9
+        9 9 9 9 9 f f f f f f 9 9 9 9 8
+        9 9 9 8 9 9 9 9 9 9 9 8 9 9 9 8
+    `,
+    img`
+        9 7 7 7 7 f 9 7 7 7 7 7 7 7 7 9
+        7 7 7 f 7 7 7 7 7 7 7 7 7 7 7 7
+        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+        7 7 9 7 7 7 7 7 7 7 7 7 7 7 7 7
+        9 7 7 9 f 9 7 7 7 7 7 7 7 f 9 7
+        7 7 9 7 f 7 7 7 7 7 7 7 7 7 7 9
+        7 7 7 7 7 7 7 7 9 7 9 7 9 9 7 9
+        7 7 9 9 7 7 7 7 7 9 7 7 7 7 7 7
+        7 7 7 7 7 7 7 7 7 7 f 7 7 7 7 7
+        7 7 7 7 7 7 7 f 7 7 7 7 f 7 7 7
+        7 7 7 7 7 7 7 f 7 7 7 7 f 9 7 7
+        7 f 7 7 7 7 7 7 7 7 7 9 7 7 7 9
+        7 7 9 7 7 7 7 7 7 7 7 7 7 7 9 7
+        7 7 7 7 7 7 7 7 7 7 7 7 7 7 f 7
+        f 7 7 7 7 7 7 7 7 7 7 9 7 7 7 7
+        7 7 7 7 f 7 7 7 9 7 7 7 7 7 7 7
+    `,
+    img`
+        7 7 7 7 7 7 7 7 7 7 7 9 7 7 f 7
+        7 7 7 9 7 7 7 7 9 7 7 7 7 7 7 7
+        9 7 7 f 7 7 7 7 7 f 9 7 7 9 7 7
+        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+        7 7 7 9 7 e 7 7 f 7 7 9 f 7 7 7
+        7 f e 7 7 e 7 9 7 7 7 7 7 7 e 9
+        7 7 e 7 7 e 7 9 7 7 7 e 7 7 e 7
+        7 7 e f 7 8 7 7 e 7 7 e 7 7 e 7
+        7 7 8 7 7 8 9 9 e 7 7 e 7 f 8 7
+        7 7 8 7 7 8 9 f e 7 7 8 f 7 8 7
+        7 7 8 7 8 8 7 f 8 7 7 8 f 7 8 7
+        7 8 7 7 8 7 9 7 8 7 8 8 7 8 7 7
+        7 8 7 9 8 7 7 8 7 7 8 7 7 8 7 7
+        7 8 7 7 8 7 7 8 7 7 8 7 7 8 7 7
+        7 8 7 9 8 7 9 8 7 7 8 7 7 8 7 7
+        7 8 7 7 8 7 7 8 7 7 8 7 7 8 9 7
+    `,
+    img`
+        f d d d d d d d c d d f d d d d
+        d d d d c d d d f d d d d d d d
+        d d d d d d d d d d d d d c d d
+        d d d d d d d c d d d d d d d d
+        d d d d d d d d d d d d d d d d
+        d c d d d d d d d d d d d d d d
+        d d d d d d d d d 3 d d d d d d
+        d d c d d d d d d d d d d d d d
+        d d c d d f d d d d d d d c d d
+        d d d d d d c d d d d d d d d d
+        c d d d d d d d d d d d d d d c
+        d d d d d d d d d d d d d d d d
+        d d d d d d d d d d d d d d d 3
+        d d d 3 d d d d d d d d d d d d
+        d d d c d d d f d f d d d d d d
+        d d d d d d f d d d d d d d d d
+    `,
+    img`
+        d d d d d d d d d d d d d d c d
+        d d d d d c d c d c d d d d d d
+        f d d d d d d d f d d d f d d d
+        d d d d d d d d d d 1 1 1 1 d d
+        d c d d d d c d d d 1 1 1 1 d d
+        d d d d d d d d d d 1 f 1 f c d
+        d d d d d d d d d f 1 1 1 1 d d
+        d d d d d d f d d c d d 1 d d d
+        d d d d d c d d d 1 d d d d d f
+        3 d d d d d d d 1 1 1 d d d d d
+        f d d d d d 1 1 1 d c d d d d d
+        d c d 1 c 1 d c c d c d c c d d
+        d c 1 1 c d d c d d c d d c d d
+        c c 1 c c d c c c c c d c c d c
+        c d d c d d c d d c d d c d d c
+        c d d c d d c d d c d d c d d c
+    `,
+    img`
+        f f f f c f f f f f f f f f f f
+        b d d d d d d d d d d d d d b d
+        f d d d d d d c d d d d d d d d
+        f d d d d d d d d d d d d d d d
+        f d c d d d d d d c d d d d d c
+        f d d d d d d d d d d d d d d d
+        f d d d d d d d d d d d d d d d
+        f d d d d d d d d c d d d d d d
+        f f f f f f f f f f f f f f f f
+        d d d d d d d d f d d d d d d d
+        d d d d d d d d f d d d c d d d
+        d d d d b d d d f d d d d d d d
+        d d d b d d d d f d d d d d d d
+        d c d d d d d d f d d d d d d d
+        d d d d d d d d f d d d d d d d
+        d d d d d d d d f d d d d d d d
+    `,
+    img`
+        9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+        9 9 9 9 9 9 f f f f 9 9 9 9 9 9
+        9 9 8 9 f f c c c c f f 8 9 f 9
+        9 9 9 8 f c c c c c c f 9 9 8 9
+        9 9 8 8 f c c c c c c f 9 9 9 9
+        9 9 9 9 f c c c d c c f 9 9 9 9
+        9 8 9 9 f c c c d c c f f 9 9 9
+        8 9 9 9 f c d d d d d f 9 9 9 9
+        9 9 9 9 f c c c d c c f 9 9 f 8
+        f 9 9 9 f c c c d c c f 9 9 9 8
+        9 9 9 9 f c c c d c c f 9 9 9 9
+        9 9 9 9 f c c c c c c f 9 9 9 9
+        9 9 9 9 f c c c c c c f 9 9 9 9
+        9 9 9 e e e e e e e e e e 9 9 9
+        8 9 9 e e e e e e e e e e 9 8 9
+        8 8 f 9 9 9 8 9 9 9 9 9 9 9 8 9
+    `,
+    img`
+        f f f f f 1 1 c c c c f f f f f
+        f d d d f 1 1 c c c c f d d d d
+        f d d d f 1 1 c c c c f d d d d
+        f d d d f 1 1 c d c c f d d d d
+        f d c d f 1 1 c d d c f d d d d
+        c d d d f 1 1 c c d c f d d d d
+        f d d d f 1 1 c c d c f d d d d
+        f d d d f 1 1 c c d d f d d d d
+        f f f f f 1 1 c c c d f f f f f
+        d d d d f 1 1 c c c c f d d d d
+        d d d d f 1 1 c c c c f d d d d
+        d d d c f 1 1 c c c c f d b d d
+        d d d d f 1 1 c c c c f d d b c
+        d d d d d d d d d d d d d d d d
+        d d d d d d d d d d d d d d d d
+        b d d d d d d d d d d d d d d d
+    `,
+    img`
+        f f f f f f f f f f f f f f f f
+        f f f f f f f f b f f f f f f f
+        f f f f f f d f f f f f b f f f
+        f f f f f f f f b f f f f f f f
+        f d b b f f f f f f f f f f d f
+        f f f b b b f f f f f f f f f f
+        f f f b f b b f f f b f f f f f
+        f f f f b f f f f f f f f f f f
+        f f f f f f f f f f f f f f f f
+        b b f f f f f f f f f f f b b f
+        b f f b f f f f f f f b b b f f
+        f f f f f f f f b f b b f f f f
+        b f b f f f f f f f b f f f f f
+        f d f f f f f f b f f b f f f f
+        f f f f f f f f f f f f f f f f
+        f f f f f f f f f d f f f f f f
+    `,
+    img`
+        f f f f f f f f f f f f f f f f
+        f f f f f f f f f f f f f f f f
+        f f f f f f f b f f f f f f f f
+        f f f f f f f f f f f a b f f f
+        f f b b f f f f f f b 1 f f f f
+        f f f b b b f f f f b a f f f f
+        f f b f b 1 b f b f b a f f f f
+        f f f f a a f f f f b a b f f b
+        f f f f a a f f b b b a b f f f
+        f f f f a a a f f b b a b b b f
+        f f b f a a a f d b b a b b b f
+        f f f f a a a b f b b a b f f f
+        f f f a a a a f f b b a b f f f
+        d f f a a a a a b b b a b b b f
+        f f f a a a a a b b b a b b f f
+        f d f f f b f f f b f f f f f f
+    `,
+    img`
+        f f f f f f f f f f f f f f f f
+        f d d d d d d d d d d d d d d d
+        b d d d d d d d d d d d d d d d
+        f f f f f f f f f f f f f f f d
+        c d e e e e e e e e e e e e d d
+        f d e e e e e e e e e e e e d d
+        f d e e e e e e e e e e e e d d
+        f d d f c c c c c c c c f d b d
+        f f c f c c c 6 6 c c c f f f f
+        d d d f c c 6 6 1 6 c c f c d d
+        d d d f c c 6 6 6 6 c c f d d d
+        d d d f c c 6 6 6 6 c c f d d d
+        d d d f c c 6 6 6 6 c c f d d d
+        d c d f c c c 6 6 c c c f d d d
+        d d d f c c c c c c c c f d d d
+        d d d f c c c c c c c c f d d b
+    `,
+    img`
+        f f f f d d d d d d d d d d d d
+        d d c d f f f c f f f f d d d d
+        d d d d d d d d d d d d f f f f
+        d d d c d d d d d d d d d d d d
+        c d d d c d d d d c d d d d d d
+        f f f f d d d d d d d d d d d d
+        d d d d f f f f f f f f d d d d
+        d d d c d d d d d d d d f f f f
+        d d d d d d d d d d d d d d d d
+        d d c d d d d d d d d d d d d d
+        f f f f d d d d d d d d d d d d
+        d d d d f f f f f f f f d d d d
+        d d d d d d d d d d d d f f f f
+        d d d d d d d d c d d d d d d d
+        f f f f f f f f f f f f f f f f
+        f f f f f f f f f f f f f f f f
+    `
+    ]
+    const HERO: Image[] = [
+    img`
+        . . . . . f f f f f f . . . . .
+        . . . . f e e e e e e f . . . .
+        . . . . f e e e e e e f . . . .
+        . . . . f e e e e e e f . . . .
+        . . . . f e e e e e e f . . . .
+        . . . . f 1 f 1 1 1 f . . . . .
+        . . . . f 1 1 1 1 1 1 f . . . .
+        . . . . f 7 1 1 3 1 7 f . . . .
+        . . . f 7 7 7 7 7 7 7 f . f . .
+        . . . f 7 7 7 7 7 7 7 f f f f .
+        . . . f 7 7 7 7 7 7 7 f f 5 f .
+        . . . f 7 7 7 7 7 7 7 7 f 5 f .
+        . . f 7 7 7 7 7 7 7 7 7 f f f .
+        . . . f f 7 7 f f 7 7 f f . . .
+        . . . . . f f . . f f . . . . .
+        . . . . . f f . . . . . . . . .
+    `,
+    img`
+        . . . . . f f e e f f . . . . .
+        . . . . f e e e e e e f . . . .
+        . . . . f e e e e e e f . . . .
+        . . . . f e e e e e e f . . . .
+        . . . . f e e e e e e f . . . .
+        . . . . f e e e e e e f . . . .
+        . . . . f e e e e e e f . . . .
+        . . . . f 7 1 e e 1 7 f . . . .
+        . . . . f 7 7 7 7 7 7 f . . . .
+        . . . f f f 7 7 7 7 7 f . . . .
+        . . . f 5 f 7 7 7 7 7 f . . . .
+        . . . f 5 f 7 7 7 7 7 7 f . . .
+        . . . f f f 7 7 7 7 7 7 f . . .
+        . . . f f 7 7 f f 7 7 f f . . .
+        . . . . . f f . . f f . . . . .
+        . . . . . f f . . . . . . . . .
+    `,
+    img`
+        . . . . . f f f f f . . . . . .
+        . . . . f e e e e 1 f . . . . .
+        . . . f e e e e e e 1 f . . . .
+        . . . f e e e e e e 1 f . . . .
+        . . . f e e e e e e 1 f . . . .
+        . . . . f e e e e 1 f . . . . .
+        . . . . f e e 1 1 1 1 f . . . .
+        . . . . f 7 1 1 1 1 7 f . . . .
+        . . . f 7 7 7 7 7 7 7 f . f . .
+        . . . f 7 7 7 7 7 7 7 f f f f .
+        . . . f 7 7 7 7 7 7 7 f f 5 f .
+        . . . f 7 7 7 7 7 7 7 7 f 5 f .
+        . . f 7 7 7 7 7 7 7 7 7 f f f .
+        . . . f f 7 7 f f 7 7 f f . . .
+        . . . . . f f . . f f . . . . .
+        . . . . . f f . . . . . . . . .
+    `,
+    img`
+        . . . . . f f f f f . . . . . .
+        . . . . f e e e e 1 f . . . . .
+        . . . f e e e e e e 1 f . . . .
+        . . . f e e e e e e 1 f . . . .
+        . . . f e e e e e e 1 f . . . .
+        . . . . f e e e e 1 f . . . . .
+        . . . . f e e 1 1 1 1 f . . . .
+        . . . . f 7 1 1 1 1 7 f . . . .
+        . . . f 7 7 7 7 7 7 7 f . . . .
+        . . . f 7 7 7 7 7 7 7 f . f . .
+        . . . f 7 7 7 7 7 7 7 f f f f .
+        . . . f 7 7 7 7 7 7 7 7 f 5 f .
+        . . f 7 7 7 7 7 7 7 7 7 f 5 f .
+        . . . f f 7 7 f f 7 7 f f f f .
+        . . . . . f f . . f f . . . . .
+        . . . . . . . . . f f . . . . .
+    `
+    ]
+    const NPCS: Image[] = [
+    img`
+        . . . . . f f f f f f . . . . .
+        . . . . f c c c c c c f . . . .
+        . . . . f c c c c c c f . . . .
+        . . . . f c c c c c c f . . . .
+        . . . . f c c c c c c f . . . .
+        . . . . f 1 f 1 1 1 f . . . . .
+        . . . . f 1 1 1 1 1 1 f . . . .
+        . . . . f e 1 1 3 1 e f . . . .
+        . . . f e e e e e e e f . . . .
+        . . . f e e e e e e e f . . . .
+        . . . f e e e e e e e f . . . .
+        . . . f e e e e e e e e f . . .
+        . . f e e e e e e e e e f . . .
+        . . . f f e e f f e e f f . . .
+        . . . . . f f . . f f . . . . .
+        . . . . . f f . . . . . . . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . .
+        . . . . . f f f f f f . . . . .
+        . . . . . f f f f f f . . . . .
+        . . . . . f f f f f f . . . . .
+        . . . . . f f f f f f . . . . .
+        . . . . f 1 f 1 1 1 f . . . . .
+        . . . . f 1 1 1 1 1 1 f . . . .
+        . . . . f b 1 1 3 1 b f . . . .
+        . . . f b b b b b b b f . f . .
+        . . . f b b b b b b b f f f f .
+        . . . f b b b b b b b f f 5 f .
+        . . . f b b b b b b b b f 5 f .
+        . . f b b b b b b b b b f f f .
+        . . . f f b b f f b b f f . . .
+        . . . . . f f . . f f . . . . .
+        . . . . . f f . . . . . . . . .
+    `,
+    img`
+        . . . . . f f f f f f . . . . .
+        . . . . f f f f f f f f . . . .
+        . . . . f f f f f f f f . . . .
+        . . . . f a a a a a a f . . . .
+        . . . . f a a a a a a f . . . .
+        . . . . f 1 f 1 1 1 f . . . . .
+        . . . . f 1 1 1 1 1 1 f . . . .
+        . . . . f 9 1 1 3 1 9 f . . . .
+        . . . f 9 9 9 9 9 9 9 f . . . .
+        . . . f 9 9 9 9 9 9 9 f . . . .
+        . . . f 9 9 9 9 9 9 9 f . . . .
+        . . . f 9 9 9 9 9 9 9 9 f . . .
+        . . f 9 9 9 9 9 9 9 9 9 f . . .
+        . . . f f 9 9 f f 9 9 f f . . .
+        . . . . . f f . . f f . . . . .
+        . . . . . f f . . . . . . . . .
+    `,
+    img`
+        . . . . f e e e e e e f . . . .
+        . . . f e e e e e e e e f . . .
+        . . . f e e e e e e e e f . . .
+        . . . . f 1 1 1 1 1 1 f . . . .
+        . . . . f 1 1 1 1 1 1 f . . . .
+        . . . . f 1 f 1 1 1 f . . . . .
+        . . . . f 1 1 1 1 1 1 f . . . .
+        . . . . f d 1 1 3 1 d f . . . .
+        . . . f d d d d d d d f . . . .
+        . . . f d d d d d d d f . . . .
+        . . . f d d d d d d d f . . . .
+        . . . f d d d d d d d d f . . .
+        . . f d d d d d d d d d f . . .
+        . . . f f d d f f d d f f . . .
+        . . . . . f f . . f f . . . . .
+        . . . . . f f . . . . . . . . .
+    `,
+    img`
+        . . . . . f f f f f f . . . . .
+        . . . . f 5 5 5 5 5 5 f . . . .
+        . . . . f 5 5 5 5 5 5 f . . . .
+        . . . . f 5 5 5 5 5 5 f . . . .
+        . . . . f 5 5 5 5 5 5 f . . . .
+        . . . . f 1 f 1 1 1 f . . . . .
+        . . . . f 1 1 1 1 1 1 f . . . .
+        . . . . f 1 1 1 3 1 1 f . . . .
+        . . . f 1 1 1 1 1 1 1 f . . . .
+        . . . f 1 1 1 1 1 1 1 f . . . .
+        . . . f 1 1 1 1 1 1 1 f . . . .
+        . . . f 1 1 1 1 1 1 1 1 f . . .
+        . . f 1 1 1 1 1 1 1 1 1 f . . .
+        . . . f f 1 1 f f 1 1 f f . . .
+        . . . . . f f . . f f . . . . .
+        . . . . . f f . . . . . . . . .
+    `
+    ]
+    const PORT: Image[] = [
+    img`
+        . . . f e e e e 4 e e e e e e e f . . .
+        . . f e e e e e e e e e e e e e e f . .
+        . . f e e e e e e e e e e e e e e f . .
+        . . f e e e e e e e e e e e e e e f . .
+        . . f e e e e e e e e e e e e e e f . .
+        . . f e e 1 1 1 1 1 1 1 1 1 1 e e f . .
+        . . f e e 1 e e e 1 1 1 e e e e e f . .
+        . . f e e 1 1 1 1 1 1 1 1 1 1 1 c f . .
+        . . f 1 1 1 1 1 f 1 1 1 f 1 1 1 c f . .
+        . . f 1 1 1 1 1 f 1 1 1 f 1 1 1 c f . .
+        . . f c c 1 1 1 1 1 1 1 1 1 1 c c f . .
+        . . . f f 1 1 1 1 1 c 1 1 1 c f f . . .
+        . . . . f c 1 1 1 1 1 1 1 1 c f . . . .
+        . . . . . f c c 1 3 3 3 c c f . . . . .
+        . . . . . . f f c c c c f f . . . . . .
+        . . . . . . f f f f f f f f . . . . . .
+        . . . f f f d d d d d d d d f f f f f f
+        . f f 7 7 7 7 d d d d d d 7 7 7 f 5 5 f
+        f 7 7 7 7 7 7 7 d d d d 7 7 7 7 f 5 5 f
+        7 7 7 7 7 7 7 7 7 d d 7 7 7 7 7 f 5 5 f
+    `,
+    img`
+        . . . . f c c c c c c c c c c f . . . .
+        . . . f c c c c c c c c c c c c f . . .
+        . . . f c c c c c c c c c c c c f . . .
+        . . . . f c c c c c c c c c c f . . . .
+        . . . . f 1 1 1 1 1 1 1 1 1 1 f . . . .
+        . . . f 1 1 1 1 1 1 1 1 1 1 1 c f . . .
+        . . . f 1 1 1 1 1 1 1 1 1 1 1 1 f . . .
+        . . f 1 1 1 1 1 1 1 1 1 1 1 1 1 c f . .
+        . . f 1 1 1 1 1 f 1 1 1 f 1 1 1 c f . .
+        . . f 1 1 1 1 1 f 1 1 1 f 1 1 1 c f . .
+        . . f c c 1 1 1 1 1 1 1 1 1 1 c c f . .
+        . . . f f 1 1 1 1 1 c 1 1 1 c f f . . .
+        . . . . f c 1 1 1 1 1 1 1 1 c f . . . .
+        . . . . . f 1 1 1 c c c 1 1 f . . . . .
+        . . . . f 1 1 1 1 1 1 1 1 1 1 f . . . .
+        . . . . f 1 1 1 1 1 1 1 1 1 1 f . . . .
+        . . . f f f 1 1 1 1 1 1 1 1 f f f . . .
+        . f f e e e e 1 1 1 1 1 1 e e e e f f .
+        f e e e e e e e e e e e e e e e e e e f
+        e e e e e e e e e e e e e e e e e e e e
+    `,
+    img`
+        . . . f f f f f f f f f f a a f f . . .
+        . . f f f f f f f f f f f f a f f f . .
+        . . f f f f f f f f f f f f a f f f . .
+        . . f f f f f f f f f f f f f a f f . .
+        . . f f f f f f f f f f f f f a f f . .
+        . . f f f f f f f f f f f f f a a f . .
+        . . f f f f f f f f f f f f f f a f . .
+        . . f f f 1 1 1 1 1 1 1 1 1 1 f f f . .
+        . . f f f 1 1 1 a 1 1 1 a 1 1 f f f . .
+        . . f f f 1 1 1 a 1 1 1 a 1 1 f f f . .
+        . . f f f 1 1 1 1 1 1 1 1 1 1 f f f . .
+        . . f f f 1 1 1 1 1 c 1 1 1 c f f f . .
+        . . f f f c 1 1 1 1 1 1 1 1 c f f f . .
+        . . f f f f c c 1 3 3 3 c c f f f f . .
+        . . f f f . f f c c c c f f . f f f . .
+        . . . . . . f f f f f f f f . . . . . .
+        . . . f f f b a a a a a a b f f f . . .
+        . f f b b b b b a a a a b b b b b f f .
+        f b b b b b b b b a a b b b b b b b b f
+        b b b b b b b b b b b b b b b b b b b b
+    `,
+    img`
+        . . . . . f f f f f f f f f f . . . . .
+        . . . . f f f f f f f f f f f f . . . .
+        . . . . f f f f f f f f f f f f . . . .
+        . . . f f f f f f f f f f f f f f . . .
+        f f f f f f f f f f f f f f f f f f f f
+        f f f f f f f f f f f f f f f f f f f f
+        . . f a a 8 f f f 8 8 8 f f f a a f . .
+        . . f a a 8 8 8 8 8 8 8 8 8 8 a a f . .
+        . . f a a 8 8 1 5 8 8 8 5 1 8 a a f . .
+        . . f a a 8 8 1 5 8 8 8 5 1 8 a a f . .
+        . . f a a 8 8 8 8 8 8 8 8 8 8 a a f . .
+        . . f a a 8 8 8 8 8 9 8 8 8 9 a a f . .
+        . . f a a 9 8 8 8 8 8 8 8 8 9 a a f . .
+        . . f a a f 9 9 8 f f f 9 9 f a a f . .
+        . . f a a f f f 9 9 9 9 f f f a a f . .
+        . . . f f . f f f f f f f f . f f . . .
+        . . . f f f 9 9 9 9 9 9 9 9 f f f . . .
+        . f f 9 9 9 9 9 9 9 9 9 9 9 9 9 9 f f .
+        f 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 f
+        9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+    `,
+    img`
+        . . . f f f f f f f f f f f f f f . . .
+        . . f e e e e e e e e e e e e e e f . .
+        . . f e e e e e e e e e e e e e e f . .
+        . . f e e e e e e e e e e e e e e f . .
+        . f f f f f f f f f f f f f f f f f f .
+        . . . f e e e e e e e e e e e 3 f . . .
+        . . . f e e c c c e e e c c c e f . . .
+        . . f e e e e e e e e e e e e e 3 f . .
+        . . f e e e e 1 f e e e f 1 e e 3 f . .
+        . . f e e e 3 1 f e e e f 1 e e 3 f . .
+        . . f 3 3 e e 3 c c c c c e e 3 3 f . .
+        . . . f f c c c c c c c c c c f f . . .
+        . . . f c c c c c c c c c c c c f . . .
+        . . . f c c c c f f f f f c c c f . . .
+        . . . f c c c c c c c c c c c c f . . .
+        . . . f c c c c c c c c c c c c f . . .
+        . . . f f c c c c c c c c c c f f . . .
+        . f f d d d d c c c c c c d d d d f f .
+        f d d d d d d d d d d d d d d d d d d f
+        d d d d d d d d d d d d d d d d d d d d
+    `,
+    img`
+        f c 5 f . f 5 5 f f 5 f f 5 f . f 5 5 c
+        f c 5 f f f f 5 f f 5 f b 5 f f f 5 f c
+        c f f 5 5 5 5 5 5 5 2 5 5 5 5 5 5 5 f f
+        c f f 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 f f
+        f f b b f f f f f f f f f f f f b b f .
+        . f b b f f f f f f f f f f f f b b f .
+        f b b f f f f f f f f f f f f f f b b f
+        f b b f f f 2 5 2 f f 2 5 2 f f f b b f
+        b b b f f f 2 2 2 f f 2 2 2 f f f b b b
+        b b b f f f f f f f f f f f f f f b b b
+        b b b f f f f f f f f f f f f f f b b b
+        b b b f f f f f f f f f f f f f f b b b
+        b b b b f f f f f f f f f f f f b b b b
+        b b b b f f f f f f f f f f f f b b b b
+        f b b b b f f a a a a a a a f b b b b f
+        f b b b b b f f 1 f 1 f 1 f b b b b b f
+        . f b b b b b b f f f f b b b b b b f .
+        . f b b b b b b b b b b b b b b b b f .
+        . . f b b b b b b b b b b b b b b f . .
+        . . . f f b b b b b b b b b b f f . . .
+    `
+    ]
+    const MON: Image[] = [
+    img`
+        . . . . . . . . . . . . . . . . f . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . f 3 f . . . . . f . . . . . .
+        . . . . . . . . . . . . . . . f 3 3 f . . . f 3 f . . . . .
+        . . . . . . . . . . . . . . . . f 3 3 f . . f 3 f . . . . .
+        . . . . . . . . . . . . . . . . f 3 3 3 f . f 3 3 f . . . .
+        . . . . . . . . . . . . . . . . f 3 3 3 3 f 3 3 3 f . . . .
+        . . . . . . . . . . . . . . . . . f 3 3 4 4 3 3 3 f . . . .
+        . . . . . . . . . . . . . . . . f 5 4 4 4 4 4 4 4 f . . . .
+        . . . . . . . . . . . . . . . f 5 4 4 4 4 4 4 4 4 3 f . . .
+        . . . . . . . . . . . . . . f 5 4 4 4 4 4 4 4 4 4 3 3 f . .
+        . . . . . . . . . . . . . . f 4 4 4 4 4 4 4 5 f 4 4 3 f . .
+        . . . . . . . . . . . . . . f 3 4 4 4 4 4 4 5 5 4 4 4 f f .
+        . . . . . . . . . . . . . . f 3 4 4 4 4 4 4 4 4 4 4 3 3 3 f
+        . . . . . . . . . . . . . f f f 4 4 4 4 4 4 4 4 3 3 3 3 3 f
+        . . f f . . . . . . . f f 5 4 4 4 4 4 4 4 4 3 3 3 3 f f f f
+        . f 1 1 f . . . . f f 5 3 4 4 3 4 4 3 4 4 4 3 3 f f . . . .
+        f 1 1 1 1 f . . f 5 4 4 4 4 4 4 4 4 4 4 4 4 f f . . . . . .
+        f 1 1 1 1 5 f f 5 4 4 4 4 4 4 4 4 4 4 4 4 4 3 f . . . . . .
+        f 1 1 1 1 5 5 5 4 4 4 4 4 4 4 4 4 4 4 4 4 4 3 3 f . . . . .
+        f 1 1 1 1 5 5 4 4 4 4 3 3 5 5 5 5 5 5 4 4 4 3 3 f . . . . .
+        f 5 1 1 5 5 5 4 4 4 3 3 5 5 5 5 5 5 5 5 4 4 3 3 f . . . . .
+        f 5 5 5 5 5 5 4 4 4 3 5 5 5 5 5 5 5 5 5 5 4 3 3 f . . . . .
+        . f 5 5 5 5 5 4 4 4 4 5 5 5 5 5 5 5 5 5 5 3 3 f . . . . . .
+        . . f 5 5 3 3 3 3 3 4 4 5 5 5 5 5 5 5 5 3 3 f . . . . . . .
+        . . . f f 3 3 3 3 3 3 4 3 3 5 5 5 5 5 5 3 3 f . . . . . . .
+        . . . . . f f f f f 3 4 4 4 3 3 3 3 3 4 3 3 f . . . . . . .
+        . . . . . . . . . . f 4 3 3 f f f f f 4 3 3 f . . . . . . .
+        . . . . . . . . . . f 3 3 3 f . . . f 3 3 3 f . . . . . . .
+        . . . . . . . . . . f f f f f . . . f f f f f . . . . . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . f f . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . f 7 7 f . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . f 7 7 f . . . . f . . . . . . . .
+        . . . . . . . . . . . . . f 7 7 7 f . . . f 7 f . . . . . . .
+        . . . . . . . . . . . . . f 7 7 7 7 f . . f 7 7 f . . . . . .
+        . . . . . . . . . . . . f 7 7 7 7 7 f . f 7 7 7 f . . . . . .
+        . . . . . . . . . . . . f 7 7 7 7 7 f . f 7 7 7 f . . . . . .
+        f . . . . . . . . . . f 7 7 7 7 7 7 7 f 7 7 7 7 7 f . . . . .
+        7 f . . . . . . . f f 1 6 6 6 6 6 6 6 6 6 6 7 7 7 f . . . . .
+        7 6 f f . . . . f 1 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 f . . . .
+        f 6 6 6 f . f f 1 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 f . . .
+        f 7 6 6 6 f 1 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 5 f 6 6 f . .
+        f 7 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 5 5 6 6 7 f .
+        . f 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 7 7 f
+        . f 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 f f f 7 f
+        . f 6 6 6 7 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 f f 1 f 1 f 7 f .
+        f 1 6 6 7 7 7 6 7 6 6 6 7 6 6 6 7 6 6 6 7 6 6 f f f f 7 f . .
+        f 6 7 7 7 f 7 7 6 7 6 6 6 7 6 6 6 7 6 6 6 7 6 f f f 7 1 f . .
+        f 7 7 7 f . f 7 7 6 7 6 6 6 7 6 6 6 7 6 6 6 7 6 f 1 f f . . .
+        7 7 f f . . . f 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 f . . . . .
+        7 f . . . . . . f 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 f . . . . . .
+        f . . . . . . . . f f f f f f f f f f f f f f f . . . . . . .
+    `,
+    img`
+        . . . . . . . . . . . . f . . . . . . . . . f . .
+        . . . . . . . . . . . f 8 f . . . . . . . f 8 f .
+        . . . . . . . . . . . f 8 2 f . . . . . f 2 8 f .
+        . . . . . . . . . . f f f 8 f . . . . . f 8 f f f
+        . . . . . . . . . f 8 2 8 8 8 f . . . . f 8 f 2 8
+        . . . . . . . . . . f f 8 8 8 f . . . f 8 8 8 f f
+        . . . . . . . . . . . . f f 8 2 f . . f 8 f f . .
+        . . . . . . . . . . . . . . f 8 f . . f 8 f . . .
+        . . . . . . . . . . . . . . f 8 8 f f 8 8 f . . .
+        . . . . . . . . . . . . . . . f 8 e e 8 f . . . .
+        . . . . . . . . . . . . . . f 5 e e e e e f . . .
+        . . . . . . . . . . . . . f 5 e e e e e e f . . .
+        . . . . . . . . . . . . . f e e e e 5 f e f . . .
+        . . . . . . . . . . . . . f e e e e 5 5 e e f . .
+        . . . . f . f f f f f f f f f e e e e e e e f . .
+        . . . f 9 f 5 9 e e 9 e e 9 f e 9 e e e f f . f .
+        . . f 8 5 e 8 e e 8 e e 8 e e 8 e e f f . . . . .
+        . f 5 e e e e e e e e e e e e e e e f . . . . . .
+        f 5 e e e e e e e e e e e e e e e e f . . . . . .
+        f e e e e e e e e e e e e e e e e e f . . . . . .
+        f e e e e e f 1 1 1 1 1 1 e e e e e f . . . . . .
+        . f e e f 1 1 1 1 1 1 1 1 1 1 e e e f . . . . . .
+        . . f f e 1 1 1 1 1 1 1 1 1 1 e e f . . . . . . .
+        . . . f e e e 1 1 1 1 1 1 5 e f e f . . . . . . .
+        . . . f e e f e e f f f f e f f e f . . . . . . .
+        . . . f e f f e f . . . f e f f e f . . . . . . .
+        . . . f e f f e f . . . f e f f e f . . . . . . .
+        . . . f e f f e f . . . f e f f e f . . . . . . .
+        . . . f e f f e f . . . f e f f e f . . . . . . .
+        . . . f e f f e f . . . f e f f e f . . . . . . .
+        . . . . f f . f f . . . . f f . f f . . . . . . .
+    `,
+    img`
+        . . . . . . . . . . . . f f . . . . . . . . . . . .
+        . . . . . . . . . . . f a a f . . . . . . . . . . .
+        . . . . . . . . . . f a a a a f . . . . . . . . . .
+        . . . . . . . . . f a a a a a a f . . . . . . . . .
+        . . . . . . . . . f a a a a a a f . . . . . . . . .
+        . . . f . . . . f a a a a a a a a f . . . . . . . .
+        . . f a f . . f a a a a b b a a a a f . . . . . . .
+        . . . f . . f a a a a b b b b a a a a f . . . . . .
+        . . . . . . f a a a a b b b b a a a a f . . . . . .
+        . . . . . . f a a a b b b b b b a a a f . . . f . .
+        . . . . . . f a a a b b b b b b a a a f . . f a f .
+        . . . . . . f a a a b 1 1 1 1 b a a a f . . . f . .
+        . . . . . f a a a 1 1 1 1 1 1 1 1 a a a f . . . . .
+        . . . . . f a a a 1 1 1 1 1 1 1 1 a a a f . . . . .
+        . . . . . f a a 1 1 5 f 1 1 5 f 1 1 a a f . . . . .
+        . . . . . f a a 1 1 f f 1 1 f f 1 1 a a f . . . . .
+        . . . . . f a a 1 1 f f 1 1 f f 1 1 a a f . . . . .
+        . f . . . f a a 1 1 1 1 1 1 1 1 1 1 a a f . . . . .
+        f a f . . f a a a 1 1 1 1 1 1 1 1 a a a f . . . . .
+        . f . . . f a a b 1 1 1 1 1 1 1 1 b a a f . . . . .
+        . . . . f a a a b b 1 1 1 1 1 1 b b a a a f . . . .
+        . . . . f a a a b b 1 f 1 f 1 f b b a a a f . . f .
+        . . . . f a a a a a a a a a a a a a a a a f . f a f
+        . . . . f a a a a a a a a a a a a a a a a f . . f .
+        . . . . . f a a a a a a a a a a a a a a f . . . . .
+        . . . . . . f f a a a a a a a a a a f f . . . . . .
+        . . . . . . . . f f a a a a a a f f . . . . . . . .
+        . . . . . . . . . . f f a a f f . . . . . . . . . .
+        . . . . . . . . . . . . f f . . . . . . . . . . . .
+    `,
+    img`
+        . . f . . . . . . . . . . . . . . . . . . . . . . . . . . f .
+        . f b f f . . . . . . . . . . . . . . . . . . . . . . f f b f
+        . f b c b f . . . . . f . . . . . . . . . . . . . . f b b f .
+        . . f b c d f f . . f c f . . . . . . f f . . . f f b c f . .
+        . . f b b b c d f f . f f . . . . . f c f . f f b c f b b f .
+        . . f b b b b b c d f f d f . . . . . f f f b c f b b b b f .
+        . . f b b b b b b b c d d d f f f f f d b c f b b b b b b f .
+        . . . f b b b b b b b b d d d d d d f d f b b b b b b b f . .
+        . . . f b b b b b b b b b d d d d d d b b b b b b b b b f . .
+        . . . f b b b b b b b b c d d d d d d d b b b b b b b b f . .
+        . . f b b b b b b b b c d d d d d d d d f b b b b b b b b f .
+        . f b b b b b b b b b d d 5 d d d d 5 d d b b b b b b b b f .
+        . f b b b b b b c d d d d d d d d d d d d d d d d b b b b b f
+        f b b c f f f f b b b d d d d d d d d d f b b b f f f f d b f
+        b f f f . . . f b b b d d d d d d d d d f b b b f . . . f f f
+        f . . . . . . . f b b d d d f f f f f d f b b f . . . . . . .
+        . . . . . . . . f b b b f d 1 d d d 1 f b b b f . . . . . . .
+        . . . . . . . . f b b f . f d d d d f . f b b f . . . . . . .
+        . . . . . . . . . f f . . . f f f f . . . f f . . . . . . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . f f f f f . . . . . . . . . . f .
+        . . . . . . . . . . . . . . f 7 1 6 6 6 f . . . . . . . . f 7 f
+        . . . . . . . . . . . . . f 7 7 6 6 6 6 1 f . . . . . . f 7 7 f
+        . . . . . . . . . . . . f 7 7 7 6 6 6 6 6 6 f . . . f f 7 7 f .
+        . . . . . . . . . . . . f 7 7 7 6 6 6 6 6 6 f . . f 6 6 7 7 f .
+        . . . . . . . . . . . . f 6 7 7 7 7 6 6 6 6 f . f 6 6 6 6 7 6 f
+        . . f f f f . . . . . f 6 6 6 7 7 f 6 6 6 6 f f 6 6 6 6 6 6 6 6
+        . f 7 7 1 7 f . . . f 6 6 6 6 6 6 f f f f f f f 6 6 6 6 1 f 6 6
+        f 7 7 7 7 7 7 f . . f 6 6 6 6 6 6 f . f 7 7 7 7 6 6 6 6 1 1 6 6
+        f 7 7 7 7 7 7 f . . f 6 1 6 6 6 f . . f 7 7 7 7 6 6 6 6 6 6 6 6
+        f 7 7 7 7 7 7 f . f 6 6 6 6 6 f . . . f 7 7 7 7 f 6 6 6 6 6 6 f
+        f 7 7 7 7 7 7 f f 6 6 6 6 6 6 f . . . f 7 7 7 7 f f 6 6 6 6 f f
+        . f 7 7 6 6 6 6 f 6 6 6 6 6 6 f . . . . f f f f 1 f f f f f . .
+        . . f 6 6 6 6 6 7 7 6 6 6 6 f . . . . . . . f 6 6 f . f 1 f . .
+        . . f 6 6 6 6 7 1 7 7 6 6 f . . . . . . . f 6 6 6 6 f 7 7 f . .
+        . . f 6 6 6 6 7 7 7 7 7 7 f . . . . . . . f 6 6 6 6 7 7 7 7 f .
+        . . f 6 6 6 6 7 7 7 7 7 7 f . . . . . . . . f 6 6 6 7 7 7 7 f .
+        . . . f 6 6 6 7 7 7 7 7 7 f . . . . . . . . . f 6 6 6 7 7 f . .
+        . . . . f 6 6 6 7 7 7 7 f . . . . . . . . . . . f 6 6 f f . . .
+        . . . . . f 6 6 6 6 f f . . . . . . . . . . . . . f f . . . . .
+        . . . . . . f f f f . . . . . . . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . . . . . . f f f f . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . f 4 4 4 4 f . . . . . . .
+        . . . . . . . . . . . . . . . . . . . f 4 4 5 4 f . . . . . . .
+        f f . . . . . . . . . . . . . . . . f f 4 4 4 4 f . . . . . . .
+        4 4 f . . . . . . . . . . . . . . f 4 4 4 4 4 4 f f f f . . . .
+        4 4 f . . . . . . . . . . . . . . f 4 4 5 4 f f c c c c f f . .
+        4 4 f . . . . . . . . . . f f f f f 4 4 4 4 c c c c c c c c f .
+        4 4 f . . . . . . . f f f 4 4 4 4 4 4 4 4 4 c c c c c c c c c f
+        f f c f . . . . . f 4 4 4 4 4 5 4 4 5 4 f c c c f 4 c c c c c f
+        . . f c f . . . . f 4 4 5 4 4 4 4 4 4 4 f c c c f f c c c c c f
+        . . f c c f . . . f 4 4 4 4 4 4 4 4 4 4 f c c c c c c c c c c f
+        . . . f c f . . . f 4 4 4 4 f f f f f f f f c c c c c c c c f .
+        . . . . f c f f f c f f c f f c f f c f f c f f c c c c c f . .
+        . . . . . f c c c c c c c c c c c c c c c c c c c f f f f . . .
+        . . . . . . f c c c c c c c c c c c c c c c c c c f . . . . . .
+        . . . . . . f f f c f f c f f c f f c f f c f f f f . . . . . .
+        . . . . . . . f f c f f c f f c f f c f f c f f f . . . . . . .
+        . . . . . . . . f c f f c f f c f f c f f c f f f f . . . . . .
+        . . . . . . . f c c f f c f f c f f c f f c c f c c f . . . . .
+        . . . . . . . f c c f c c f . f . . f . f c c f c c f . . . . .
+        . . . . . . . f c c f c c f . . . . . . f c c f c c f . . . . .
+        . . . . . . . f c c f c c f . . . . . . f c c f c c f . . . . .
+        . . . . . . . f c c f c c f . . . . . . f c c f c c f . . . . .
+        . . . . . . . f c c f c c f . . . . . . f c c f c c f . . . . .
+        . . . . . . . f c c f c c f . . . . . . f c c f c c f . . . . .
+        . . . . . . . f c c f c c f . . . . . . f c c f c c f . . . . .
+        . . . . . . . f c c f c c f . . . . . . f c c f c c f . . . . .
+        . . . . . . . . f c f f c f . . . . . . . f c f f c f . . . . .
+        . . . . . . . . . f . . f . . . . . . . . . f . . f . . . . . .
+    `,
+    img`
+        . . . . . . . . . . . . . f 2 2 f . . . . . . . . .
+        . . . . . . . . . . . . f 2 2 2 f . . . . . . . . .
+        . . . . . . . . . . . f f c 2 f . . . . . . . . . .
+        . . . . . . . . . f f c d c d f f . . . . . . . . .
+        . . . . . . . . f c d d d d d d d f . . . f . . . .
+        . . . . . . . f c d d d d d d d d f . . f 1 f . . .
+        . . . . . . . f d d d d d d d d d d f . f c c f . .
+        . . . . . . f c d d d d d d d d d d f . f c c f . .
+        . . . . . . f d d d d d d d d d d d f . f c c f . .
+        . . . . . . f d d f a a a a a a f d f . f c c f . .
+        . . . . . . f d d f f f f f f f f d f . f c c f . .
+        . . . . . . f d d d d d d d d d d d f . f c c f . .
+        . . . . . . f d d d d d d d d d d d f f f c c f . .
+        . . . . . f 3 3 d d d d d d d d d f 3 3 f c c f . .
+        . . . . . f 3 3 d d d d d d d d d f 3 3 f c c f . .
+        . f f f f f 3 3 d d d d d d d d d f 3 3 f c c f . .
+        f d d d d d d 3 d d d d d d d d d f 3 3 f c c f . .
+        f d b b b b d 3 d d d d d d d d d f 3 3 3 c c f f .
+        f d b b b b d 3 d d d d d d d d d d 3 e e e e e e f
+        f d b b b b d c d d d d d d d d d d f e e e e e e f
+        f d b b a b d d d d d d d d d d d d f 3 3 c c f f .
+        f d b b b b d d d d d d d d d d d d f 3 3 c c f . .
+        f d b b b b d d d d d d d d d d d d f 3 3 c c f . .
+        f d b b b b d d d d d d d d d d d d f 3 3 c c f . .
+        f d d d d d d d d d d d d d d d d d f 3 3 c c f . .
+        . f f f f 3 3 d d d d d d d d d d d d 3 3 c c f . .
+        . . . f 3 3 c d d d d d d d d d d d d f 3 c c f . .
+        . . . f 3 3 d d d d d d d d d d d d d f 3 c c f . .
+        . . . f 3 3 d d d d d d d d d d d d d f 3 3 f . . .
+        . . . f 3 3 f f f f f f f f f f f f f f 3 3 f . . .
+        . . . . f f . . . . . . . . . . . . . . f f . . . .
+    `,
+    img`
+        . . . . . . . . . . f 5 f . . . . . . . f 5 f . . . . . . . . .
+        . . . . . . . . . . . f 5 f . . . . . f 5 f . . . . . . . . . .
+        . . . . . . . . . . . f 5 5 f . . . f 5 5 f . . . . . . . . . .
+        . . . . . f f f f f f . f 5 f . . . f 5 f f f f f f f . . . . .
+        . . . f f 1 c c c c c f f 5 5 f f f 5 5 f 1 c c c c c f f . . .
+        . . f 1 c c c c c c c c c f 5 1 1 1 5 1 c c c c c c c c c f . .
+        . f 1 c c c c c c c c c c 1 1 5 1 5 1 c c c c c c c c c c c f .
+        f 1 c c c c c c c c c c c 1 5 1 1 5 1 c c c c c c c c c c c d f
+        f c c c c c c c c c c c c 1 1 1 1 1 1 c c c c c c c c c c c c f
+        1 c c c c c b b b b c c c 1 1 1 1 1 1 c c c b b b b c c c c c d
+        c c c c c b b a a b b c c c 1 1 1 1 c c c b b a a b b c c c c d
+        c c c c c b a a a a b c c c 1 1 1 1 c c c b a a a a b c c c c d
+        c c c c c b a a f a b c c 1 c c c c c c c b a a f a b c c c c d
+        c c c c c b b a a b b c c 1 1 1 1 1 1 c c b b a a b b c c c c d
+        d c c c c c b b b b c c c 1 1 1 1 1 1 c c c b b b b c c c c c d
+        f c c c c c c c c c c c c 1 c c c c c c c c c c c c c c c c d f
+        f d c c c c c c c c c c c 1 1 1 1 1 1 c c c c c c c c c c c d f
+        . f d c c c c c c c c c c 1 1 1 1 1 1 c c c c c c c c c c d f .
+        . . f d d c c c c c c c d 1 c c c c c d c c c c c c c d d f . .
+        . . . f f d d d d d d d f 1 1 1 1 1 1 f d d d d d d d f f . . .
+        . . . . f d d d d d d d d 1 1 1 1 1 1 d d d d d d d d f . . . .
+        . . . f d d d d d d d d d 1 c c c c c d d d d d d d d d f . . .
+        . . f d d d d d d d d d d d 1 1 1 1 d d d d d d d d d d d f . .
+        . . f d d d d d d d d d d d 1 1 1 1 d d d d d d d d d d d f . .
+        . . f d d d d d d d d d d d c c c c c d d d d d d d d d d f . .
+        . . f d d d d d d d d d d d d 1 1 d d d d d d d d d d d d f . .
+        . . . f d d d d d d d d d d f f f f d d d d d d d d d d f . . .
+        . . . . f d d d d d d d d f . . . . f d d d d d d d d f . . . .
+        . . . . . f d d d d d d f . . . . . . f d d d d d d f . . . . .
+        . . . . . . f f f f f f . . . . . . . . f f f f f f . . . . . .
+    `
+    ]
+    const KING = img`
+        . f f f c f . . . . . . f . . . f . . . f . . . f . . f . . . . . . . f c f f f
+        f c c c f c f . . . . f 5 f . f 5 f . f 5 f . f 5 f f 5 f . . . . . f c f c c c
+        . f f f c c c f . . . f 5 f . f 5 f . f 5 f . f 5 f f 5 f . . . . f c c c f f f
+        . . . . f f f c f . . f 5 f . f 5 f . f 5 f . f 5 f f 5 f . . . f c f f f . . .
+        . . . f f f c c c f . f 5 f f f 5 f f f 5 f f f 5 f f 5 f . . f c c c f f f . .
+        . . f c c c f f f c f f 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 f . f c f f f c c c f .
+        . . . f f f . . . f c f 5 5 5 5 5 5 5 5 2 5 5 5 5 5 5 5 f f c f . . . f f f . .
+        . . . . . . . . . . f c 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 f c f . . . . . . . . .
+        . . . . . . . . . . . f c f f f f f f f f f f f f f f f c f . . . . . . . . . .
+        . . . . . . . . . . . . f . f f f f f f f f f f f f . . f . . . . . . . . . . .
+        . . . . . . . . . . . . . f f f f f f f f f f f f f f . . . . . . . . . . . . .
+        . . . . . . . . . . . . . f f f f f f f f f f f f f f . . . . . . . . . . . . .
+        . . . . . . . . . . . . f f f f f f f f f f f f f f f f . . . . . . . . . . . .
+        . . . . . . . . . . . . f f f 2 2 2 f f f f 2 2 2 f f f . . . . . . . . . . . .
+        . . . . . . . . . . . . f f f 2 2 2 f f f f 2 2 2 f f f . . . . . . . . . . . .
+        . . . . . . . . . . f f f f f f f f f f f f f f f f f f f f . . . . . . . . . .
+        . . . . . . . . . f b b f f f f f f f f f f f f f f f f b b f . . . . . . . . .
+        . . . . . . . . f b b b f f f f f f f f f f f f f f f f b b b f . . . . . . . .
+        . . . . . . . f b b b b b f f f f f f f f f f f f f f b b b b b f . . . . . . .
+        . . . . . . . f b b b b b f f f f f f f f f f f f f f b b b b b f . . . . . . .
+        . . . . . . f b b b b b b b f f a a a a a a a a a f b b b b b b b f . . . . . .
+        . . . . . . f b b b b b b f f f f 1 f 1 f 1 f 1 f f f b b b b b b f . . . . . .
+        . . . . . . f b b b b b f f f f f f f f f f f f f f f f b b b b b f . . . . . .
+        . . . . . . f b b b b b f f f f f f f f f f f f f f f f b b b b b f . . . . . .
+        . . . . . f b b b b b f f f f f f f f f f f f f f f f f f b b b b b f . . . . .
+        . . . . . f b b b b b f f f f f f f f f f f f f f f f f f b b b b b f . . . . .
+        . . . . . f b b b b b f f f f f f f f f f f f f f f f f f b b b b b f . . . . .
+        . . . . . f b b b b b f f f f f f f f f f f f f f f f f f b b b b b f . . . . .
+        . . . . f b a b b b f f f f f f f f f f a f f f f f f f f f b b b b b f . . . .
+        . . . . f b b b b b f f f f f f f f f f f f f f f f f f f f b b b b b f . . . .
+        . . . . f b b b b b f f f f f f f f f f f f f f f f f f f f b b b b a f . . . .
+        . . . . f b b b b b f f f f f f f f f f f f f f f f f f f f b b b b b f . . . .
+        . . . . f b b b b b f f f f f f f f f f f f f f f f f f f f b b b b b f . . . .
+        . . . f b b b b b f f f f f f f f f f f f f f f f f f a f f f b b b b b f . . .
+        . . . f b b b b b f f f f f a f f f f f f f f f f f f f f f f b b b b b f . . .
+        . . . f b b b b b f f f f f f f f f f f f f f f f f f f f f f b b b b b f . . .
+        . . . f b b b b b f f f f f f f f f f f f f f f f f f f f f f b b b b b f . . .
+        . . f b b b b b f f f f f f f f f f f f f f f f f f f f f f f f b b b b b f . .
+        . . f b b b b b f f f f f f f f f f f f f f f f f f f f f f f f b b b b b f . .
+        . . . f f f f f . . . . . . . . . . . . . . . . . . . . . . . . f f f f f . . .
+    `
+    const ICON = img`
+        f f f f f f f f f f f f f f f f f f f f f f f f
+        f f f f f f f f f f f f f f a f f f f f f f f f
+        f f f f f f f f f f f f c f f f f f f f f f f f
+        a f f f f f f f f f f f c f f f f f f f f f f f
+        f f f f f f f f f b b b c b b f f f f f f f f f
+        f f f f f f f b b b b b c b b b b f f f f f f f
+        f f f f f f b b b c c c c c c b b b f f f a f f
+        f f f f f b b b b c c c c c c b b b b f f f f f
+        f f f f b b b b f f f f f f f f b b b b f f f f
+        f f f f b b b a f 5 5 5 5 5 5 f a b b b f f f f
+        f f f b b b b a f 5 5 1 1 5 5 f a b b b b f f f
+        f f f b b b a a f 5 1 1 1 1 5 f a a b b b f f f
+        f f f b b b a a f 5 1 1 1 1 5 f a a b b b f f f
+        f f f b b b a a f 5 1 1 1 1 5 f a a b b b f f f
+        f f f b b b a a f 5 1 1 1 1 5 f a a b b b f f f
+        f f f b b b b a f 5 5 1 1 5 5 f a b b b b f f f
+        f f f f b b b a f 5 5 5 5 5 5 f a b b b f f f f
+        f f f f b b b b f f f f f f f f b b b b f f f f
+        f f f f f b b b c c c c c c c c b b b f f f f f
+        f f f f f f b b c c c c c c c c b b f f f f f f
+        f f d d d d d d d d d d d d d d d d d d d d f f
+        f f d d a d d d d d d d d d d d d d d a d d f f
+        f f d d d d d d d d d d d d d d d d d d d d f f
+        f f d d d d d d d d d d d d d d d d d d d d f f
+    `
+    // ---- creatures from the Roguelike Dungeon asset bundle (drawn at 2x) ----
+    const BUNDLE: Image[] = [
+    img`
+        . . 8 . 9 8 . . . . .
+        . . 9 8 8 8 . . . . .
+        . . . 8 8 8 . . . . .
+        . . f . . . . . . . .
+        . 3 3 f d . . . . . .
+        3 f d 3 f . . . . 5 .
+        . f f f . f 9 4 5 . .
+        . f 8 5 . 4 4 . . 4 5
+        d . f . f . . . . . .
+        . f 3 . 3 . . . . . .
+        . . . . f . . . . . .
+        f f f f d f f . . . .
+    `,
+    img`
+        . . . . . . 1 1 . . . . .
+        . . . . . . 1 1 . . . . 1
+        . . d 3 . f . 1 . . . . c
+        . d d c f c f f d . . c .
+        d d d c c d c c . . . c d
+        d d c 3 c d c c f . d d .
+        d d d d c f d d . d d . .
+        . d d d f f f . . . d . .
+        . . . f d 3 c . . . . . .
+        . . . f 3 3 f d . . . . .
+        . . . f . . . . f c . . .
+        . . . f . . . . . f . . .
+        . . f . . . . . . d . . .
+        . . c . . . . . d . . . .
+        . f . . . . . . . . . . .
+        . 3 . . . . . . . . . . .
+        d . . . . . . . . . . . .
+        . . . . . . . . . . . . .
+        . f f f f f f f f f . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . d . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . d . . . . . . . . . . . . .
+        . . . . . . . . . . . . . 2 2 . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . 2 . . . . . . . . . . . . .
+        . . . . . . . . . . . . . 2 . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . d . . . . . . . . . . . . . .
+        d d . . . . . . . . . . . d . . . . . d . . . . . . . .
+        . . 3 3 . . . . . 9 8 8 8 d . . . . . d . . . . . . . .
+        . 3 . . 2 d . 9 9 8 8 8 8 8 8 8 . d d . . . . . . . . .
+        . . . . . . d d d 8 8 8 8 8 8 8 8 8 d c . . . . . . . .
+        . . . . . 9 9 d 9 8 8 8 9 f 8 f f 8 8 8 8 8 8 . . . . .
+        . . . . . 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 . 8 8
+        . . . . . f f 9 f 9 9 8 8 f f f f f 9 9 8 8 8 . . . f f
+        . . . . . . . f . f f f f . . . . . f f f f f . . . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . d c . . . . . 1 . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . d . 8 9 8 8 8 8 f 1 . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . d d 9 8 8 8 8 9 d c 8 c . . . . . . . . . . . .
+        . . . . . . . . . . . . . 8 8 8 9 8 8 f 8 f 8 8 d 9 9 . . . . . . . . . . . .
+        . . . . . . . . . . . . . 8 8 8 8 8 8 8 f 8 8 8 8 8 8 8 . . . . . . . . . . .
+        . . . . . . . . . . . . 8 8 8 8 8 8 9 9 f f f 8 8 8 8 8 9 9 e . . . . . . . .
+        . . . . . . . . . . . 9 8 8 8 8 8 9 f f f f f 9 8 8 8 8 8 8 e d e . . . . . .
+        . . . . . . . . . . 9 9 8 8 8 8 8 9 f f f f f 9 9 8 8 8 8 8 e 8 d . . . . . .
+        . . . . . . . . . 9 9 9 8 8 8 8 9 9 f f f f f 9 9 8 8 8 8 8 8 9 8 . . . . . .
+        . . . . . . . d f 9 9 9 8 8 8 8 9 9 f f f f f 9 9 8 8 8 8 8 8 8 8 . . . . . .
+        . . . . . . d d f 9 9 9 8 8 8 8 9 8 f f d f f 9 9 8 8 8 8 8 8 8 8 8 . . . . .
+        . . . . . 9 d f 9 9 9 9 9 8 8 8 8 8 f f f f f 9 9 8 8 8 8 8 8 8 8 8 d c . . .
+        . . . . 9 9 9 9 9 9 9 9 9 8 8 8 8 8 f f f f f 9 8 8 8 8 8 8 8 8 8 8 9 9 . . .
+        . . . 9 9 9 d 9 9 9 9 9 9 9 8 8 8 8 f 8 f f f f 8 8 8 8 8 8 8 8 9 c 8 9 d . .
+        . 9 9 9 9 f d f 9 9 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 9 3 8 8 8 . .
+        9 9 9 9 9 9 f 9 9 9 9 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 9 8 8 8 8 .
+        9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8
+        . f 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 f
+        . . . f 9 9 9 9 9 9 9 9 f f f f 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 9 9 9 9 9 9 f .
+        . . . . . . . f f f f 9 f f f 9 f 9 f 9 9 9 9 9 9 9 9 9 9 9 9 f f . . . . . .
+        . . . . . . . . . . . f f f f f f f f f f f f f 9 9 f f f f f f f . . . . . .
+        . . . . . . . . . . . . f f f f f f f f f f f f f f f f f f f . . . . . . . .
+        . . . . . . . . . . . . . f f f f f f f f f f f f f f f . . . . . . . . . . .
+        . . . . . . . . . . . . . f f f f f f f f f f f f f f . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . f f f f f f f f f f f f . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . f . f f f f f f f f . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . f f . . . . . f . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . 7 . . . . . . . . . . . . . .
+        . . . . . . . . 7 . . . . . . f f . . . . . . . . . . . . .
+        . . . . . . 7 f 7 7 7 . . . . f f . . . . . . . . . . . . .
+        . . . . . 7 f f f f 7 . . f f f f f f . . . . . . . . . . .
+        . . . . f f f f f f 7 7 . f f f f f f . . . . . . . . . . .
+        . . 7 f f f f . f f f 7 f f f f f f f f . . . . . . . . . .
+        . f f f . . . . f f f 7 f f 1 8 8 1 f f . . . . . . . . . .
+        f . . . . . . . . f f f 8 1 1 f f 1 1 1 . . . . . . . . . .
+        f . . . . . . . . f f 8 1 1 1 1 1 1 1 1 1 7 . 7 7 7 7 . . .
+        f . . . . . . . . . f 8 1 1 f f f f 1 1 1 7 7 f 7 f f . . .
+        f . . . . . . . . . . 8 1 f f 1 1 f f 1 1 f f f f f f f . .
+        8 . . . . . . . . . f 8 8 8 f 1 1 f 8 1 1 f f . . . f f 7 .
+        f . . . . . . . . 7 f 8 8 1 1 f f 1 1 8 1 . . . . f . f f .
+        f . . . . . . . f f f . f 1 1 1 1 1 8 f . . . . . f . . f f
+        f . . . . . . f f . . . . f f f f f f . . . . . . . 7 . . f
+        f . . . . . f . . . . . 8 f . . . . f 1 . . . . . . f . . f
+        7 . . . . . f . . . . . 8 1 f f f f 1 1 . . . . . . . . . f
+        7 7 . . . . . 8 . . . . . 1 1 1 1 1 1 . . . . . . . . . . f
+        . . . . . . . . . . . . . . 1 1 1 1 . . . . . . . . . . . f
+        . . . . . . . f . . . . . . . . . 1 . . . . . 7 . . . . . f
+        . . . . . . . f . . . . . . . . . . . . . . . . . . . . 1 .
+        . . . . . . . f . . . . . . 8 . . . . . . . . . . . . . 7 .
+        . . . . . . f f . . . . . . . . . . . . . . . . f f f . . 7
+        . . . . . . . . . . . . . . . . . . . . . . . . . . . . f .
+        . . . . . . . . . . . . . . . . . . . . . . . . . . . 7 f 7
+    `,
+    ]
+    // ---- maps generated by art/gloom_maps.py (20 x 15 tiles each, one byte per tile) ----
+    const MAPS: Buffer[] = [
+        hex`15031200020301000406060004060300020301000405030001070200040503000203040001020700010204000107020304000902050002030100010701020100010202000111030001020200010201070200020301000e020100030201030400010207000702010301000406090001020300020301000405030001070500010203000203030001020a0001020300020301000207010202070300030402000102030002030900030406001503`,
+        hex`15030401020304010303030101030101020307010202050105020203030101030302040101030101050201030401010301020801010301020703030202010203040102020201020302010202040102030101030201070102020101030602060102020201010202010103060203010203020105020101020303010203090101030202010102030601020307010102020104030d0104020103040102030501020302010402010312011503`,
+        hex`1504030803090208030402080309010803040108030602080209010802040108040902080204010803050308020904080209020803040508020403080204040802090204020902080404020802040209040802040309010803040209040803090108040405080409030406080204010803090308050401080209030802040108030902040a0804040308030401080309020802040208020405080204020804090204030802040208030904083304`,
+        hex`1512040a0212040b030a0212030a0112060a050b050a0107020a0112030a0207020a020b030a0306040a02120b0a0305020a020b0312010a030b020a0207060a030b0212020a030b040a0212050a020b0212030a010b030a0412020a030b020a02120107070a0212020a030b030a0212020a040b090a0207010a0212020a040b050a020b050a0312060a0207020a030b030a05120e0a0a12060a1012020a0912`,
+        hex`0912020c0a120100010d0100010d0100010d0100040c0100010d0100010d03000212020002010300040c0500020102120100010d0201010d0200040c0300040102120500010e070c010e01000301021202010300030c0111060c0300021203010200010c0107050c0107020c03000112120c0102140c021202010300010e070c010e0100010d0100010d021203010300080c0300010102120100010d0100010d0200010d0100010d0100010d0400030102120500030104000401020002120100010d0100010d010003010100010d0100010d0100040101001512`,
+        hex`1512030f0210030f010e030f0210040f0212010f0310080f0310030f0212030f010e030f0310030f010e040f0312060f0310070f0512020f010e060f010e050f0312120f0112040f0210020f010e0a0f0112030f0310060f010e060f0212120f0312030f010e030f0310020f010e030f0312070f0510060f0212010f03100a0f0310010f0212050f010e060f010e050f1512`,
+    ]
+    const MNAME = ["ASHFALL", "WHISPERING WOODS", "SUNKEN MARSH", "BONE CRAG", "RUINED CHAPEL", "THE HOLLOW"]
+
+    const MW = 20
+    const MH = 15
+    // tile ids: solid ones, and the grass that hides the Hollowed
+    const SOLID = hex`00000001010101010000000000010100000101`
+    const WILD = hex`00010000000000000001000100000000010000`
+    const T_SHRINE = 17
+
+    // ---- beasts ----
+    const SP_NAME = ["CINDRAKE", "MIREFANG", "BRAMBLEHART", "GLOOMWISP", "ROTBAT", "BRIARBAT", "FROSTDRAKE", "WRAITHEEL",
+        "ASHHOUND", "CINDERKNIGHT", "HOLLOW KNIGHT", "SORROWMOTH", "HOLLOW KING", "GRAVE GOBLIN", "BONEWALKER", "BOG SLIME",
+        "BOG MOTHER", "BONE TYRANT", "PYREWISP", "MOSSHOUND", "VOIDMOTH"]
+    // 12, 16, 17 are bosses (double health, can't be bound); 13-17 come from the asset bundle and are drawn at 2x
+    const EL_NAME = ["EMBER", "MIRE", "ROOT", "DUSK", "-"]
+    // element, base hp, atk, def, spd, moves x3
+    const SP = hex`00280d090b020003012c0b0b0a040005022e0a0c0906000703200c080d08090a03220b080e010e0a02260c0a0906010701320a0c06040b0c01240d090d05080100260e080c02010300340d0e050f020c03300f0e080d080c03240c090e09080a033c110f0a080d0a02220c080d01060e03280d0b0900080c012e0a0a06040b0a013e0e0d07050b0a033e100c0b080f0900220d080e02090302280d090c06010703260e090f08090a`
+    const MV_NAME = ["SCRATCH", "BITE", "EMBER BITE", "FLAME COIL", "TIDE FANG", "DROWN", "THORN WHIP", "ROOT DRAIN",
+        "SHADE", "HEX", "SOUL SIP", "MUD SLAM", "HARDEN", "CLEAVE", "SCREECH", "CRUSH"]
+    // element, power, effect (0 hit, 1 drain, 2 lower attack, 3 raise defence)
+    const MV = hex`04230000042d00000032000000460000013200000146000002320000022d01000337000003140200032d0100043c000004000300044600000400020004410000`
+    // wild beasts per map: 4 species + min level
+    const WILDS = hex`00000000000304050d0206070f030508090e12050b0e0d13080a14070b0b`
+
+    const NAMES = ["WREN", "ELDER ODO", "VESPER", "MORWEN", "GRISK", "HOLLOW KING"]
+    const COL = [15, 10, 1, 15]
+    // npcs: map, x, y, sprite, script
+    const NPC = [0, 9, 5, 0, 0, 2, 5, 4, 2, 1, 3, 14, 5, 3, 2, 4, 10, 5, 4, 3, 4, 18, 7, 1, 4, 5, 16, 7, 5, 5, 2, 15, 9, 6, 6, 3, 9, 12, 7, 7]
+    // warps: map, x, y, to map, to x, to y
+    const WARP = [0, 19, 7, 1, 1, 7, 0, 19, 8, 1, 1, 8, 1, 0, 7, 0, 18, 7, 1, 0, 8, 0, 18, 8,
+        1, 19, 2, 3, 1, 2, 1, 19, 3, 3, 1, 3, 1, 19, 11, 2, 1, 11, 1, 19, 12, 2, 1, 12,
+        2, 0, 11, 1, 18, 11, 2, 0, 12, 1, 18, 12, 2, 19, 7, 4, 1, 7, 2, 19, 8, 4, 1, 8,
+        3, 0, 2, 1, 18, 2, 3, 0, 3, 1, 18, 3, 3, 9, 14, 4, 9, 1, 3, 10, 14, 4, 10, 1,
+        4, 0, 7, 2, 18, 7, 4, 0, 8, 2, 18, 8, 4, 9, 0, 3, 9, 13, 4, 10, 0, 3, 10, 13,
+        4, 19, 7, 5, 1, 7, 5, 0, 7, 4, 17, 7, 5, 0, 8, 4, 17, 7]
+    // flags
+    const F_START = 1
+    const F_FORK = 2
+    const F_MORWEN = 4
+    const F_GRISK = 8
+    const F_CHARM = 16
+    const F_SIGIL = 32
+    const F_VESPER = 64
+    const F_SPARED = 128
+    const F_KING = 256
+    const F_TAMEDKING = 512
+    const F_CHAPEL = 1024
+    const F_TOOKLAMP = 2048
+    const F_BOGM = 4096
+    const F_TYRANT = 8192
+
+    // ---- state ----
+    let map = 0
+    let px = 5
+    let py = 5
+    let face = 0                    // 0 down, 1 up, 2 left, 3 right
+    let mvT = 1
+    let fx = 5
+    let fy = 5
+    let steps = 0
+    let flags = 0
+    let lanterns = 0
+    let tonics = 0
+    let dex = 0                     // bit per species ever bound
+    let homeMap = 0                 // where you wake after a defeat
+    let mode = 0                    // 0 walk, 1 battle, 2 party, 3 choice, 4 ending, 5 encounter flash
+    let banner = 0
+    let pSp: number[] = []
+    let pLv: number[] = []
+    let pHp: number[] = []
+    let pXp: number[] = []
+    let heroL4: Image = null
+    let heroL5: Image = null
+    let vig: Image = null
+    let last = 0
+    let animT = 0
+    let partySel = 0
+    // choice box
+    let chQ = ""
+    let chO: string[] = []
+    let chSel = 0
+    let chId = 0
+
+    let cur: Buffer = null
+    let SPR: Image[] = []
+    function boss(sp: number): boolean { return sp == 12 || sp == 16 || sp == 17 }
+    function big(sp: number): number { return sp >= 13 && sp <= 17 ? 2 : 1 }
+    // draw a beast standing on (cx, bottom), at 2x for the small bundle creatures
+    function drawBeast(t: Image, im: Image, cx: number, by: number, s: number) {
+        const w = im.width * s
+        const h = im.height * s
+        t.blit(cx - (w >> 1), by - h, w, h, im, 0, 0, im.width, im.height, true, false)
+    }
+    // every species: a base picture and up to two colour swaps (new beasts dyed from old ones)
+    const SRC = hex`00000000000100000000020000000003000000000400000000040b090d08000406030705000000000600000000070d030a040700000000080000000009000000000a000000000b000000000c000000000d000000000e00000000030a040b03060c080406080c0b0d0f`
+    function buildSprites() {
+        const base = MON.concat([KING]).concat(BUNDLE)
+        for (let i = 0; i < 21; i++) {
+            let m = base[SRC[i * 5]]
+            if (SRC[i * 5 + 1]) { m = m.clone(); m.replace(SRC[i * 5 + 1], SRC[i * 5 + 2]); m.replace(SRC[i * 5 + 3], SRC[i * 5 + 4]) }
+            SPR.push(m)
         }
     }
-    class Ped {
-        x: number; y: number; vx: number; vy: number; t: number; cop: boolean; col: number
-        alive: boolean; deadT: number; flee: number; shootT: number; anim: number
-        constructor(x: number, y: number, cop: boolean, col: number) {
-            this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.t = 0; this.cop = cop; this.col = col
-            this.alive = true; this.deadT = 0; this.flee = 0; this.shootT = 1; this.anim = Math.random()
-        }
+    function tile(x: number, y: number): number {
+        if (x < 0 || y < 0 || x >= MW || y >= MH) return 18
+        return cur[y * MW + x]
     }
-    class Part {
-        x: number; y: number; vx: number; vy: number; life: number; c: number
-        constructor() { this.x = 0; this.y = 0; this.vx = 0; this.vy = 0; this.life = 0; this.c = 2 }
+    function has(f: number): boolean { return (flags & f) != 0 }
+    function maxHp(sp: number, lv: number): number { return Math.idiv(SP[sp * 8 + 1] * (lv + 8), 16) + lv }
+    function stat(sp: number, k: number, lv: number): number { return Math.idiv(SP[sp * 8 + 1 + k] * (lv + 8), 16) }
+    function need(lv: number): number { return lv * 10 }
+    function say(lines: string[], done: () => void) { OS.story(lines, NAMES, PORT, COL, done, null) }
+
+    function addBeast(sp: number, lv: number, hp: number) {
+        pSp.push(sp); pLv.push(lv); pHp.push(hp); pXp.push(0)
+        if (!boss(sp)) dex |= 1 << sp
     }
-    // pickups lying in the world: 0 cash, 1 pistol, 2 uzi, 3 shotgun, 4 armor, 5 health, 6 safehouse cassette
-    class Pick {
-        x: number; y: number; kind: number; v: number; respawn: number; t: number
-        constructor(x: number, y: number, kind: number, v: number) { this.x = x; this.y = y; this.kind = kind; this.v = v; this.respawn = 0; this.t = 0 }
+    function healAll() { for (let i = 0; i < pSp.length; i++) pHp[i] = maxHp(pSp[i], pLv[i]) }
+
+    // ================= choices =================
+    function choose(q: string, opts: string[], id: number) {
+        chQ = q; chO = opts; chSel = 0; chId = id; mode = 3
     }
-
-    let map: Buffer = null
-    let vis: Buffer = null
-    let flow: Buffer = null
-    let queue: number[] = []
-    let tileImgs: Image[] = []
-    let carImgs: Image[] = []       // [col*16 + angle]
-    let shadowImgs: Image[] = []    // [angle]
-    let wreckImg: Image = null
-    let pedImgs: Image[] = []       // [col*2 + frame], col 5 = cop, col 6 = player
-    let deadImg: Image = null
-    let starOn: Image = null
-    let starOff: Image = null
-    let pickImgs: Image[] = []
-    let radar: Image = null
-    let heart: Image = null
-    let cars: Car[] = []
-    let peds: Ped[] = []
-    let parts: Part[] = []
-    let picks: Pick[] = []
-    let clock: OS.Clock = null
-    let seed = 1
-    let rng = 1
-
-    // player
-    let px = 0
-    let py = 0
-    let fx = 0
-    let fy = 1
-    let hp = 100
-    let armor = 0
-    let car: Car = null
-    let money = 0
-    let deliveries = 0
-    let heat = 0
-    let seenT = 0
-    let bustT = 0
-    let fireCd = 0
-    let tracerT = 0
-    let trX = 0
-    let trY = 0
-    let trN = 1
-    let trXs: number[] = [0, 0, 0, 0, 0]
-    let trYs: number[] = [0, 0, 0, 0, 0]
-    let hurtT = 0
-    let starFlash = 0
-    let walkT = 0
-    let shake = 0
-    let weapon = 1
-    let owned = 3                   // bits: fist + pistol
-    let ammo = [0, 40, 0, 0]
-    let bHeld = 0
-    let bDone = false
-    let direct = true               // DIRECT steering (press where you want to go)
-    let radarOn = true
-    let gameMin = 9 * 60            // in-game clock (minutes)
-    let palPhase = -1
-    let pals: Buffer[] = []
-    // world
-    let camX = 0
-    let camY = 0
-    let flowT = 0
-    let spawnT = 0
-    let goalX = 0
-    let goalY = 0
-    let msg = ""
-    let msgT = 0
-    let carName = ""
-    let carNameT = 0
-    let state = 0                   // 0 play, 1 wasted, 2 busted
-    let stateT = 0
-    let best = 0
-    let spawnX = 0
-    let spawnY = 0
-    let saveX = 0
-    let saveY = 0
-    let lastSaveT = 0
-
-    function rnd(): number {
-        rng = (rng * 1103515245 + 12345) & 0x7fffffff
-        return (rng >> 8) / 8388608
-    }
-
-    // ---------- art ----------
-    function tile(base: number, spk: number, sd: number): Image {
-        const m = image.create(TS, TS)
-        m.fill(base)
-        for (let i = 0; i < 6; i++) m.setPixel((sd * 7 + i * 13) % 8, (sd * 3 + i * 5) % 8, spk)
-        return m
-    }
-
-    function tint(base: Buffer, r: number, g: number, b: number, amt: number): Buffer {
-        const out = Buffer.create(48)
-        for (let i = 0; i < 48; i++) {
-            const c = Math.idiv(i, 3)
-            const v = base[i]
-            if (c == 1 || c == 4 || c == 15 || c == 7) { out[i] = v; continue }     // HUD colours stay readable
-            const k = i % 3
-            const tgt = k == 0 ? r : (k == 1 ? g : b)
-            out[i] = Math.floor(v + (tgt - v) * amt)
-        }
-        return out
-    }
-
-    function buildArt() {
-        // tile art indices: 0 road, 1-4 lane dashes, 5 sidewalk, 6 grass, 7 palm, 8.. buildings (3 roofs x top/mid/bottom), 17 pool roof
-        const road = tile(10, 11, 1)
-        tileImgs = [road]
-        for (let v = 0; v < 4; v++) {
-            const m = road.clone()
-            for (let k = 0; k < 8; k += 4) {
-                if (v == 0) m.fillRect(7, k, 1, 2, 4)
-                else if (v == 1) m.fillRect(0, k, 1, 2, 4)
-                else if (v == 2) m.fillRect(k, 7, 2, 1, 1)
-                else m.fillRect(k, 0, 2, 1, 1)
+    function chosen(id: number, k: number) {
+        mode = 0
+        if (id == 0) {                                   // first beast
+            addBeast(k, 5, maxHp(k, 5))
+            flags |= F_START
+            lanterns = 5; tonics = 3
+            say(["1:TAKE FIVE LANTERNS AND THREE TONICS. WEAKEN A HOLLOWED BEAST, THEN RAISE THE LANTERN.",
+                "1:THE HOLLOW LIES PAST THE RUINED CHAPEL. GO EAST."], null)
+        } else if (id == 1) {                            // Morwen
+            flags |= F_MORWEN
+            if (k == 0) { flags |= F_CHARM; lanterns += 3; say(["3:YOUR LANTERNS WILL BURN BRIGHTER. THE DARK LETS GO MORE EASILY NOW."], null) }
+            else { pLv[0] += 2; healAll(); say(["3:" + SP_NAME[pSp[0]] + " DRANK THE MOONWATER. IT IS STRONGER NOW."], null) }
+        } else if (id == 2) {                            // Grisk
+            flags |= F_GRISK
+            if (k == 0) { flags |= F_SIGIL; say(["4:THE EMBER SIGIL. ALL YOUR BEASTS WILL BITE HARDER."], null) }
+            else { tonics += 5; say(["4:FIVE TONICS. DON'T WASTE THEM ON SCRATCHES."], null) }
+        } else if (id == 3) {                            // Vesper's fate
+            if (k == 0) {
+                flags |= F_SPARED; lanterns += 4
+                say(["2:YOU LET ME GO? TAKE MY LANTERNS. WHEN YOU FACE HIM, I'LL BE THERE."], null)
+            } else {
+                flags |= F_TOOKLAMP; for (let i = 0; i < pLv.length; i++) pLv[i]++
+                healAll()
+                say(["0:THEIR STRENGTH IS MINE NOW. GO HOME, VESPER."], null)
             }
-            tileImgs.push(m)
-        }
-        const side = image.create(TS, TS)
-        side.fill(12)
-        side.drawLine(0, 0, 7, 0, 14); side.drawLine(0, 0, 0, 7, 14)
-        side.setPixel(4, 4, 14)
-        tileImgs.push(side)
-        tileImgs.push(tile(8, 9, 2))
-        // palm tree seen from above
-        const palm = tile(8, 9, 3)
-        for (let k = 0; k < 6; k++) {
-            const a = k * 1.047 + 0.3
-            palm.drawLine(4, 4, 4 + Math.round(Math.cos(a) * 4), 4 + Math.round(Math.sin(a) * 4), k % 2 ? 9 : 8)
-        }
-        palm.fillRect(3, 3, 2, 2, 14)
-        tileImgs.push(palm)
-        const roofs = [13, 6, 14]
-        for (let r = 0; r < 3; r++)
-            for (let part = 0; part < 3; part++) {
-                const m = image.create(TS, TS)
-                m.fill(roofs[r])
-                if (part == 0) m.fillRect(0, 0, 8, 2, 1)               // lit edge
-                if (part == 2) { m.fillRect(0, 5, 8, 3, 11); m.fillRect(1, 6, 2, 1, 6); m.fillRect(5, 6, 2, 1, 6) }   // facade with windows
-                if (part == 1 && r != 1) { m.fillRect(2, 2, 3, 3, 12); m.setPixel(3, 3, 11) }   // AC unit
-                tileImgs.push(m)
-            }
-        const pool = image.create(TS, TS)
-        pool.fill(14); pool.fillRect(1, 1, 6, 6, 5); pool.fillRect(2, 2, 3, 1, 1)
-        tileImgs.push(pool)
-
-        // cars: draw one facing east, rotate into 16 images per colour (+ one shadow set)
-        const bodies = [2, 13, 4, 12, 5, 1]          // last = police
-        carImgs = []
-        for (let c = 0; c <= bodies.length; c++) {
-            const b = image.create(12, 12)
-            const shadowSet = c == bodies.length
-            if (shadowSet) b.fillRect(1, 3, 10, 6, 15)
-            else {
-                b.fillRect(1, 3, 10, 6, bodies[c])
-                b.fillRect(1, 3, 10, 1, c == 5 ? 12 : 1)        // highlight
-                b.fillRect(4, 4, 4, 4, c == 5 ? 15 : 11)        // roof (police: black)
-                b.fillRect(7, 4, 1, 4, 6)                       // windscreen
-                b.fillRect(4, 4, 1, 4, 6)                       // rear window
-                b.setPixel(10, 3, 4); b.setPixel(10, 8, 4)      // headlights
-                b.setPixel(1, 3, 3); b.setPixel(1, 8, 3)        // tail lights
-                if (c == 5) { b.setPixel(5, 4, 2); b.setPixel(5, 7, 5) }   // light bar
-            }
-            for (let k = 0; k < 16; k++) {
-                const a = k * Math.PI / 8
-                const ca = Math.cos(a)
-                const sa = Math.sin(a)
-                const m = image.create(12, 12)
-                for (let y = 0; y < 12; y++)
-                    for (let x = 0; x < 12; x++) {
-                        const dx = x - 5.5
-                        const dy = y - 5.5
-                        const sx = Math.round(ca * dx + sa * dy + 5.5)
-                        const sy = Math.round(-sa * dx + ca * dy + 5.5)
-                        if (sx >= 0 && sy >= 0 && sx < 12 && sy < 12) {
-                            const v = b.getPixel(sx, sy)
-                            if (v) m.setPixel(x, y, v)
-                        }
-                    }
-                if (shadowSet) shadowImgs.push(m); else carImgs.push(m)
+        } else if (id == 4) {                            // the Hollow King
+            flags |= F_KING
+            const spared = has(F_SPARED)
+            if (k == 0) {
+                flags |= F_TAMEDKING
+                addBeast(12, 16, maxHp(12, 16))
+                if (pSp.length > 4) { pSp.removeAt(0); pLv.removeAt(0); pHp.removeAt(0); pXp.removeAt(0) }
+                ending("THE LANTERN KING", spared ?
+                    ["5:THE LIGHT... I REMEMBER. I WAS A GUARDIAN ONCE.",
+                        "2:HE'S FREE, WREN. EVERY HOLLOWED BEAST IN THE VALE IS FREE."] :
+                    ["5:THE LIGHT... I REMEMBER.",
+                        "0:THE DARK ANSWERS TO MY LANTERN NOW.", "5:THEN YOU ARE THE NEW KING, WARDEN."])
+            } else {
+                ending("ASHES", spared ?
+                    ["2:IT'S OVER, WREN. THE HOLLOW IS FALLING. RUN!"] :
+                    ["0:THE HOLLOW FALLS. NO ONE WILL RULE IT AGAIN. NOT EVEN ME."])
             }
         }
-        wreckImg = image.create(12, 12)
-        wreckImg.fillRect(1, 3, 10, 6, 11); wreckImg.fillRect(3, 4, 5, 4, 15); wreckImg.setPixel(5, 5, 4); wreckImg.setPixel(7, 6, 2)
-
-        const shirts = ["2", "d", "5", "4", "6", "7", "1"]
-        const hair = ["f", "e", "f", "b", "f", "f", "f"]
-        pedImgs = []
-        for (let i = 0; i < shirts.length; i++) {
-            const s = i == 6 ? "d" : shirts[i]                 // player: pink Vice City shirt
-            const h = i == 5 ? "b" : hair[i]
-            for (let f = 0; f < 2; f++) {
-                const rows = [
-                    ".ffff.",
-                    "f" + h + h + h + h + "f",
-                    s + s + h + h + s + s,
-                    s + s + s + s + s + s,
-                    "f" + s + s + s + s + "f",
-                    f == 0 ? "e....e" : ".e..e."]
-                pedImgs.push(OS.pic(rows))
-            }
-        }
-        deadImg = OS.pic(["..22..", ".2332.", "223322", ".2.32."])
-        starOn = OS.pic(["...4...", "..444..", "4444444", ".44444.", ".44.44.", "4.....4"])
-        starOff = OS.pic(["...b...", "..b.b..", "bb...bb", ".b...b.", ".b.b.b.", "b.....b"])
-        heart = OS.pic([".dd.dd.", "ddddddd", "ddddddd", ".ddddd.", "..ddd..", "...d..."])
-        pickImgs = [
-            OS.pic(["77777", "71417", "77777"]),
-            OS.pic(["bbbbbb", "bbbbbb", "...bb.", "...bb."]),
-            OS.pic(["bbbbbbb", "b.bbbbb", "...bb..", "...b..."]),
-            OS.pic(["eeebbbbb", "eebbbbbb", "ee......"]),
-            OS.pic(["56665", "66666", "66666", ".666.", "..6.."]),
-            OS.pic(["11111", "11211", "12221", "11211", "11111"]),
-            OS.pic(["dddddd", "d1dd1d", "dddddd", "d.11.d"])
-        ]
-        for (let i = 0; i < 40; i++) parts.push(new Part())
-        for (let i = 0; i < MW * MH; i++) queue.push(0)
-        pals = [PAL, tint(PAL, 255, 140, 60, 0.22), tint(PAL, 20, 20, 80, 0.45), tint(PAL, 255, 180, 200, 0.15)]
     }
 
-    // ---------- city ----------
-    function buildCity() {
-        rng = seed
-        map = Buffer.create(MW * MH)
-        vis = Buffer.create(MW * MH)
-        flow = Buffer.create(MW * MH)
-        const blockKind: number[] = []
-        for (let i = 0; i < 36; i++) blockKind.push(rnd() < 0.22 ? -1 : Math.floor(rnd() * 3))
-        blockKind[2 * 6 + 2] = -1                    // central park = safehouse / spawn
-        for (let y = 0; y < MH; y++)
-            for (let x = 0; x < MW; x++) {
-                const i = y * MW + x
-                const rx = x % 8 < 2
-                const ry = y % 8 < 2
-                if (rx || ry) {
-                    map[i] = T_ROAD
-                    vis[i] = rx && ry ? 0 : (rx ? (x % 8 == 0 ? 1 : 2) : (y % 8 == 0 ? 3 : 4))
-                    continue
-                }
-                const bx = x % 8
-                const by = y % 8
-                if (bx == 2 || bx == 7 || by == 2 || by == 7) { map[i] = T_SIDE; vis[i] = 5; continue }
-                const k = blockKind[(y >> 3) * 6 + (x >> 3)]
-                if (k < 0) {
-                    const tree = (bx == 3 || bx == 6) && (by == 3 || by == 6) && rnd() < 0.7
-                    map[i] = tree ? T_TREE : T_GRASS
-                    vis[i] = tree ? 7 : 6
-                } else {
-                    map[i] = T_BLD
-                    vis[i] = 8 + k * 3 + (by == 3 ? 0 : (by == 6 ? 2 : 1))
-                    if (k == 2 && by == 4 && bx == 4 && rnd() < 0.5) vis[i] = 17       // rooftop pool
-                }
-            }
-        spawnX = 2 * 64 + 36
-        spawnY = 2 * 64 + 36
-        saveX = 2 * 64 + 28
-        saveY = 2 * 64 + 28
-        // radar image: whole city, 1 px per tile, clipped to a circle
-        radar = image.create(MW, MH)
-        for (let y = 0; y < MH; y++)
-            for (let x = 0; x < MW; x++) {
-                const dx = x - 20.5
-                const dy = y - 20.5
-                if (dx * dx + dy * dy > 21 * 21) continue
-                const t = map[y * MW + x]
-                radar.setPixel(x, y, t == T_ROAD ? 12 : (t == T_SIDE ? 11 : (t == T_BLD ? 15 : 9)))
-            }
+    function ending(title: string, lines: string[]) {
+        say(lines, function () {
+            OS.submitScore(12, countDex() * 100 + pLv[0])
+            music.powerUp.play()
+            OS.toast("THE END: " + title)
+            enterMap(0, 8, 7)
+        })
     }
+    function countDex(): number { let n = 0; for (let i = 0; i < 21; i++) if (dex & (1 << i)) n++; return n }
 
-    function placePickups() {
-        picks = []
-        picks.push(new Pick(saveX, saveY, 6, 0))
-        // weapons and goodies in the parks
-        let n = 0
-        for (let b = 0; b < 36 && n < 7; b++) {
-            const bx = (b % 6) * 8 + 4
-            const by = Math.idiv(b, 6) * 8 + 4
-            if (map[by * MW + bx] != T_GRASS || (bx == 20 && by == 20)) continue
-            const kinds = [1, 2, 4, 3, 5, 2, 4]
-            picks.push(new Pick(bx * TS + 4, by * TS + 4, kinds[n], 0))
-            n++
-        }
-        picks.push(new Pick(spawnX + 10, spawnY, 1, 0))
+    // ================= scripts =================
+    function npcVisible(i: number): boolean {
+        const s = NPC[i * 5 + 4]
+        if (s == 4) return !has(F_VESPER)
+        if (s == 5) return !has(F_KING)
+        if (s == 6) return !has(F_BOGM)
+        if (s == 7) return !has(F_TYRANT)
+        return true
     }
-
-    function solidAt(x: number, y: number): boolean {
-        if (x < 0 || y < 0 || x >= WPX || y >= WPX) return true
-        return map[Math.floor(y / TS) * MW + Math.floor(x / TS)] >= T_TREE
-    }
-    function tileAt(x: number, y: number): number {
-        if (x < 0 || y < 0 || x >= WPX || y >= WPX) return T_BLD
-        return map[Math.floor(y / TS) * MW + Math.floor(x / TS)]
-    }
-    function blocked(x: number, y: number, r: number): boolean {
-        return solidAt(x - r, y - r) || solidAt(x + r, y - r) || solidAt(x - r, y + r) || solidAt(x + r, y + r)
-    }
-    function angDiff(a: number, b: number): number {
-        let d = b - a
-        while (d > Math.PI) d -= 2 * Math.PI
-        while (d < -Math.PI) d += 2 * Math.PI
-        return d
-    }
-    function playerX(): number { return car ? car.x : px }
-    function playerY(): number { return car ? car.y : py }
-    function dist2(ax: number, ay: number, bx: number, by: number): number {
-        return (ax - bx) * (ax - bx) + (ay - by) * (ay - by)
-    }
-    function hasW(w: number): boolean { return ((owned >> w) & 1) != 0 }
-
-    function buildFlow() {
-        flow.fill(255)
-        const s = Math.floor(playerY() / TS) * MW + Math.floor(playerX() / TS)
-        if (s < 0 || s >= MW * MH) return
-        flow[s] = 0
-        let head = 0
-        let tail = 0
-        queue[tail++] = s
-        while (head < tail) {
-            const i = queue[head++]
-            const d = flow[i] + 1
-            if (d >= 250) continue
-            const x = i % MW
-            if (x > 0 && map[i - 1] < T_TREE && flow[i - 1] == 255) { flow[i - 1] = d; queue[tail++] = i - 1 }
-            if (x < MW - 1 && map[i + 1] < T_TREE && flow[i + 1] == 255) { flow[i + 1] = d; queue[tail++] = i + 1 }
-            if (i >= MW && map[i - MW] < T_TREE && flow[i - MW] == 255) { flow[i - MW] = d; queue[tail++] = i - MW }
-            if (i < MW * (MH - 1) && map[i + MW] < T_TREE && flow[i + MW] == 255) { flow[i + MW] = d; queue[tail++] = i + MW }
-        }
-    }
-
-    function flowTarget(x: number, y: number): number {
-        const tx = Math.floor(x / TS)
-        const ty = Math.floor(y / TS)
-        const i0 = ty * MW + tx
-        let bi = i0
-        let bd = flow[i0]
-        if (tx > 0 && flow[i0 - 1] < bd) { bd = flow[i0 - 1]; bi = i0 - 1 }
-        if (tx < MW - 1 && flow[i0 + 1] < bd) { bd = flow[i0 + 1]; bi = i0 + 1 }
-        if (ty > 0 && flow[i0 - MW] < bd) { bd = flow[i0 - MW]; bi = i0 - MW }
-        if (ty < MH - 1 && flow[i0 + MW] < bd) { bd = flow[i0 + MW]; bi = i0 + MW }
-        return bi
-    }
-
-    // ---------- crime & feedback ----------
-    function say(s: string, t: number) { msg = s; msgT = t }
-
-    function addHeat(v: number) {
-        const before = Math.floor(heat)
-        heat = Math.min(5.99, heat + v)
-        if (Math.floor(heat) > before) { starFlash = 1.5; music.siren.play() }
-        seenT = 0
-    }
-    function burst(x: number, y: number, n: number, c: number, sp: number) {
-        for (const p of parts) {
-            if (n <= 0) break
-            if (p.life > 0) continue
-            const a = Math.random() * 6.28
-            p.x = x; p.y = y; p.vx = Math.cos(a) * sp * Math.random(); p.vy = Math.sin(a) * sp * Math.random()
-            p.life = 0.4 + Math.random() * 0.3; p.c = c
-            n--
-        }
-    }
-    function hurtPlayer(d: number) {
-        if (state != 0) return
-        if (car) { car.hp -= d; if (car.hp <= 0) explode(car); return }
-        const a = Math.min(armor, Math.idiv(d * 2, 3))
-        armor -= a
-        hp -= d - a
-        hurtT = 0.25
-        if (hp <= 0) { hp = 0; endRun(1) }
-    }
-    function dropAt(x: number, y: number, kind: number, v: number) {
-        const p = new Pick(x, y, kind, v)
-        p.respawn = -1                  // one-shot drop, vanishes when taken
-        p.t = 20
-        picks.push(p)
-    }
-    function killPed(p: Ped, byPlayer: boolean) {
-        if (!p.alive) return
-        p.alive = false
-        p.deadT = 0
-        burst(p.x, p.y, 6, 2, 30)
-        if (byPlayer) addHeat(p.cop ? 2 : 1)
-        if (p.cop) dropAt(p.x + 3, p.y, 1, 0)
-        else if (Math.random() < 0.6) dropAt(p.x + 3, p.y, 0, randint(5, 40))
-        OS.blip(140, 60)
-    }
-    function explode(c: Car) {
-        if (c.dead) return
-        c.dead = true
-        c.spd = 0; c.vx = 0; c.vy = 0
-        burst(c.x, c.y, 16, 5, 60)
-        burst(c.x, c.y, 10, 4, 40)
-        burst(c.x, c.y, 6, 2, 30)
-        shake = 0.4
-        music.bigCrash.play()
-        for (const p of peds) if (p.alive && dist2(p.x, p.y, c.x, c.y) < 400) killPed(p, c.driver == 2)
-        if (c == car) { car = null; px = c.x; py = c.y + 8; hp -= 40; if (hp <= 0) { hp = 0; endRun(1) } }
-        else if (!car && dist2(px, py, c.x, c.y) < 600) hurtPlayer(30)
-        if (c.driver == 3) addHeat(1.5)
-        c.driver = 0
-    }
-
-    function endRun(kind: number) {
-        if (state != 0) return
-        OS.submitScore(6, money)
-        best = OS.hiScore(6)
-        state = kind
-        stateT = 3
-        music.wawawawaa.play()
-    }
-
-    function respawn() {
-        // wasted: hospital fee; busted: the cops keep your guns and a bribe
-        money = Math.floor(money * (state == 2 ? 0.7 : 0.85))
-        if (state == 2) { owned = 1; ammo = [0, 0, 0, 0]; weapon = 0 }
-        state = 0
-        hp = 100
-        armor = 0
-        heat = 0
-        car = null
-        px = spawnX
-        py = spawnY
-        cars = cars.filter(c => c.driver != 3)
-        peds = peds.filter(p => !p.cop)
-    }
-
-    // ---------- saving ----------
-    function stateArr(): number[] {
-        return [seed, money, hp, armor, owned, ammo[1], ammo[2], ammo[3], deliveries, gameMin, weapon]
-    }
-
-    // ---------- spawning ----------
-    function laneSpot(minD: number, maxD: number): Car {
-        for (let tries = 0; tries < 20; tries++) {
-            const vert = Math.random() < 0.5
-            const k = randint(0, NK)
-            const along = randint(16, WPX - 16)
-            const dir = vert ? (Math.random() < 0.5 ? 1 : 3) : (Math.random() < 0.5 ? 0 : 2)
-            let x = 0
-            let y = 0
-            if (vert) { x = k * 64 + (dir == 1 ? 4 : 12); y = along } else { y = k * 64 + (dir == 0 ? 12 : 4); x = along }
-            const d = dist2(x, y, playerX(), playerY())
-            if (d < minD * minD || d > maxD * maxD) continue
-            if (Math.abs(x - playerX()) < 90 && Math.abs(y - playerY()) < 70) continue    // never pop in on screen
-            return new Car(x, y, dir, 0, 1)
-        }
-        return null
-    }
-
-    function sideSpot(): number {
-        for (let tries = 0; tries < 20; tries++) {
-            const x = randint(4, WPX - 4)
-            const y = randint(4, WPX - 4)
-            if (tileAt(x, y) != T_SIDE) continue
-            const d = dist2(x, y, playerX(), playerY())
-            if (d < 110 * 110 || d > 200 * 200) continue
-            return y * 1000 + x
-        }
+    function npcAt(x: number, y: number): number {
+        for (let i = 0; i < 8; i++)
+            if (NPC[i * 5] == map && NPC[i * 5 + 1] == x && NPC[i * 5 + 2] == y && npcVisible(i)) return i
         return -1
     }
-
-    function newGoal() {
-        for (let tries = 0; tries < 60; tries++) {
-            const x = randint(2, MW - 3)
-            const y = randint(2, MH - 3)
-            if (map[y * MW + x] != T_SIDE) continue
-            const wx = x * TS + 4
-            const wy = y * TS + 4
-            if (dist2(wx, wy, playerX(), playerY()) < 140 * 140) continue
-            goalX = wx
-            goalY = wy
-            return
-        }
-    }
-
-    function population(dt: number) {
-        const ppx = playerX()
-        const ppy = playerY()
-        let civ = 0
-        let cops = 0
-        for (let i = cars.length - 1; i >= 0; i--) {
-            const c = cars[i]
-            const far = dist2(c.x, c.y, ppx, ppy) > 300 * 300
-            if (c != car && far && (c.driver != 3 || heat < 1)) { cars.removeAt(i); continue }
-            if (c.driver == 3) cops++
-            else if (c != car) civ++
-        }
-        for (let i = peds.length - 1; i >= 0; i--) {
-            const p = peds[i]
-            if (dist2(p.x, p.y, ppx, ppy) > 230 * 230 && (!p.cop || heat < 1)) peds.removeAt(i)
-        }
-        spawnT -= dt
-        if (spawnT > 0) return
-        spawnT = 0.5
-        if (civ < MAX_CIV_CARS) {
-            const c = laneSpot(130, 260)
-            if (c) { c.col = randint(0, 4); cars.push(c) }
-        }
-        const stars = Math.floor(heat)
-        const wantCops = stars >= 5 ? 5 : Math.min(stars, 4)
-        if (cops < wantCops) {
-            const c = laneSpot(150, 230)
-            if (c) { c.col = 5; c.driver = 3; c.hp = 140; cars.push(c) }
-        }
-        let alive = 0
-        for (const p of peds) if (p.alive && !p.cop) alive++
-        if (alive < MAX_PEDS) {
-            const s = sideSpot()
-            if (s >= 0) peds.push(new Ped(s % 1000, Math.idiv(s, 1000), false, randint(0, 4)))
-        }
-    }
-
-    // ---------- vehicles ----------
-    function moveCar(c: Car, dt: number) {
-        let hit = false
-        const nx = c.x + c.vx * dt
-        if (!blocked(nx, c.y, 4)) c.x = nx; else { hit = true; c.vx *= -0.3 }
-        const ny = c.y + c.vy * dt
-        if (!blocked(c.x, ny, 4)) c.y = ny; else { hit = true; c.vy *= -0.3 }
-        if (hit) {
-            if (Math.abs(c.spd) > 35) {
-                c.hp -= Math.abs(c.spd) / 8
-                burst(c.x + Math.cos(c.ang) * 5, c.y + Math.sin(c.ang) * 5, 3, 4, 30)
-                if (c == car) { shake = 0.15; OS.blip(90, 60) }
-                if (c.hp <= 0) explode(c)
-            }
-            c.spd *= 0.4
-        }
-        if (Math.abs(c.spd) > 25) {
-            for (const p of peds)
-                if (p.alive && dist2(p.x, p.y, c.x, c.y) < 30) killPed(p, c.driver == 2)
-        }
-    }
-
-    // grip / drift model: velocity splits into forward and sideways parts,
-    // tyres kill the sideways part (much less with the handbrake on)
-    function drive(c: Car, throttle: number, steer: number, hand: boolean, dt: number) {
-        const max = c.driver == 3 ? COP_MAX : CAR_MAX
-        const ca = Math.cos(c.ang)
-        const sa = Math.sin(c.ang)
-        let vf = c.vx * ca + c.vy * sa
-        let vl = -c.vx * sa + c.vy * ca
-        if (throttle > 0) vf += (vf < 0 ? 190 : 85) * throttle * dt
-        else if (throttle < 0) vf += (vf > 0 ? 190 : 70) * throttle * dt
-        else vf -= OS.sgn(vf) * Math.min(Math.abs(vf), 40 * dt)
-        if (hand) vf -= OS.sgn(vf) * Math.min(Math.abs(vf), 75 * dt)
-        if (vf > max) vf = max
-        if (vf < -40) vf = -40
-        vl -= vl * Math.min(1, (hand ? 2.2 : 9) * dt)
-        const turn = Math.min(1, Math.abs(vf) / 30) * (hand ? 3.9 : 3.0)
-        c.ang += steer * turn * (vf < 0 ? -1 : 1) * dt
-        c.vx = ca * vf - sa * vl
-        c.vy = sa * vf + ca * vl
-        c.spd = vf
-        // tyre smoke while sliding
-        if (Math.abs(vl) > 22 && Math.random() < 0.5) burst(c.x - ca * 5, c.y - sa * 5, 1, 12, 8)
-        moveCar(c, dt)
-    }
-
-    function civDrive(c: Car, dt: number) {
-        let target = CIV_SPEED
-        for (const o of cars) {
-            if (o == c || o.dead) continue
-            const dx = o.x - c.x
-            const dy = o.y - c.y
-            const ahead = dx * DIRX[c.dir] + dy * DIRY[c.dir]
-            const side = Math.abs(dx * DIRY[c.dir] - dy * DIRX[c.dir])
-            if (ahead > 0 && ahead < 17 && side < 6) target = 0
-        }
-        if (!car) {
-            const dx = px - c.x
-            const dy = py - c.y
-            const ahead = dx * DIRX[c.dir] + dy * DIRY[c.dir]
-            if (ahead > 0 && ahead < 14 && Math.abs(dx * DIRY[c.dir] - dy * DIRX[c.dir]) < 6) target = 0
-        }
-        c.spd += (target - c.spd) * Math.min(1, dt * 3)
-        if (c.spd < 2) c.stuckT += dt; else c.stuckT = 0
-        if (c.stuckT > 2.5) { c.stuckT = 0; c.dir = (c.dir + 2) % 4; c.nextDir = -1 }
-        const ox = c.x
-        const oy = c.y
-        const k = Math.floor(c.x / 64)
-        const m = Math.floor(c.y / 64)
-        const nx = c.x + DIRX[c.dir] * c.spd * dt
-        const ny = c.y + DIRY[c.dir] * c.spd * dt
-        if (blocked(nx, ny, 3)) { c.dir = (c.dir + 2) % 4; return }
-        c.x = nx
-        c.y = ny
-        c.vx = DIRX[c.dir] * c.spd
-        c.vy = DIRY[c.dir] * c.spd
-        if (DIRX[c.dir] != 0) c.y += (m * 64 + (c.dir == 0 ? 12 : 4) - c.y) * Math.min(1, dt * 4)
-        else c.x += (k * 64 + (c.dir == 1 ? 4 : 12) - c.x) * Math.min(1, dt * 4)
-        const inter = (c.x % 64) < 16 && (c.y % 64) < 16
-        if (inter && !c.inInter) {
-            // pick a turn without allocating: straight counts twice
-            let pickN = 0
-            let choice = (c.dir + 2) % 4
-            for (let d = 0; d < 4; d++) {
-                if (d == (c.dir + 2) % 4) continue
-                if ((d == 0 && k >= NK) || (d == 2 && k <= 0) || (d == 1 && m >= NK) || (d == 3 && m <= 0)) continue
-                const w = d == c.dir ? 2 : 1
-                pickN += w
-                if (Math.random() * pickN < w) choice = d
-            }
-            c.nextDir = choice
-        }
-        c.inInter = inter
-        if (c.nextDir >= 0 && c.nextDir != c.dir && inter) {
-            const nd = c.nextDir
-            if (DIRX[nd] == 0) {
-                const tp = k * 64 + (nd == 1 ? 4 : 12)
-                if ((ox - tp) * (c.x - tp) <= 0) { c.x = tp; c.dir = nd; c.nextDir = -1 }
-            } else {
-                const tp = m * 64 + (nd == 0 ? 12 : 4)
-                if ((oy - tp) * (c.y - tp) <= 0) { c.y = tp; c.dir = nd; c.nextDir = -1 }
-            }
-        }
-        c.ang += angDiff(c.ang, DIRANG[c.dir]) * Math.min(1, dt * 8)
-        if (c.spd > 25) for (const p of peds) if (p.alive && dist2(p.x, p.y, c.x, c.y) < 25) killPed(p, false)
-    }
-
-    function copDrive(c: Car, dt: number) {
-        const ppx = playerX()
-        const ppy = playerY()
-        const d2 = dist2(c.x, c.y, ppx, ppy)
-        let tx = ppx
-        let ty = ppy
-        if (d2 > 36 * 36) {
-            const bi = flowTarget(c.x, c.y)
-            tx = (bi % MW) * TS + 4
-            ty = Math.idiv(bi, MW) * TS + 4
-        }
-        const want = Math.atan2(ty - c.y, tx - c.x)
-        const diff = angDiff(c.ang, want)
-        let steer = Math.max(-1, Math.min(1, diff * 2))
-        let throttle = Math.abs(diff) > 1.4 ? 0.3 : 1
-        if (!car && d2 < 30 * 30) throttle = -1
-        if (Math.abs(c.spd) < 6 && throttle > 0) c.stuckT += dt; else c.stuckT = 0
-        if (c.stuckT > 0.8) { c.revT = 0.6; c.stuckT = 0 }
-        if (c.revT > 0) { c.revT -= dt; throttle = -1; steer = -steer }
-        drive(c, throttle, steer, false, dt)
-        c.deployT -= dt
-        if (!car && d2 < 40 * 40 && Math.abs(c.spd) < 25 && c.deployT <= 0 && heat >= 1) {
-            c.deployT = 4
-            peds.push(new Ped(c.x, c.y + 7, true, 5))
-        }
-    }
-
-    function collideCars() {
-        for (let i = 0; i < cars.length; i++) {
-            const a = cars[i]
-            for (let j = i + 1; j < cars.length; j++) {
-                const b = cars[j]
-                const d2 = dist2(a.x, a.y, b.x, b.y)
-                if (d2 >= 81 || d2 < 0.01) continue
-                const d = Math.sqrt(d2)
-                const ux = (b.x - a.x) / d
-                const uy = (b.y - a.y) / d
-                const push = (9 - d) / 2
-                if (!blocked(a.x - ux * push, a.y - uy * push, 4)) { a.x -= ux * push; a.y -= uy * push }
-                if (!blocked(b.x + ux * push, b.y + uy * push, 4)) { b.x += ux * push; b.y += uy * push }
-                const impact = Math.abs(a.spd) + Math.abs(b.spd)
-                if (impact > 40) {
-                    a.hp -= impact / 10
-                    b.hp -= impact / 10
-                    burst((a.x + b.x) / 2, (a.y + b.y) / 2, 3, 4, 30)
-                    if (a == car || b == car) {
-                        shake = 0.2
-                        OS.blip(80, 70)
-                        const other = a == car ? b : a
-                        if (other.driver == 3) addHeat(0.3)
-                        else if (other.driver == 1) addHeat(0.1)
-                    }
-                    if (a.hp <= 0) explode(a)
-                    if (b.hp <= 0) explode(b)
-                }
-                a.spd *= 0.5; a.vx *= 0.5; a.vy *= 0.5
-                b.spd *= 0.5; b.vx *= 0.5; b.vy *= 0.5
-            }
-        }
-    }
-
-    // ---------- guns ----------
-    function ray(ox: number, oy: number, dx: number, dy: number, range: number, slot: number) {
-        let wall = 0
-        while (wall < range && !solidAt(ox + dx * wall, oy + dy * wall)) wall += 3
-        let bestD = wall
-        let hitPed: Ped = null
-        let hitCar: Car = null
-        for (const p of peds) {
-            if (!p.alive) continue
-            const rx = p.x - ox
-            const ry = p.y - oy
-            const along = rx * dx + ry * dy
-            if (along <= 0 || along >= bestD) continue
-            const perp = rx * dy - ry * dx
-            if (perp * perp < 16) { bestD = along; hitPed = p; hitCar = null }
-        }
-        for (const c of cars) {
-            if (c.dead || c == car) continue
-            const rx = c.x - ox
-            const ry = c.y - oy
-            const along = rx * dx + ry * dy
-            if (along <= 0 || along >= bestD) continue
-            const perp = rx * dy - ry * dx
-            if (perp * perp < 30) { bestD = along; hitCar = c; hitPed = null }
-        }
-        trXs[slot] = ox + dx * bestD
-        trYs[slot] = oy + dy * bestD
-        if (hitPed) killPed(hitPed, true)
-        else if (hitCar) {
-            hitCar.hp -= 15
-            burst(trXs[slot], trYs[slot], 3, 4, 25)
-            if (hitCar.driver == 3) addHeat(0.5)
-            if (hitCar.hp <= 0) explode(hitCar)
-        } else if (range > 20) burst(trXs[slot], trYs[slot], 2, 12, 20)
-    }
-
-    function attack(ox: number, oy: number, dx: number, dy: number) {
-        const w = weapon
-        if (w == 0) {
-            // punch: knock down whoever is right in front of you
-            for (const p of peds) {
-                if (!p.alive) continue
-                const rx = p.x - ox
-                const ry = p.y - oy
-                if (rx * rx + ry * ry < W_RANGE[0] * W_RANGE[0] && rx * dx + ry * dy > -1) { killPed(p, true); break }
-            }
-            OS.blip(160, 40)
-            fireCd = W_CD[0]
-            return
-        }
-        if (ammo[w] <= 0) {
-            say("OUT OF AMMO", 1)
-            weapon = 0
-            return
-        }
-        ammo[w]--
-        if (w == 3) {
-            const a0 = Math.atan2(dy, dx)
-            for (let k = 0; k < 5; k++) {
-                const a = a0 + (k - 2) * 0.1
-                ray(ox, oy, Math.cos(a), Math.sin(a), W_RANGE[3], k)
-            }
-            trN = 5
-            music.bigCrash.play()
+    function script(s: number) {
+        if (s == 0) {
+            say([!has(F_START) ? "1:WREN, CHOOSE YOUR BEAST." :
+                (has(F_VESPER) ? "1:THE CHAPEL IS CLEAR? THEN ONLY THE HOLLOW REMAINS. THE KING WAITS AT ITS HEART." :
+                    "1:THE WOODS SPLIT IN TWO. MORWEN THE WITCH LIVES IN THE MARSH, GRISK THE HERMIT ON THE CRAG. BOTH ROADS END AT THE CHAPEL.")], null)
+        } else if (s == 1) {
+            if (has(F_MORWEN)) { healAll(); say(["3:REST, CHILD. YOUR BEASTS ARE MENDED."], null); return }
+            say(["3:A WARDEN'S CHILD. I CAN BLESS YOUR LANTERNS, OR YOUR BEAST. CHOOSE."],
+                function () { choose("MORWEN'S BLESSING", ["BLESS MY LANTERNS", "BLESS MY BEAST"], 1) })
+        } else if (s == 2) {
+            if (has(F_GRISK)) { healAll(); say(["4:SIT BY THE FIRE. YOUR BEASTS ARE RESTED."], null); return }
+            say(["4:HAH. ANOTHER FOOL WITH A LANTERN. I WAS A WARDEN ONCE. PICK A GIFT."],
+                function () { choose("GRISK'S GIFT", ["THE EMBER SIGIL", "FIVE TONICS"], 2) })
+        } else if (s == 3) {
+            healAll(); homeMap = 4
+            say(["0:THE SHRINE MENDS MY BEASTS. I'LL WAKE HERE IF I FALL."], function () { OS.save(true) })
+        } else if (s == 4) {
+            say(["2:I'M VESPER. MY BEASTS KEEP THE KING'S DARK. IT MAKES THEM STRONGER.",
+                "0:IT'S EATING THEM ALIVE.",
+                "2:THEN TAKE THE GATE FROM ME."],
+                function () { battle([4, 10], [9, 10], 1) })
+        } else if (s == 5) {
+            const lines = ["5:A LITTLE LIGHT, COME TO DIE IN MY DARK. EVERY BEAST YOU BOUND WAS MINE FIRST."]
+            if (has(F_SPARED)) lines.push("2:NOT THIS TIME! WREN, I'LL HOLD HIS SHADOWS BACK. GO!")
+            say(lines, function () { battle([12], [has(F_SPARED) ? 14 : 16], 2) })
+        } else if (s == 6) {
+            say(["0:THE BOG HEAVES. A HILL OF HOLLOWED SLIME RISES ACROSS THE PATH: THE BOG MOTHER."], function () { battle([16], [9], 3) })
         } else {
-            const sp = w == 2 ? (Math.random() - 0.5) * 0.12 : 0
-            const a = Math.atan2(dy, dx) + sp
-            ray(ox, oy, Math.cos(a), Math.sin(a), W_RANGE[w], 0)
-            trN = 1
-            if (w == 2) OS.blip(200 + randint(0, 60), 25); else music.pewPew.play()
-        }
-        trX = ox; trY = oy
-        tracerT = 0.05
-        fireCd = W_CD[w]
-        for (const p of peds) if (p.alive && !p.cop && dist2(p.x, p.y, ox, oy) < 90 * 90) p.flee = 3
-        for (const c of cars) if (c.driver == 3 && dist2(c.x, c.y, ox, oy) < 110 * 110) addHeat(0.25)
-    }
-
-    function cycleWeapon() {
-        for (let k = 0; k < 4; k++) {
-            weapon = (weapon + 1) % 4
-            if (hasW(weapon) && (weapon == 0 || ammo[weapon] > 0)) break
-        }
-        say(W_NAME[weapon], 0.8)
-        OS.blip(700, 30)
-    }
-
-    // ---------- people ----------
-    function updatePeds(dt: number) {
-        const ppx = playerX()
-        const ppy = playerY()
-        let near = false
-        for (let i = peds.length - 1; i >= 0; i--) {
-            const p = peds[i]
-            if (!p.alive) {
-                p.deadT += dt
-                if (p.deadT > 12) peds.removeAt(i)
-                continue
-            }
-            p.anim += dt
-            if (p.cop && heat >= 1) {
-                const d2 = dist2(p.x, p.y, ppx, ppy)
-                if (d2 < 110 * 110) near = true
-                if (d2 > 14 * 14) {
-                    const bi = flowTarget(p.x, p.y)
-                    let tx = (bi % MW) * TS + 4
-                    let ty = Math.idiv(bi, MW) * TS + 4
-                    if (d2 < 30 * 30) { tx = ppx; ty = ppy }
-                    const dx = tx - p.x
-                    const dy = ty - p.y
-                    const l = Math.sqrt(dx * dx + dy * dy) + 0.01
-                    p.vx = dx / l * 32
-                    p.vy = dy / l * 32
-                } else { p.vx = 0; p.vy = 0 }
-                p.shootT -= dt
-                if (d2 < 75 * 75 && p.shootT <= 0) {
-                    p.shootT = 0.9 + Math.random() * 0.5
-                    trX = p.x; trY = p.y; trXs[0] = ppx; trYs[0] = ppy; trN = 1; tracerT = 0.05
-                    music.pewPew.play()
-                    if (Math.random() < 0.45) hurtPlayer(car ? 4 : 6)
-                }
-                if (!car && d2 < 49) bustT += dt
-            } else if (p.cop) {
-                p.vx = 0; p.vy = 0
-            } else {
-                p.t -= dt
-                if (p.flee > 0) {
-                    p.flee -= dt
-                    const dx = p.x - ppx
-                    const dy = p.y - ppy
-                    const l = Math.sqrt(dx * dx + dy * dy) + 0.01
-                    p.vx = dx / l * 40
-                    p.vy = dy / l * 40
-                } else if (p.t <= 0) {
-                    p.t = 1.5 + Math.random() * 3
-                    const d = randint(0, 3)
-                    p.vx = DIRX[d] * 13
-                    p.vy = DIRY[d] * 13
-                }
-            }
-            const nx = p.x + p.vx * dt
-            const ny = p.y + p.vy * dt
-            const civStays = !p.cop && p.flee <= 0
-            if (blocked(nx, ny, 2) || (civStays && tileAt(nx, ny) == T_ROAD)) { p.t = 0; p.vx = -p.vx; p.vy = -p.vy }
-            else { p.x = nx; p.y = ny }
-        }
-        if (near) seenT = 0
-    }
-
-    function updatePicks(dt: number) {
-        for (let i = picks.length - 1; i >= 0; i--) {
-            const k = picks[i]
-            if (k.respawn > 0) { k.respawn -= dt; continue }
-            if (k.respawn < 0) { k.t -= dt; if (k.t <= 0) { picks.removeAt(i); continue } }
-            if (car && k.kind != 0) continue
-            const ppx = playerX()
-            const ppy = playerY()
-            if (dist2(k.x, k.y, ppx, ppy) > 49) continue
-            let taken = true
-            if (k.kind == 0) { money += k.v; say("+$" + k.v, 1); OS.blip(1200, 40) }
-            else if (k.kind <= 3) {
-                const w = k.kind
-                const first = !hasW(w)
-                owned |= 1 << w
-                ammo[w] = Math.min(W_MAXAMMO[w], ammo[w] + (w == 1 ? 24 : (w == 2 ? 60 : 10)))
-                if (first || weapon == 0) weapon = w
-                say(first ? "GOT " + W_NAME[w] + "!" : W_NAME[w] + " AMMO", 1.2)
-                music.baDing.play()
-            } else if (k.kind == 4) { if (armor < 100) { armor = 100; say("BODY ARMOR", 1); music.baDing.play() } else taken = false }
-            else if (k.kind == 5) { if (hp < 100) { hp = 100; say("HEALTH", 1); music.baDing.play() } else taken = false }
-            else {
-                taken = false
-                if (control.millis() - lastSaveT > 4000) {
-                    lastSaveT = control.millis()
-                    if (heat >= 1) say("LOSE THE COPS TO SAVE", 1.5)
-                    else { OS.saveLabel = "$" + money; OS.save(false) }
-                }
-            }
-            if (taken) {
-                if (k.respawn < 0) picks.removeAt(i)
-                else k.respawn = 60
-            }
+            say(["0:BONES RATTLE IN THE ASH. A CROWNED SKELETON CLAWS ITS WAY OUT: THE BONE TYRANT."], function () { battle([17], [10], 3) })
         }
     }
 
-    // ---------- main update ----------
-    function updateDayNight() {
-        const h = Math.idiv(gameMin, 60) % 24
-        const ph = h >= 20 || h < 5 ? 2 : (h >= 17 ? 1 : (h < 8 ? 3 : 0))
-        if (ph != palPhase) {
-            palPhase = ph
-            OS.palette(pals[ph])
+    // ================= overworld =================
+    function enterMap(m: number, x: number, y: number) {
+        // maps are run-length coded: (count, tile) pairs
+        cur = Buffer.create(MW * MH)
+        const r = MAPS[m]
+        let o = 0
+        for (let i = 0; i < r.length; i += 2) { cur.fill(r[i + 1], o, r[i]); o += r[i] }
+        map = m; px = x; py = y; fx = x; fy = y; mvT = 1; banner = 2.2; steps = 0
+    }
+    function walkable(x: number, y: number): boolean {
+        if (SOLID[tile(x, y)]) return false
+        return npcAt(x, y) < 0
+    }
+    function arrive() {
+        for (let i = 0; i < WARP.length; i += 6)
+            if (WARP[i] == map && WARP[i + 1] == px && WARP[i + 2] == py) { enterMap(WARP[i + 3], WARP[i + 4], WARP[i + 5]); return }
+        steps++
+        if (WILD[tile(px, py)] && steps > 3 && Math.random() < 0.13) {
+            steps = 0
+            const w = map * 5
+            battle([WILDS[w + randint(0, 3)]], [WILDS[w + 4] + randint(0, 3)], 0)
         }
     }
-
-    function update() {
-        const dt = clock.tick(0.05)
-        if (shake > 0) shake -= dt
-        for (const p of parts) {
-            if (p.life <= 0) continue
-            p.life -= dt
-            p.x += p.vx * dt
-            p.y += p.vy * dt
+    function interact() {
+        const dx = face == 2 ? -1 : (face == 3 ? 1 : 0)
+        const dy = face == 0 ? 1 : (face == 1 ? -1 : 0)
+        const n = npcAt(px + dx, py + dy)
+        if (n >= 0) { script(NPC[n * 5 + 4]); return }
+        const t = tile(px + dx, py + dy)
+        if (t == T_SHRINE) {
+            healAll(); homeMap = map
+            music.baDing.play()
+            say(["0:THE SHRINE MENDS MY BEASTS. I'LL WAKE HERE IF I FALL."], function () { OS.save(true) })
         }
-        if (state != 0) {
-            stateT -= dt
-            if (stateT <= 0) respawn()
+    }
+    function updateWalk(dt: number) {
+        if (mvT < 1) {
+            mvT = Math.min(1, mvT + dt * 6)
+            if (mvT >= 1) { fx = px; fy = py; arrive() }
             return
         }
-        gameMin += dt              // 1 real second = 1 game minute
-        if (gameMin >= 24 * 60) gameMin -= 24 * 60
-        updateDayNight()
-
-        let ix = 0
-        let iy = 0
-        if (controller.left.isPressed()) ix -= 1
-        if (controller.right.isPressed()) ix += 1
-        if (controller.up.isPressed()) iy -= 1
-        if (controller.down.isPressed()) iy += 1
-        fireCd -= dt
-        const bNow = controller.B.isPressed()
-
-        if (car) {
-            let throttle = 0
-            let steer = 0
-            const hand = bNow && Math.abs(car.spd) > 18
-            if (direct) {
-                if (ix != 0 || iy != 0) {
-                    const want = Math.atan2(iy, ix)
-                    const diff = angDiff(car.ang, want)
-                    if (Math.abs(diff) > 2.3 && car.spd < 30) {
-                        // pressing the opposite way: reverse, keeping the tail pointed where you push
-                        throttle = -1
-                        steer = -Math.max(-1, Math.min(1, angDiff(car.ang, want + Math.PI) * 2.5))
-                    } else {
-                        throttle = Math.abs(diff) > 1.6 ? 0.35 : 1
-                        steer = Math.max(-1, Math.min(1, diff * 2.5))
-                    }
-                }
-            } else {
-                throttle = -iy
-                steer = ix
-            }
-            drive(car, throttle, steer, hand, dt)
-            if (controller.A.isPressed() && fireCd <= 0) {
-                if (weapon > 0 && ammo[weapon] > 0) attack(car.x + Math.cos(car.ang) * 7, car.y + Math.sin(car.ang) * 7, Math.cos(car.ang), Math.sin(car.ang))
-                else { fireCd = 1; say("NO GUN FOR A DRIVE-BY", 1) }
-            }
-        } else {
-            if (ix != 0 || iy != 0) {
-                const inv = ix != 0 && iy != 0 ? 0.7071 : 1
-                fx = ix * inv
-                fy = iy * inv
-                const nx = px + fx * 44 * dt
-                const ny = py + fy * 44 * dt
-                if (!blocked(nx, py, 2)) px = nx
-                if (!blocked(px, ny, 2)) py = ny
-                walkT += dt
-            }
-            if (controller.A.isPressed() && fireCd <= 0) attack(px + fx * 4, py + fy * 4, fx, fy)
-            // B: tap = take the nearest car, hold = swap weapon
-            if (bNow) {
-                bHeld += dt
-                if (!bDone && bHeld > 0.35) { bDone = true; cycleWeapon() }
-            } else {
-                if (bHeld > 0 && !bDone) enterCar()
-                bHeld = 0
-                bDone = false
-            }
-        }
-
-        for (const c of cars) {
-            if (c.dead || c == car) continue
-            if (c.driver == 1) civDrive(c, dt)
-            else if (c.driver == 3) { if (heat >= 1) copDrive(c, dt); else drive(c, 0, 0, false, dt) }
-            else drive(c, 0, 0, false, dt)
-        }
-        collideCars()
-        updatePeds(dt)
-        updatePicks(dt)
-
-        // wanted level: stars only drop while no officer can see you
-        seenT += dt
-        for (const c of cars) if (c.driver == 3 && dist2(c.x, c.y, playerX(), playerY()) < 110 * 110) seenT = 0
-        if (heat >= 1 && seenT > 7) { heat = Math.floor(heat) - 1 + 0.5; seenT = 0; OS.blip(500, 60) }
-        if (heat < 1) heat = Math.max(0, heat - dt * 0.05)
-        if (heat < 1 || car) bustT = Math.max(0, bustT - dt)
-        if (bustT > 1.2) endRun(2)
-
-        flowT -= dt
-        if (flowT <= 0 && heat >= 1) { flowT = 0.35; buildFlow() }
-        population(dt)
-
-        // delivery mission
-        if (car && dist2(car.x, car.y, goalX, goalY) < 14 * 14) {
-            if (heat >= 1) { if (msgT <= 0) say("LOSE THE COPS FIRST!", 1.5) }
-            else {
-                deliveries++
-                const pay = 150 + Math.floor(car.hp) * 3 + deliveries * 25
-                money += pay
-                say("DELIVERED +$" + pay, 2)
-                music.powerUp.play()
-                const i = cars.indexOf(car)
-                if (i >= 0) cars.removeAt(i)
-                px = goalX; py = goalY - 10; car = null
-                OS.submitScore(6, money)
-                newGoal()
-            }
-        }
-        if (car && car.dead) car = null
-        if (msgT > 0) msgT -= dt
-        if (carNameT > 0) carNameT -= dt
-        if (starFlash > 0) starFlash -= dt
-        if (tracerT > 0) tracerT -= dt
-        if (hurtT > 0) hurtT -= dt
-
-        // camera leads the car (more at speed, so you see traffic coming)
-        let cx = playerX() - 80
-        let cy = playerY() - 62
-        if (car) { cx += car.vx * 0.3; cy += car.vy * 0.25 }
-        camX += (cx - camX) * Math.min(1, dt * 5)
-        camY += (cy - camY) * Math.min(1, dt * 5)
-        camX = Math.max(0, Math.min(WPX - 160, camX))
-        camY = Math.max(0, Math.min(WPX - 120, camY))
+        let dx = 0
+        let dy = 0
+        if (controller.left.isPressed()) { dx = -1; face = 2 }
+        else if (controller.right.isPressed()) { dx = 1; face = 3 }
+        else if (controller.up.isPressed()) { dy = -1; face = 1 }
+        else if (controller.down.isPressed()) { dy = 1; face = 0 }
+        if ((dx || dy) && walkable(px + dx, py + dy)) { fx = px; fy = py; px += dx; py += dy; mvT = 0 }
     }
 
-    function enterCar() {
-        let bestC: Car = null
-        let bd = 14 * 14
-        for (const c of cars) {
-            if (c.dead) continue
-            const d = dist2(c.x, c.y, px, py)
-            if (d < bd) { bd = d; bestC = c }
-        }
-        if (!bestC) return
-        if (bestC.driver == 1 || bestC.driver == 3) {
-            const out = new Ped(bestC.x, bestC.y + 7, bestC.driver == 3, bestC.driver == 3 ? 5 : randint(0, 4))
-            out.flee = 4
-            peds.push(out)
-            addHeat(bestC.driver == 3 ? 1.5 : 0.5)
-        }
-        bestC.driver = 2
-        bestC.nextDir = -1
-        bestC.vx = Math.cos(bestC.ang) * bestC.spd
-        bestC.vy = Math.sin(bestC.ang) * bestC.spd
-        car = bestC
-        carName = CAR_NAMES[bestC.col]
-        carNameT = 2.5
-        OS.blip(600, 50)
+    // ================= battle =================
+    let eTeam: number[] = []
+    let eLvs: number[] = []
+    let eI = 0
+    let eSp = 0
+    let eLv = 0
+    let eHp = 0
+    let eMax = 0
+    let eAtkM = 1
+    let eDefM = 1
+    let pAtkM = 1
+    let pDefM = 1
+    let ctx = 0                     // 0 wild, 1 Vesper, 2 the King, 3 a route boss
+    let result = 0                  // 1 won, 2 lost, 3 fled, 4 tamed
+    let phase = 0                   // 0 messages, 1 menu, 2 moves, 3 swap
+    let forced = false
+    let sel = 0
+    let dEH = 0
+    let dPH = 0
+    let shakeE = 0
+    let shakeP = 0
+    let eGone = false
+    let ePure = false
+    let eImg: Image = null
+    let eGlow: Image = null
+    let pImg: Image = null
+    let bg: Image = null
+    const qT: string[] = []
+    const qE: number[] = []
+    const qP: number[] = []
+    const qA: number[] = []
+    let qOn = false
+    let typeN = 0
+
+    function push(s: string, a: number) { qT.push(s); qE.push(eHp); qP.push(pHp[0]); qA.push(a) }
+    function eName(): string { return (ctx == 1 ? "FOE " : (ePure ? "" : "HOLLOWED ")) + SP_NAME[eSp] }
+
+    function setEnemy() {
+        eSp = eTeam[eI]; eLv = eLvs[eI]
+        eMax = maxHp(eSp, eLv) * (boss(eSp) ? 2 : 1); eHp = eMax; dEH = eMax
+        eAtkM = 1; eDefM = 1; eGone = false; ePure = false
+        eImg = SPR[eSp].clone()
+        eImg.replace(5, 2)                                // hollowed: the eyes burn red
+        eGlow = eImg.clone()
+        for (let c = 1; c < 16; c++) eGlow.replace(c, 10)
+    }
+    function setLead() { pImg = SPR[pSp[0]].clone(); pImg.flipX(); pAtkM = 1; pDefM = 1; dPH = pHp[0] }
+
+    function battle(sps: number[], lvs: number[], c: number) {
+        eTeam = sps; eLvs = lvs; eI = 0; ctx = c; result = 0
+        // the first beast still standing leads
+        for (let i = 0; i < pSp.length; i++) if (pHp[i] > 0) { swapTo(i); break }
+        setEnemy(); setLead()
+        buildBg()
+        push(c == 1 ? "VESPER SENDS OUT " + SP_NAME[eSp] + "!" : (c >= 2 ? "THE " + SP_NAME[eSp] + " ATTACKS!" : "A " + eName() + " LUNGES FROM THE DARK!"), 6)
+        qOn = false
+        mode = 1; phase = 0; nextMsg()
+        music.zapped.play()
+    }
+    function swapTo(i: number) {
+        if (i == 0) return
+        const a = [pSp, pLv, pHp, pXp]
+        for (const arr of a) { const v = arr[i]; arr[i] = arr[0]; arr[0] = v }
     }
 
-    function onB() {
-        if (state != 0 || !car) return
-        if (Math.abs(car.spd) > 18) return
-        const offs = [-10, 10]
-        for (const o of offs) {
-            const ex = car.x + Math.cos(car.ang + Math.PI / 2) * o
-            const ey = car.y + Math.sin(car.ang + Math.PI / 2) * o
-            if (!blocked(ex, ey, 2)) {
-                px = ex; py = ey; car.driver = 0; car.spd = 0; car.vx = 0; car.vy = 0; car = null
-                bHeld = 0; bDone = true
-                OS.blip(300, 40)
+    function eff(mel: number, target: number): number {
+        const tel = SP[target * 8]
+        if (mel == 3 && tel == 3) return 1.5
+        if (mel > 2 || tel > 2) return 1
+        if ((mel + 2) % 3 == tel) return 1.5            // ember>root, root>mire, mire>ember
+        if ((tel + 2) % 3 == mel) return 0.67
+        return 1
+    }
+    function attack(mine: boolean, mv: number) {
+        const asp = mine ? pSp[0] : eSp
+        const dsp = mine ? eSp : pSp[0]
+        const alv = mine ? pLv[0] : eLv
+        const fxk = MV[mv * 4 + 2]
+        const pw = MV[mv * 4 + 1]
+        let m = (mine ? SP_NAME[asp] : eName()) + " USES " + MV_NAME[mv] + "!"
+        let d = 0
+        if (fxk == 3) { if (mine) pDefM = Math.min(2, pDefM * 1.3); else eDefM = Math.min(2, eDefM * 1.3); m += " ITS HIDE HARDENS." }
+        else if (Math.random() < 0.06) m += " IT MISSES!"
+        else {
+            if (pw) {
+                const e = eff(MV[mv * 4], dsp)
+                d = Math.max(1, Math.floor(pw * stat(asp, 1, alv) * (mine ? pAtkM * (has(F_SIGIL) ? 1.2 : 1) : eAtkM)
+                    / (stat(dsp, 2, mine ? eLv : pLv[0]) * (mine ? eDefM : pDefM)) * (alv + 10) / 120 * e * (0.85 + Math.random() * 0.15)))
+                if (mine) eHp = Math.max(0, eHp - d); else pHp[0] = Math.max(0, pHp[0] - d)
+                if (e != 1) m += e > 1 ? " A CRUSHING BLOW!" : " IT BARELY HURTS."
+            }
+            if (fxk == 1) {
+                d = Math.max(1, d >> 1)
+                if (mine) pHp[0] = Math.min(maxHp(pSp[0], pLv[0]), pHp[0] + d); else eHp = Math.min(eMax, eHp + d)
+                m += " IT DRINKS " + d + " LIFE."
+            } else if (fxk == 2) {
+                if (mine) eAtkM = Math.max(0.5, eAtkM * 0.75); else pAtkM = Math.max(0.5, pAtkM * 0.75)
+                m += " ITS FOE WEAKENS."
+            }
+        }
+        push(m, pw ? (mine ? 1 : 2) : 0)
+    }
+    function nMoves(lv: number): number { return lv >= 7 ? 3 : 2 }
+    function enemyTurn() { attack(false, SP[eSp * 8 + 5 + randint(0, nMoves(eLv) - 1)]) }
+    function checkFaint(): boolean {
+        if (eHp <= 0) {
+            const gain = eLv * (ctx ? 12 : 8)
+            pXp[0] += gain
+            push(eName() + " COLLAPSES. +" + gain + " XP", 4)
+            while (pXp[0] >= need(pLv[0])) {
+                pXp[0] -= need(pLv[0])
+                const old = maxHp(pSp[0], pLv[0])
+                pLv[0]++
+                pHp[0] += maxHp(pSp[0], pLv[0]) - old
+                push(SP_NAME[pSp[0]] + " GROWS TO LV " + pLv[0] + "!", 0)
+                if (pLv[0] == 7) push(SP_NAME[pSp[0]] + " LEARNS " + MV_NAME[SP[pSp[0] * 8 + 7]] + "!", 0)
+            }
+            if (eI + 1 < eTeam.length) {
+                eI++
+                push("VESPER SENDS OUT " + SP_NAME[eTeam[eI]] + "!", 7)
+            } else result = 1
+            return true
+        }
+        if (pHp[0] <= 0) {
+            push(SP_NAME[pSp[0]] + " FALLS...", 5)
+            let alive = false
+            for (let i = 1; i < pSp.length; i++) if (pHp[i] > 0) alive = true
+            if (alive) forced = true
+            else { result = 2; push("THE LANTERN GUTTERS OUT...", 0) }
+            return true
+        }
+        return false
+    }
+    // act: 0 fight (arg = move), 1 tame, 2 tonic, 3 swap (arg = slot), 4 run
+    function turn(act: number, arg: number) {
+        qOn = true
+        if (act == 0) {
+            const mv = SP[pSp[0] * 8 + 5 + arg]
+            const first = stat(pSp[0], 3, pLv[0]) >= stat(eSp, 3, eLv)
+            if (first) { attack(true, mv); if (checkFaint()) return; enemyTurn(); checkFaint() }
+            else { enemyTurn(); if (checkFaint()) return; attack(true, mv); checkFaint() }
+            return
+        }
+        if (act == 1) {
+            if (lanterns <= 0) { push("NO LANTERNS LEFT.", 0); return }
+            if (pSp.length >= 4) { push("YOU CAN ONLY BIND FOUR BEASTS.", 0); return }
+            lanterns--
+            push("YOU RAISE THE SOUL LANTERN...", 8)
+            let ch = (1 - eHp / eMax) * 0.75 + 0.12 + (has(F_CHARM) ? 0.2 : 0) - (eLv > pLv[0] + 3 ? 0.15 : 0)
+            if (Math.random() < ch) {
+                ePure = true
+                push("THE DARK BURNS OUT OF " + SP_NAME[eSp] + "!", 3)
+                push(SP_NAME[eSp] + " IS BOUND TO YOU.", 0)
+                addBeast(eSp, eLv, Math.max(1, eHp))
+                result = 4
                 return
             }
-        }
-    }
-
-    // ---------- render ----------
-    function weaponIcon(t: Image, w: number, x: number, y: number) {
-        if (w == 0) { t.fillRect(x + 4, y + 5, 7, 6, 13); t.fillRect(x + 4, y + 5, 7, 1, 1); t.fillRect(x + 5, y + 11, 5, 2, 13) }
-        else if (w == 1) { t.fillRect(x + 2, y + 5, 11, 3, 12); t.fillRect(x + 9, y + 8, 3, 5, 11) }
-        else if (w == 2) { t.fillRect(x + 1, y + 5, 13, 3, 12); t.fillRect(x + 7, y + 8, 3, 5, 11); t.fillRect(x + 3, y + 8, 2, 3, 11) }
-        else { t.fillRect(x, y + 6, 14, 2, 12); t.fillRect(x + 9, y + 8, 5, 3, 14); t.fillRect(x + 4, y + 8, 3, 2, 11) }
-    }
-
-    let clkMin = -1
-    let clkStr = ""
-    let monVal = -1
-    let monStr = ""
-    function drawHud(t: Image) {
-        // Vice City corner: clock + weapon circle, health, armor, money, stars
-        const gm = Math.floor(gameMin)
-        if (gm != clkMin) {
-            clkMin = gm
-            const h = Math.idiv(gm, 60)
-            const mm = gm % 60
-            clkStr = (h < 10 ? "0" : "") + h + ":" + (mm < 10 ? "0" : "") + mm
-        }
-        OS.shadow(t, clkStr, 104, 3, 1, 15, image.font8)
-        t.fillCircle(147, 10, 10, 15)
-        t.drawCircle(147, 10, 10, 5)
-        weaponIcon(t, weapon, 140, 2)
-        if (weapon > 0) {
-            const a = "" + ammo[weapon]
-            t.print(a, 147 - a.length * 3, 14, 1, image.font5)
-        }
-        t.drawTransparentImage(heart, 104, 14)
-        OS.shadow(t, "" + hp, 113, 14, 13, 15, image.font5)
-        if (armor > 0) OS.shadow(t, "" + armor, 113, 21, 6, 15, image.font5)
-        if (money != monVal) {
-            monVal = money
-            let ms = "" + money
-            while (ms.length < 7) ms = "0" + ms
-            monStr = "$" + ms
-        }
-        OS.shadow(t, monStr, 108, 27, 7, 15, image.font8)
-        const stars = Math.floor(heat)
-        const blink = starFlash > 0 && Math.floor(starFlash * 8) % 2 == 0
-        for (let i = 0; i < 5; i++) t.drawTransparentImage(i < stars && !blink ? starOn : starOff, 117 + i * 8, 38)
-        // radar
-        if (radarOn) {
-            const rx = 3
-            const ry = 75
-            t.fillCircle(rx + 21, ry + 21, 22, 15)
-            t.drawTransparentImage(radar, rx, ry)
-            t.drawCircle(rx + 21, ry + 21, 22, 5)
-            t.print("N", rx + 19, ry - 6, 1, image.font5)
-            const f = Math.floor(control.millis() / 200) % 2
-            t.fillRect(rx + Math.floor(goalX / TS) - 1, ry + Math.floor(goalY / TS) - 1, 3, 3, f ? 13 : 1)
-            t.fillRect(rx + Math.floor(saveX / TS), ry + Math.floor(saveY / TS), 2, 2, 7)
-            for (const c of cars) if (c.driver == 3 && !c.dead) t.setPixel(rx + Math.floor(c.x / TS), ry + Math.floor(c.y / TS), f ? 2 : 6)
-            t.fillRect(rx + Math.floor(playerX() / TS) - 1, ry + Math.floor(playerY() / TS) - 1, 3, 3, 1)
-            t.setPixel(rx + Math.floor(playerX() / TS), ry + Math.floor(playerY() / TS), 4)
+            push(SP_NAME[eSp] + " TEARS FREE OF THE LIGHT!", 0)
+        } else if (act == 2) {
+            if (tonics <= 0) { push("NO TONICS LEFT.", 0); return }
+            tonics--
+            pHp[0] = Math.min(maxHp(pSp[0], pLv[0]), pHp[0] + 40)
+            push(SP_NAME[pSp[0]] + " DRINKS A TONIC.", 0)
+        } else if (act == 3) {
+            const out = SP_NAME[pSp[0]]
+            swapTo(arg)
+            setLead()
+            dPH = 0
+            push((forced ? "" : out + ", COME BACK! ") + "GO, " + SP_NAME[pSp[0]] + "!", 9)
+            if (forced) { forced = false; return }
         } else {
-            OS.bar(t, 2, 112, 42, 6, hp / 100, hp > 30 ? 13 : 2, 3, 15)
+            if (Math.random() < 0.75) { push("YOU SLIP AWAY INTO THE FOG.", 0); result = 3; return }
+            push("THE DARK WON'T LET YOU GO!", 0)
         }
-        if (car) {
-            t.fillRect(118, 112, 40, 7, 15)
-            OS.bar(t, 119, 113, 14, 5, Math.max(0, car.hp) / (car.col == 5 ? 140 : 100), 12, 11, 15)
-            t.print(Math.floor(Math.abs(car.spd) * 1.5) + "", 136, 113, 1, image.font5)
+        enemyTurn()
+        checkFaint()
+    }
+
+    function endBattle() {
+        mode = 0
+        if (result == 2) {
+            // wake at the last shrine, healed
+            healAll()
+            enterMap(homeMap, homeMap == 4 ? 9 : 8, homeMap == 4 ? 6 : 7)
+            say(["0:...I WAKE BY THE SHRINE. THE LIGHT CARRIED US BACK."], null)
+            return
         }
-        if (carNameT > 0) {
-            const c = carNameT < 0.5 && Math.floor(carNameT * 10) % 2 == 0 ? 6 : 5
-            OS.shadow(t, carName, 156 - carName.length * 6, 101, c, 15, image.font5)
+        if (ctx == 1 && result == 1) {
+            flags |= F_VESPER
+            say(["2:HOW? THE DARK MADE THEM STRONGER... FINE. TAKE MY LANTERN. OR LET ME GO."],
+                function () { choose("VESPER'S FATE", ["SPARE HER", "TAKE HER LANTERN"], 3) })
+        } else if (ctx == 3 && result == 1) {
+            flags |= eTeam[0] == 16 ? F_BOGM : F_TYRANT
+            lanterns += 3; tonics += 2
+            say(["0:THE DARK LEAVES IT AND IT CRUMBLES. THREE LANTERNS AND TWO TONICS LIE IN WHAT REMAINS."], null)
+        } else if (ctx == 2 && result == 1) {
+            say(["5:...THE LIGHT. IT BURNS. FINISH IT, LITTLE WARDEN.",
+                "0:I COULD BIND HIM. OR I COULD END HIM FOREVER."],
+                function () { choose("THE HOLLOW KING", ["TAME HIM", "DESTROY HIM"], 4) })
         }
+    }
+
+    function battleKey(k: number) {
+        // k: 0 A, 1 B, 2 up, 3 down, 4 left, 5 right
+        if (phase == 0) {
+            if (k != 0) return
+            if (typeN < 99) { typeN = 99; return }
+            nextMsg()
+            return
+        }
+        if (phase == 1) {
+            if (k == 2 || k == 3) sel = (sel + (k == 2 ? 4 : 1)) % 5
+            else if (k == 4 || k == 5) sel = sel < 3 ? Math.min(4, sel + 3) : sel - 3
+            else if (k == 0) {
+                if (sel == 0) { phase = 2; sel = 0 }
+                else if (sel == 3) { phase = 3; sel = 0 }
+                else if ((sel == 1 || sel == 4) && ctx) { push(sel == 1 ? "IT CAN'T BE BOUND." : "THERE IS NO RUNNING FROM THIS.", 0); phase = 0; nextMsg() }
+                else { turn(sel == 1 ? 1 : (sel == 2 ? 2 : 4), 0); phase = 0; nextMsg() }
+            }
+            OS.blip(700, 15)
+            return
+        }
+        if (phase == 2 || phase == 3) {
+            const n = phase == 2 ? nMoves(pLv[0]) : pSp.length
+            if (k == 2) sel = (sel + n - 1) % n
+            else if (k == 3) sel = (sel + 1) % n
+            else if (k == 1 && !forced) { phase = 1; sel = 0 }
+            else if (k == 0) {
+                if (phase == 3 && (sel == 0 || pHp[sel] <= 0)) { OS.blip(150, 40); return }
+                turn(phase == 2 ? 0 : 3, sel)
+                phase = 0
+                nextMsg()
+            }
+            OS.blip(700, 15)
+        }
+    }
+    function nextMsg() {
+        if (qT.length == 0) {
+            if (result) { endBattle(); return }
+            if (forced) { phase = 3; sel = 1; return }
+            phase = 1; sel = 0
+            return
+        }
+        const a = qA[0]
+        typeN = 0
+        if (a == 1) { shakeE = 0.4; OS.blip(180, 50) }
+        else if (a == 2) { shakeP = 0.4; OS.blip(140, 50) }
+        else if (a == 3) { eImg = SPR[eSp]; ePure = true; music.powerUp.play() }
+        else if (a == 4) eGone = true
+        else if (a == 7) { setEnemy(); dEH = eMax }
+        else if (a == 8) { shakeE = 1.2; music.baDing.play() }
+        else if (a == 9) dPH = pHp[0]
+        curMsg = qT[0]
+        dE = qE[0]
+        dP = qP[0]
+        if (a == 7) dE = eMax
+        qT.removeAt(0); qE.removeAt(0); qP.removeAt(0); qA.removeAt(0)
+        phase = 0
+    }
+    let curMsg = ""
+    let dE = 0
+    let dP = 0
+
+    // ---- battle backdrop, painted once per fight ----
+    function buildBg() {
+        bg = image.create(160, 88)
+        const sky = [11, 9, 7, 3, 11, 11][map]
+        bg.fill(15)
+        bg.fillRect(0, 20, 160, 34, sky)
+        for (let y = 16; y < 58; y += 1) if (y < 22 || y > 50) for (let x = (y & 1); x < 160; x += 2) bg.setPixel(x, y, y < 30 ? sky : 13)
+        for (let i = 0; i < 26; i++) bg.setPixel(randint(0, 159), randint(0, 28), i % 5 ? 1 : 5)
+        bg.fillCircle(132, 14, 8, map == 5 ? 10 : 1); bg.fillCircle(128, 12, 7, 15)
+        bg.fillRect(0, 56, 160, 32, map == 2 ? 7 : (map == 5 ? 11 : 13))
+        // the place's silhouettes: pines, reeds, crags, graves, crystals
+        for (let x = -6; x < 166; x += 14) {
+            const h = 14 + (x * 7 & 15)
+            if (map == 2) { bg.fillRect(x + 3, 58 - h, 1, h, 9); bg.fillRect(x + 3, 56 - h, 2, 4, 14) }
+            else if (map == 4) bg.fillRect(x + 4, 54 - (h >> 1), 6, 6 + (h >> 1), 12)
+            else bg.fillTriangle(x - (map == 3 ? 6 : 0), 58, x + 6, 58 - h * 2, x + (map == 3 ? 20 : 12), 58, map == 5 ? 10 : 15)
+        }
+        if (map == 4) { bg.fillRect(60, 10, 40, 48, 15); bg.fillTriangle(56, 12, 80, -10, 104, 12, 15); bg.fillRect(76, 26, 8, 14, 5) }
+        for (let i = 0; i < 40; i++) bg.setPixel(randint(0, 159), randint(58, 87), map == 2 ? 6 : 15)
+        // stone rings the beasts stand on
+        for (let k = 0; k < 2; k++)
+            for (let r = 0; r < 6; r++) bg.drawLine((k ? 14 : 94) + r * 2, (k ? 80 : 46) + r, (k ? 62 : 142) - r * 2, (k ? 80 : 46) + r, r < 2 ? 12 : 15)
+    }
+
+    // ================= drawing =================
+    function wrap(s: string, n: number): string[] {
+        const out: string[] = []
+        while (s.length > n) {
+            let c = n
+            while (c > 0 && s.charAt(c) != " ") c--
+            if (c == 0) c = n
+            out.push(s.substr(0, c))
+            s = s.substr(c + 1)
+        }
+        out.push(s)
+        return out
+    }
+    function bar(t: Image, x: number, y: number, w: number, v: number, m: number) {
+        const f = Math.max(0, Math.min(1, v / m))
+        t.fillRect(x, y, w, 3, 15)
+        t.fillRect(x, y, Math.ceil(w * f), 3, f > 0.5 ? 8 : (f > 0.2 ? 5 : 2))
+    }
+    function panel(t: Image, x: number, y: number, w: number, h: number) {
+        t.fillRect(x, y, w, h, 15)
+        t.drawRect(x, y, w, h, 11)
+        t.drawRect(x + 1, y + 1, w - 2, h - 2, 13)
+    }
+
+    function drawBattle(t: Image, dt: number) {
+        t.drawImage(bg, 0, 0)
+        t.fillRect(0, 88, 160, 32, 15)
+        // health drains toward the value the current message carries
+        dEH += (dE - dEH) * Math.min(1, dt * 6)
+        dPH += (dP - dPH) * Math.min(1, dt * 6)
+        if (shakeE > 0) shakeE -= dt
+        if (shakeP > 0) shakeP -= dt
+        if (!eGone) {
+            const ex = 118 + (shakeE > 0 ? randint(-2, 2) : 0)
+            const s = big(eSp)
+            if (!ePure) {                                   // the Hollow's aura
+                const o = Math.floor(animT * 4) % 2 + 1
+                drawBeast(t, eGlow, ex - o, 46, s); drawBeast(t, eGlow, ex + o, 46, s); drawBeast(t, eGlow, ex, 46 - o, s)
+            }
+            if (!(shakeE > 0 && Math.floor(shakeE * 20) % 2 == 0 && shakeE < 0.5)) drawBeast(t, eImg, ex, 46, s)
+        }
+        if (dP > 0 || dPH > 1) drawBeast(t, pImg, 38 + (shakeP > 0 ? randint(-2, 2) : 0), 80, big(pSp[0]))
+        // name plates
+        panel(t, 2, 2, 88, 20)
+        t.print((ePure ? "" : "!") + SP_NAME[eSp], 5, 5, ePure ? 1 : 10, image.font5)
+        t.print("L" + eLv, 70, 13, 5, image.font5)
+        bar(t, 5, 14, 62, dEH, eMax)
+        panel(t, 84, 62, 74, 24)
+        t.print(SP_NAME[pSp[0]], 87, 65, 1, image.font5)
+        t.print("L" + pLv[0], 138, 78, 5, image.font5)
+        const mh = maxHp(pSp[0], pLv[0])
+        bar(t, 87, 73, 66, dPH, mh)
+        t.print(Math.round(dPH) + "/" + mh, 87, 78, 12, image.font5)
+        t.fillRect(124, 80, Math.floor(30 * pXp[0] / need(pLv[0])), 1, 6)
+        // the panel below
+        panel(t, 0, 88, 160, 32)
+        if (phase == 0) {
+            typeN += dt * 60
+            const rows = wrap(curMsg, 25)
+            let left = Math.floor(typeN)
+            for (let i = 0; i < rows.length && i < 3; i++) {
+                t.print(left >= rows[i].length ? rows[i] : rows[i].substr(0, Math.max(0, left)), 5, 92 + i * 8, 1, image.font5)
+                left -= rows[i].length
+            }
+        } else if (phase == 1) {
+            const o = ["FIGHT", "TAME (" + lanterns + ")", "TONIC (" + tonics + ")", "SWAP", "RUN"]
+            for (let i = 0; i < 5; i++) {
+                const x = i < 3 ? 12 : 92
+                const y = 92 + (i < 3 ? i : i - 3) * 9
+                const off = (i == 1 || i == 4) && ctx
+                t.print(o[i], x, y, i == sel ? 5 : (off ? 13 : 1), image.font5)
+                if (i == sel) t.print(">", x - 7, y, 5, image.font5)
+            }
+        } else if (phase == 2) {
+            const n = nMoves(pLv[0])
+            for (let i = 0; i < n; i++) {
+                const mv = SP[pSp[0] * 8 + 5 + i]
+                const y = 92 + i * 9
+                t.print((i == sel ? ">" : " ") + MV_NAME[mv], 5, y, i == sel ? 5 : 1, image.font5)
+                t.print(EL_NAME[MV[mv * 4]] + " " + (MV[mv * 4 + 1] > 0 ? "" + MV[mv * 4 + 1] : "-"), 100, y, 12, image.font5)
+            }
+        } else {
+            for (let i = 0; i < pSp.length; i++) {
+                const y = 91 + i * 7
+                t.print((i == sel ? ">" : " ") + SP_NAME[pSp[i]] + " L" + pLv[i], 5, y, i == 0 ? 13 : (pHp[i] <= 0 ? 2 : (i == sel ? 5 : 1)), image.font5)
+                bar(t, 110, y + 1, 44, pHp[i], maxHp(pSp[i], pLv[i]))
+            }
+        }
+    }
+
+    function drawWorld(t: Image) {
+        const wx = (fx + (px - fx) * mvT) * 16
+        const wy = (fy + (py - fy) * mvT) * 16
+        const cx = Math.max(0, Math.min(MW * 16 - 160, Math.floor(wx) - 72))
+        const cy = Math.max(0, Math.min(MH * 16 - 120, Math.floor(wy) - 52))
+        const m = cur
+        const tx0 = cx >> 4
+        const ty0 = cy >> 4
+        for (let ty = ty0; ty <= ty0 + 8 && ty < MH; ty++)
+            for (let tx = tx0; tx <= tx0 + 10 && tx < MW; tx++)
+                t.drawImage(TILE[m[ty * MW + tx]], tx * 16 - cx, ty * 16 - cy)
+        for (let i = 0; i < 8; i++) {
+            if (NPC[i * 5] != map || !npcVisible(i)) continue
+            const sx = NPC[i * 5 + 1] * 16 - cx
+            const sy = NPC[i * 5 + 2] * 16 - cy
+            const s = NPC[i * 5 + 3]
+            if (s >= 5) drawBeast(t, SPR[s == 5 ? 12 : s + 10], sx + 8, sy + 16 + Math.floor(Math.sin(animT * 2) * 2), 1)
+            else t.drawTransparentImage(NPCS[s], sx, sy)
+        }
+        // Wren, with the lantern's swing
+        const step = mvT < 1 && mvT > 0.5 ? 1 : 0
+        const im = face == 2 ? (step ? heroL5 : heroL4) : HERO[face == 0 ? 0 : (face == 1 ? 1 : 2 + step)]
+        t.drawTransparentImage(im, Math.floor(wx) - cx, Math.floor(wy) - cy - 2 - (face < 2 ? step : 0))
+        if (map > 0) t.drawTransparentImage(vig, 0, 0)
+        if (banner > 0) {
+            const n = MNAME[map]
+            panel(t, 80 - n.length * 3 - 6, 6, n.length * 6 + 12, 13)
+            t.print(n, 80 - n.length * 3, 10, 5, image.font5)
+        }
+    }
+
+    function drawParty(t: Image) {
+        t.fill(15)
+        panel(t, 0, 0, 160, 120)
+        t.print("BEASTS", 6, 5, 5, image.font5)
+        for (let i = 0; i < pSp.length; i++) {
+            const y = 15 + i * 16
+            if (i == partySel) t.fillRect(3, y - 2, 74, 15, 11)
+            t.print(SP_NAME[pSp[i]], 6, y, pHp[i] > 0 ? 1 : 2, image.font5)
+            t.print("L" + pLv[i], 62, y, 5, image.font5)
+            bar(t, 6, y + 8, 68, pHp[i], maxHp(pSp[i], pLv[i]))
+        }
+        const s = pSp[partySel]
+        const lv = pLv[partySel]
+        drawBeast(t, SPR[s], 120, 46, big(s))
+        t.print(EL_NAME[SP[s * 8]] + " XP " + pXp[partySel] + "/" + need(lv), 86, 52, 6, image.font5)
+        for (let k = 0; k < nMoves(lv); k++) t.print(MV_NAME[SP[s * 8 + 5 + k]], 86, 62 + k * 8, 1, image.font5)
+        t.drawLine(4, 104, 155, 104, 13)
+        t.print("LANTERNS " + lanterns + "  TONICS " + tonics, 6, 107, 5, image.font5)
+        t.print("BOUND " + countDex() + "/18", 6, 113, 6, image.font5)
+    }
+
+    function drawChoice(t: Image) {
+        drawWorld(t)
+        panel(t, 10, 50, 140, 20 + chO.length * 10)
+        t.print(chQ, 80 - chQ.length * 3, 55, 5, image.font5)
+        for (let i = 0; i < chO.length; i++) {
+            const y = 66 + i * 10
+            if (i == chSel) t.fillRect(14, y - 2, 132, 9, 11)
+            t.print(chO[i], 22, y, i == chSel ? 5 : 1, image.font5)
+        }
+    }
+
+    // ================= loop =================
+    function update() {
+        const now = control.millis()
+        const dt = Math.min(0.05, (now - last) / 1000)
+        last = now
+        animT += dt
+        if (banner > 0) banner -= dt
+        if (OS.talking() || OS.storyPending()) return
+        if (mode == 0) updateWalk(dt)
     }
 
     function render(t: Image) {
-        const sx = shake > 0 ? randint(-2, 2) : 0
-        const cx = Math.floor(camX) + sx
-        const cy = Math.floor(camY)
-        const tx0 = Math.max(0, cx >> 3)
-        const ty0 = Math.max(0, cy >> 3)
-        for (let ty = ty0; ty <= ty0 + 15 && ty < MH; ty++)
-            for (let tx = tx0; tx <= tx0 + 20 && tx < MW; tx++)
-                t.drawImage(tileImgs[vis[ty * MW + tx]], tx * TS - cx, ty * TS - cy)
+        const dt = 1 / 30
+        if (mode == 1) drawBattle(t, dt)
+        else if (mode == 2) drawParty(t)
+        else if (mode == 3) drawChoice(t)
+        else {
+            drawWorld(t)
+        }
+    }
 
-        // garage marker (pink, pulsing)
-        const gx = goalX - cx
-        const gy = goalY - cy
-        const pulse = Math.floor(control.millis() / 200) % 2
-        t.drawRect(gx - 7 - pulse, gy - 7 - pulse, 14 + pulse * 2, 14 + pulse * 2, 13)
-        t.drawRect(gx - 5, gy - 5, 10, 10, 1)
+    function onKey(k: number) {
+        if (OS.talking() || OS.storyPending()) return
+        if (mode == 1) { battleKey(k); return }
+        if (mode == 0) {
+            if (mvT < 1) return
+            if (k == 0) interact()
+            else if (k == 1 && pSp.length > 0) { mode = 2; partySel = 0 }
+            return
+        }
+        if (mode == 2) {
+            if (k == 2) partySel = (partySel + pSp.length - 1) % pSp.length
+            else if (k == 3) partySel = (partySel + 1) % pSp.length
+            else if (k == 0 && partySel > 0) { swapTo(partySel); partySel = 0; OS.blip(900, 30) }
+            else if (k == 1) mode = 0
+            return
+        }
+        if (mode == 3) {
+            if (k == 2) chSel = (chSel + chO.length - 1) % chO.length
+            else if (k == 3) chSel = (chSel + 1) % chO.length
+            else if (k == 0) { music.baDing.play(); chosen(chId, chSel) }
+            return
+        }
+    }
 
-        // pickups (bobbing)
-        const bob = Math.floor(control.millis() / 250) % 2
-        for (const k of picks) {
-            if (k.respawn > 0) continue
-            const x = Math.floor(k.x) - cx
-            const y = Math.floor(k.y) - cy
-            if (x < -8 || y < -8 || x > 168 || y > 128) continue
-            const im = pickImgs[k.kind]
-            if (k.kind != 0) t.fillRect(x - 4, y + 3, 8, 1, 15)
-            t.drawTransparentImage(im, x - (im.width >> 1), y - (im.height >> 1) - (k.kind != 0 ? bob : 0))
-        }
-
-        for (const p of peds) {
-            const x = Math.floor(p.x) - cx - 3
-            const y = Math.floor(p.y) - cy - 3
-            if (x < -8 || y < -8 || x > 160 || y > 120) continue
-            if (!p.alive) t.drawTransparentImage(deadImg, x, y + 1)
-            else t.drawTransparentImage(pedImgs[p.col * 2 + (Math.floor(p.anim * 5) % 2)], x, y)
-        }
-        for (const c of cars) {
-            const x = Math.floor(c.x) - cx - 6
-            const y = Math.floor(c.y) - cy - 6
-            if (x < -12 || y < -12 || x > 160 || y > 120) continue
-            if (c.dead) {
-                t.drawTransparentImage(wreckImg, x, y)
-                if (Math.random() < 0.3) t.setPixel(x + randint(3, 8), y + randint(0, 4), 11)
-                continue
+    function buildVignette() {
+        vig = image.create(160, 120)
+        for (let y = 0; y < 120; y++)
+            for (let x = 0; x < 160; x++) {
+                // ordered dither: the further out, the more black
+                if ((x - 80) * (x - 80) * 3 + (y - 60) * (y - 60) * 5 > 10600 + ((x & 1) * 2 + (y & 1) * 3 + ((x >> 1) & 1)) * 1600) vig.setPixel(x, y, 15)
             }
-            let k = Math.round(c.ang / (Math.PI / 8)) % 16
-            if (k < 0) k += 16
-            t.drawTransparentImage(shadowImgs[k], x + 1, y + 2)
-            t.drawTransparentImage(carImgs[c.col * 16 + k], x, y)
-            if (c.driver == 3 && heat >= 1) {
-                const f = Math.floor(control.millis() / 120) % 2
-                t.setPixel(x + 5, y + 6, f == 0 ? 2 : 6)
-                t.setPixel(x + 6, y + 5, f == 0 ? 6 : 2)
-            }
-            if (c == car && pulse) {                    // your car is always marked
-                t.fillRect(x + 4, y - 4, 5, 1, 4)
-                t.fillRect(x + 5, y - 3, 3, 1, 4)
-                t.setPixel(x + 6, y - 2, 4)
-            }
-            if (palPhase == 2 && (c.driver == 1 || c == car)) {        // headlights at night
-                const hx = x + 6 + Math.round(Math.cos(c.ang) * 9)
-                const hy = y + 6 + Math.round(Math.sin(c.ang) * 9)
-                t.fillCircle(hx, hy, 2, 4)
-            }
-        }
-        for (const p of parts) if (p.life > 0) t.setPixel(Math.floor(p.x) - cx, Math.floor(p.y) - cy, p.c)
-        if (!car && state == 0) {
-            const x = Math.floor(px) - cx
-            const y = Math.floor(py) - cy
-            t.fillRect(x - 3, y + 3, 6, 1, 15)
-            if (!(hurtT > 0 && Math.floor(hurtT * 30) % 2 == 0)) t.drawTransparentImage(pedImgs[12 + (Math.floor(walkT * 6) % 2)], x - 3, y - 3)
-            // the gun you hold is drawn in your hand (none for fists)
-            if (weapon > 0) {
-                const len = weapon == 3 ? 6 : (weapon == 2 ? 5 : 4)
-                const gc = weapon == 3 ? 14 : 15
-                t.drawLine(x + Math.round(fx * 2), y + Math.round(fy * 2), x + Math.round(fx * len), y + Math.round(fy * len), gc)
-                if (weapon == 2) t.setPixel(x + Math.round(fx * 3 - fy), y + Math.round(fy * 3 + fx), 15)
-            } else t.fillRect(x + Math.round(fx * 3), y + Math.round(fy * 3), 2, 2, 13)
-            // player marker so you never lose yourself in a crowd
-            if (pulse) { t.setPixel(x, y - 6, 4); t.fillRect(x - 1, y - 8, 3, 1, 4) }
-        }
-        if (tracerT > 0) {
-            for (let k = 0; k < trN; k++)
-                t.drawLine(Math.floor(trX) - cx, Math.floor(trY) - cy, Math.floor(trXs[k]) - cx, Math.floor(trYs[k]) - cy, 4)
-        }
-        // arrow to the garage when it is off screen
-        if (gx < 0 || gy < 0 || gx > 160 || gy > 120) {
-            const a = Math.atan2(gy - 60, gx - 80)
-            const ax = 80 + Math.cos(a) * 60
-            const ay = 60 + Math.sin(a) * 42
-            const ux = Math.cos(a)
-            const uy = Math.sin(a)
-            t.drawLine(ax, ay, ax - ux * 7 - uy * 4, ay - uy * 7 + ux * 4, 13)
-            t.drawLine(ax, ay, ax - ux * 7 + uy * 4, ay - uy * 7 - ux * 4, 13)
-            t.drawLine(ax - ux * 7 - uy * 4, ay - uy * 7 + ux * 4, ax - ux * 7 + uy * 4, ay - uy * 7 - ux * 4, 13)
-        }
-        drawHud(t)
-        if (msgT > 0) OS.shadow(t, msg, 80 - msg.length * 3, 52, 5, 15, image.font5)
-        else if (!car && state == 0) {
-            for (const c of cars) if (!c.dead && dist2(c.x, c.y, px, py) < 196) { OS.shadow(t, "TAP B: TAKE CAR", 35, 52, 4, 15, image.font5); break }
-        }
-        if (state != 0) {
-            t.fillRect(0, 46, 160, 28, 15)
-            OS.center(t, state == 1 ? "WASTED" : "BUSTED", 50, state == 1 ? 2 : 6, image.font8)
-            OS.center(t, state == 1 ? "HOSPITAL FEE 15%" : "GUNS TAKEN, BRIBE 30%", 62, 1, image.font5)
-        }
     }
 
     export function start() {
         OS.palette(PAL)
-        OS.noCombo()
         scene.setBackgroundColor(15)
-        buildArt()
+        buildSprites()
+        heroL4 = HERO[2].clone(); heroL4.flipX()
+        heroL5 = HERO[3].clone(); heroL5.flipX()
+        buildVignette()
         const st = OS.loadState()
-        seed = st ? st[0] : randint(1, 99999)
-        buildCity()
-        placePickups()
-        if (st && st.length >= 11) {
-            money = st[1]; hp = st[2]; armor = st[3]; owned = st[4]
-            ammo = [0, st[5], st[6], st[7]]
-            deliveries = st[8]; gameMin = st[9]; weapon = st[10]
+        if (st && st.length >= 9) {
+            map = st[0]; px = st[1]; py = st[2]; flags = st[3]; lanterns = st[4]; tonics = st[5]; dex = st[6]; homeMap = st[7]
+            for (let i = 0; i < st[8]; i++) { pSp.push(st[9 + i * 4]); pLv.push(st[10 + i * 4]); pHp.push(st[11 + i * 4]); pXp.push(st[12 + i * 4]) }
+            enterMap(map, px, py)
+        } else {
+            enterMap(0, 5, 5)
+            say(["1:WREN, WAKE UP. THE CHAPEL BELL RANG THREE TIMES IN THE NIGHT.",
+                "1:THE HOLLOW KING HAS WOKEN. HIS SHADOW IS TURNING EVERY BEAST IN THE VALE INTO A HOLLOWED MONSTER.",
+                "0:THE OLD STORIES ARE TRUE, THEN.",
+                "1:YOUR MOTHER WAS A WARDEN. HER SOUL LANTERN CAN BURN THE DARK OUT OF A BEAST AND BIND IT TO YOU.",
+                "1:I KEPT THREE YOUNG ONES SAFE FROM THE SHADOW. CHOOSE ONE."],
+                function () { choose("CHOOSE YOUR BEAST", ["CINDRAKE  EMBER", "MIREFANG  MIRE", "BRAMBLEHART  ROOT"], 0) })
         }
-        px = saveX + 10
-        py = saveY + 6
-        camX = px - 80
-        camY = py - 64
-        best = OS.hiScore(6)
-        direct = !(settings.exists("gh_st") && settings.readNumber("gh_st") == 1)
-        radarOn = !(settings.exists("gh_rd") && settings.readNumber("gh_rd") == 1)
-        OS.option(function () { return direct ? "STEER: DIRECT" : "STEER: TANK" }, function () {
-            direct = !direct
-            settings.writeNumber("gh_st", direct ? 0 : 1)
-        })
-        OS.option(function () { return radarOn ? "RADAR: ON" : "RADAR: OFF" }, function () {
-            radarOn = !radarOn
-            settings.writeNumber("gh_rd", radarOn ? 0 : 1)
-        })
         OS.onSave(function () {
-            if (heat >= 1) return null
-            OS.saveLabel = "$" + money
-            return stateArr()
+            if (mode != 0 || !has(F_START)) return null
+            OS.saveLabel = MNAME[map]
+            const a = [map, px, py, flags, lanterns, tonics, dex, homeMap, pSp.length]
+            for (let i = 0; i < pSp.length; i++) { a.push(pSp[i]); a.push(pLv[i]); a.push(pHp[i]); a.push(pXp[i]) }
+            return a
         })
-        newGoal()
-        say(st ? "WELCOME BACK" : "STEAL A CAR > PINK GARAGE", 4)
-        for (let i = 0; i < 6; i++) {
-            const c = laneSpot(30, 200)
-            if (c) { c.col = randint(0, 4); cars.push(c) }
-        }
-        cars.push(new Car(spawnX, 23 * TS + 4, 2, 1, 0))     // a parked car by the start
-        updateDayNight()
-        clock = new OS.Clock()
-        controller.B.onEvent(ControllerButtonEvent.Pressed, onB)
+        last = control.millis()
+        controller.A.onEvent(ControllerButtonEvent.Pressed, function () { onKey(0) })
+        controller.B.onEvent(ControllerButtonEvent.Pressed, function () { onKey(1) })
+        controller.up.onEvent(ControllerButtonEvent.Pressed, function () { onKey(2) })
+        controller.down.onEvent(ControllerButtonEvent.Pressed, function () { onKey(3) })
+        controller.left.onEvent(ControllerButtonEvent.Pressed, function () { onKey(4) })
+        controller.right.onEvent(ControllerButtonEvent.Pressed, function () { onKey(5) })
         game.onUpdate(update)
         scene.createRenderable(0, function (t: Image, c: scene.Camera) { render(t) })
     }
 
-    export function icon(): Image {
-        return img`
-a a a a a a a a a a a a a a a a a a a a a a a a
-a a a a a a a a a a a a a a a a a a a a a a a a
-a a a a a a a a a a a a a a a a a 1 1 a a a a a
-a 7 7 7 7 7 a a a a a a a a a a a 1 1 a 1 1 a a
-7 7 7 7 7 7 7 a a a a a a a a a a a a a 1 1 a a
-a a a e a a a a a a a a a a a a a a a a a a a a
-4 4 4 e 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4
-4 4 4 e 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4
-4 4 4 e 4 4 4 4 4 5 5 5 5 5 5 5 4 4 4 4 4 4 4 4
-4 4 4 e 4 4 4 4 5 5 5 5 5 5 5 5 5 4 4 4 4 4 4 4
-4 4 4 e 4 4 4 5 5 5 5 5 5 5 5 5 5 5 4 4 4 4 4 4
-4 4 4 e 4 4 4 5 5 5 5 5 5 5 5 5 5 5 4 4 4 4 4 4
-3 3 3 e 3 3 3 5 5 5 5 5 5 5 5 5 5 5 3 3 3 3 3 3
-3 3 3 e 3 3 3 5 5 5 5 5 5 5 5 5 5 5 3 3 3 3 3 3
-3 3 3 e 3 3 3 5 5 5 5 5 5 5 5 5 5 5 3 3 3 3 3 3
-3 3 3 e 3 3 3 5 5 5 5 5 5 5 5 5 5 5 3 3 3 3 3 3
-3 3 3 e 3 3 3 5 5 5 5 5 5 5 5 5 5 5 3 3 3 3 3 3
-f f f e f f f f f f f 3 3 3 3 3 3 f f f f f f f
-f f f f f f f f f 3 3 3 9 9 9 9 3 3 3 f f f f f
-f f f f f f f f f 2 3 3 3 3 3 3 3 3 5 f f f f f
-f f f f f f f f f 3 3 3 3 3 3 3 3 3 3 f f f f f
-f f f f f f f f f 3 3 3 3 3 3 3 3 3 3 f f f f f
-f f f f f f f f f f f f f f f f f f f f f f f f
-f f f f f f f f f f f f f f f f f f f f f f f f
-        `
-    }
+    export function icon(): Image { return ICON }
 
-    OS.register(6, "CITY HEIST", "Vice-style open world", "CRIME", start, icon,
-        "D-PAD=WALK / DRIVE;CAR=STEERS TO D-PAD;OPPOSITE=REVERSE;A=SHOOT / PUNCH;TAP B=ENTER CAR;B (SLOW)=EXIT CAR;HOLD B=SWAP WEAPON;DRIVE+B=HANDBRAKE;GARAGE=DELIVER CAR;STARS=LOSE THE COPS;CASSETTE=SAVE GAME;MENU=STEER, RADAR")
+    OS.register(12, "GLOOMBOUND", "Dark monster-taming RPG", "RPG", start, icon,
+        "D-PAD=WALK;A=TALK / SHRINE;B=BEASTS;GRASS=HOLLOWED;LOW HP=EASIER TAME;TAME=1 LANTERN;SHRINE=HEAL + SAVE;EMBER>ROOT>MIRE>EMBER;DUSK=HURTS DUSK;LV 7=THIRD MOVE;CHOICES=4 ENDINGS")
 }
 
 // ============================================================
@@ -2324,8 +2882,11 @@ f f f f f f f f f f f f f f f f f f f f f f f f
 //   A shoot (hold to keep firing), aim with the D-pad:
 //   Up = up, Up+side = diagonal, Down = go prone (diagonal down in the air)
 //   Shoot the flying pods for weapons: M machine gun, S spread shot,
-//   L laser (pierces). Every stage has its own time of day.
-//   One hit costs a life. Destroy the fortress core to clear the stage.
+//   L laser (pierces).
+//   Grab the gun you already hold to POWER it up (+). Three hearts per
+//   life; a hit costs a heart and your power-up. Col. Stone briefs you
+//   (and General Krag taunts you) before every stage.
+//   Destroy the fortress core to clear the stage.
 //
 //  Tech: fixed pools for bullets/enemies/explosions (no allocation in
 //  play), enemies sleep until the camera reaches them, one-way bridges
@@ -2364,6 +2925,126 @@ namespace Iron {
         }
     }
 
+    // ---- art generated by art/iron_art.py ----
+    const TILES: Image[] = [
+    img`
+        9 8 9 8 8 8 9 8
+        8 8 9 8 8 8 8 9
+        9 a 9 8 a 9 9 a
+        a a b a a a b a
+        a b a a a a a a
+        a a a a b a a b
+        b a a a a a a a
+        a a a b a a b a
+    `,
+    img`
+        a a a a b a a a
+        a b b a a a b a
+        a a a a a a a a
+        b b a a a b b a
+        a a a b a a a a
+        a a a a a a b a
+        b a a b b a a a
+        a a a a a a a b
+    `,
+    img`
+        b b b b b b b b
+        a 1 a a a 1 a a
+        a b b a b b a b
+        b . . b . . b .
+        b . . b . . b .
+        . . . . . . . .
+        . . . . . . . .
+        . . . . . . . .
+    `,
+    img`
+        c c c c c c c c
+        c 1 d d d d d 1
+        c d c c c c c d
+        c d c 1 c d c d
+        c d c d c c d d
+        c d c c c c c d
+        c 1 d d d d d 1
+        d d d d d d d d
+    `
+    ]
+    const PORT: Image[] = [
+    img`
+        . . . . f f f f f f f f f f f f . . . .
+        . . . f f f f f f f f f f f f f f . . .
+        . . . f f f f f f f f f f f f f f . . .
+        . . f 2 2 2 2 2 2 2 2 2 2 2 2 2 2 f . .
+        . . f 3 3 3 3 3 3 3 3 3 3 3 3 3 2 3 f f
+        . . . f f 6 6 6 6 6 6 6 6 6 6 f f 2 3 3
+        . . . f 6 6 f f f 6 6 6 f f f 6 f 2 2 f
+        . . f 6 6 6 6 6 6 6 6 6 6 6 6 6 a f 2 f
+        . . f 6 6 6 6 1 f 6 6 6 f 1 6 6 a f f 2
+        . . f 6 6 6 6 1 f 6 6 6 f 1 6 6 a f . f
+        . . f a a 6 6 6 6 6 6 6 6 6 6 a a f . .
+        . . . f f 6 6 6 6 6 a 6 6 6 a f f . . .
+        . . . . f a 6 6 6 6 6 6 6 6 a f . . . .
+        . . . . . f a b 6 f f f a a b f . . . .
+        . . . . . . f f a b a a b f f . . . . .
+        . . . . . . f f f f f f f f . . . . . .
+        . . . f f f 6 6 6 6 6 6 6 a f f f . . .
+        . f f 6 6 a a 6 6 6 6 6 6 a a 6 6 f f .
+        f 6 6 6 6 6 a a 6 6 6 6 a a a 6 6 6 6 f
+        6 6 6 6 6 6 a a 6 6 6 6 a a 6 6 6 6 6 a
+    `,
+    img`
+        . . f 9 9 9 9 9 9 9 9 9 9 9 9 9 9 f . .
+        . f 9 9 9 9 9 9 9 9 9 9 9 9 4 4 9 9 f .
+        . f 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 f .
+        . f 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 f . .
+        . f 9 9 9 9 9 9 9 9 9 9 9 9 9 9 f . . .
+        . . f c 6 6 6 6 6 6 6 6 6 6 6 a c f . .
+        . . f c 6 6 c c c 6 6 6 c c c 6 c f . .
+        . . f c 6 6 6 6 6 6 6 6 6 6 6 6 c f . .
+        . . f c 6 6 6 1 f 6 6 6 f 1 6 6 c f . .
+        . . f 6 6 6 6 1 f 6 6 6 f 1 6 6 a f . .
+        . . f a a 6 6 6 6 6 6 6 6 6 6 a a f . .
+        . . . f f 6 6 6 6 6 a 6 6 6 a f f . . .
+        . . . . f a 6 c c c c c c c a f . . . .
+        . . . . . f a a 6 f f f a a f . . . . .
+        . . . . . . f f 6 6 6 a f f . . . . . .
+        . . . . . . f f 9 9 9 9 f f . . . . . .
+        . . . f f f 8 8 9 9 9 9 8 8 f f f . . .
+        . f f 8 8 8 8 8 9 9 9 9 8 8 8 8 8 f f .
+        f 8 8 8 4 2 4 8 9 9 9 9 8 8 8 8 8 8 8 f
+        8 8 8 8 8 8 8 8 9 9 9 9 8 8 8 8 8 8 8 8
+    `,
+    img`
+        . . f d d d d d 2 2 2 2 d d d d d f . .
+        . f d d d d d d d d d d d d d d d d f .
+        . f d d d d d d d d d d d d d d d d f .
+        . . f d d d d d d d d d d d d d d f . .
+        . f c c c c c c c c c c c c c c c c f .
+        . f c c c c c c c c c c c c c c c c f .
+        . . f f 6 6 f f f 6 6 6 3 3 f 6 f f . .
+        . . f 6 6 6 6 6 6 6 6 6 6 3 6 6 a f . .
+        . . f 6 6 6 6 2 2 6 6 6 2 2 6 6 a f . .
+        . . f 6 6 6 6 1 2 6 6 6 2 1 3 6 a f . .
+        . . f a a 6 6 6 6 6 6 6 6 6 3 a a f . .
+        . . . f f 6 6 6 6 6 a 6 6 6 3 3 f . . .
+        . . . . f a 6 6 6 6 6 6 6 6 a 3 f . . .
+        . . . . . f a a 6 3 3 3 a a f f . . . .
+        . . . . . . f f a a a a f f . . . . . .
+        . . f f f . f f f f f f f f . f f f . .
+        . f 4 4 4 f d d d d d d d d f 4 4 4 f .
+        . f 4 4 4 d d d d d d d d d d 4 4 4 f .
+        f d d d d d d d d d d d d d d d d d d f
+        d d d d d d d d d d d d d d d d d d d d
+    `
+    ]
+    const NAMES = ["ACE", "COL. STONE", "GEN. KRAG"]
+    const BRIEF: string[][] = [
+        ["1:ACE, BLOW UP KRAG'S FORTRESS CORE. GRAB A GUN TWICE TO POWER IT UP."],
+        ["2:SO THE DOG SURVIVED. MY NIGHT PATROLS WILL FINISH YOU."],
+        ["1:KRAG IS FALLING BACK. KEEP PUSHING."],
+        ["2:YOU WILL NEVER REACH MY LAST CORE!"]
+    ]
+    const WNAME = "RMSL"
+
     let LW = 0
     let tiles: Buffer = null
     let tileImg: Image[] = []
@@ -2392,6 +3073,7 @@ namespace Iron {
     const bvy: number[] = []
     const bl: number[] = []
     const bk: number[] = []          // 0 normal, 1 laser (pierces)
+    const bd: number[] = []          // damage
     const ex: number[] = []
     const ey: number[] = []
     const evx: number[] = []
@@ -2412,7 +3094,9 @@ namespace Iron {
     let prone = false
     let aimX = 1
     let aimY = 0
-    let weapon = 0              // 0 rifle, 1 machine gun, 2 spread
+    let weapon = 0              // 0 rifle, 1 machine gun, 2 spread, 3 laser
+    let wlv = 0                 // 1 = powered up (same gun picked twice)
+    let hp = 3                  // hits per life
     let fireCd = 0
     let inv = 0
     let dead = false
@@ -2470,48 +3154,7 @@ namespace Iron {
     }
 
     function buildArt() {
-        tileImg = [null,
-            img`
-8 8 9 8 8 8 9 8
-8 9 8 9 8 9 8 9
-a 9 a a 8 a 9 a
-a a a a a a a a
-a b a a a a b a
-a a a a a a a a
-a a a b a a a a
-a a a a a a b a
-`,
-            img`
-a a a a a a a a
-a b a a a a b a
-a a a a b a a a
-a b a a a a a a
-a a a a a a a a
-b a a a a b a b
-a a a a a a a a
-a a b a a a a a
-`,
-            img`
-c c c c c c c c
-1 c 1 c 1 c 1 c
-d c d d d c d d
-d . . d . . d .
-d . . d . . d .
-. . . . . . . .
-. . . . . . . .
-. . . . . . . .
-`,
-            img`
-c c c c c c c c
-c 1 d d d d d d
-c d c c c c c d
-c d c 1 2 c c d
-c d c d d c c d
-c d c c c c c d
-c d d d d d d d
-d d d d d d d d
-`
-        ]
+        tileImg = [null, TILES[0], TILES[1], TILES[2], TILES[3]]
         // far mountains and a closer jungle layer (palms)
         farImg = image.create(160, 50)
         for (let i = 0; i < 160; i++) {
@@ -2617,7 +3260,7 @@ d d d d d d d d d d d d d .
 . 4 4 .
 . 1 . .
 `
-        for (let i = 0; i < NB; i++) { bx.push(0); by.push(0); bvx.push(0); bvy.push(0); bl.push(0); bk.push(0) }
+        for (let i = 0; i < NB; i++) { bx.push(0); by.push(0); bvx.push(0); bvy.push(0); bl.push(0); bk.push(0); bd.push(1) }
         for (let i = 0; i < NEB; i++) { ex.push(0); ey.push(0); evx.push(0); evy.push(0); el.push(0) }
         for (let i = 0; i < NX; i++) { xx.push(0); xy.push(0); xt.push(0); xr.push(0) }
     }
@@ -2678,7 +3321,7 @@ d d d d d d d d d d d d d .
         for (let k = wall; k < LW; k++) for (let yy = 0; yy < LH - 3; yy++) setT(k, yy, T_METAL)
         bossX = wall * TS
         const core = new En(E_CORE, bossX - 4, (LH - 3) * TS - 22)
-        core.hp = 26 + stage * 8
+        core.hp = 18 + stage * 5
         ens.push(core)
         ens.push(new En(E_GUN, bossX - 4, (LH - 3) * TS - 58))
         ens.push(new En(E_GUN, bossX - 4, (LH - 3) * TS - 84))
@@ -2704,7 +3347,8 @@ d d d d d d d d d d d d d .
     function fire(x: number, y: number, dx: number, dy: number, kind: number) {
         for (let i = 0; i < NB; i++) if (bl[i] <= 0) {
             const sp = kind == 1 ? 260 : 190
-            bx[i] = x; by[i] = y; bvx[i] = dx * sp; bvy[i] = dy * sp; bl[i] = 0.9; bk[i] = kind
+            bx[i] = x; by[i] = y; bvx[i] = dx * sp; bvy[i] = dy * sp; bk[i] = kind; bl[i] = 0.9
+            bd[i] = kind + 1 + wlv
             return
         }
     }
@@ -2728,6 +3372,7 @@ d d d d d d d d d d d d d .
     // ---------- player ----------
     function killPlayer() {
         if (dead || inv > 0 || clearT > 0) return
+        if (hp > 1) { hp--; wlv = 0; inv = 1.4; vy = -150; OS.blip(200, 80); return }
         dead = true
         deadT = 0
         vy = -220
@@ -2749,7 +3394,8 @@ d d d d d d d d d d d d d .
         vx = 0
         vy = 0
         inv = 2.2
-        weapon = 0
+        hp = 3
+        wlv = 0
         for (let i = 0; i < NEB; i++) el[i] = 0
     }
 
@@ -2794,25 +3440,28 @@ d d d d d d d d d d d d d .
             if (solidAt(px, ny - 12)) { vy = 0 } else py = ny
         }
         if (!onGround) spin += dt * 14
-        if (py > LH * TS + 10) { inv = 0; killPlayer() }
+        if (py > LH * TS + 10) { inv = 0; hp = 1; killPlayer() }
         // shoot
         fireCd -= dt
         if (controller.A.isPressed() && fireCd <= 0) {
             let count = 0
             for (let i = 0; i < NB; i++) if (bl[i] > 0) count++
-            const maxB = weapon == 1 ? 10 : (weapon == 2 ? 15 : (weapon == 3 ? 5 : 4))
+            const maxB = (weapon == 1 ? 10 : (weapon == 2 ? 15 : (weapon == 3 ? 5 : 4))) + wlv * 6
             if (count < maxB) {
                 const gx = px + aimX * 8
                 const gy = (prone ? py - 3 : py - 9) + aimY * 7
                 if (weapon == 2) {
                     const a = Math.atan2(aimY, aimX)
-                    for (let k = -2; k <= 2; k++) fire(gx, gy, Math.cos(a + k * 0.18), Math.sin(a + k * 0.18), 0)
+                    const n = 2 + wlv
+                    for (let k = -n; k <= n; k++) fire(gx, gy, Math.cos(a + k * 0.16), Math.sin(a + k * 0.16), 0)
                     fireCd = 0.26
                 } else if (weapon == 3) {
                     fire(gx, gy, aimX, aimY, 1)
                     fireCd = 0.22
                 } else {
                     fire(gx, gy, aimX, aimY, 0)
+                    // powered machine gun: a second barrel
+                    if (wlv && weapon == 1) fire(gx - aimY * 3, gy + aimX * 3, aimX, aimY, 0)
                     fireCd = weapon == 1 ? 0.08 : 0.16
                 }
                 muzzleT = 0.05
@@ -2903,18 +3552,18 @@ d d d d d d d d d d d d d .
             } else if (e.kind == E_RIFLE) {
                 e.face = dxp < 0 ? -1 : 1
                 e.cd -= dt
-                if (e.cd <= 0 && Math.abs(dxp) < 150 && !dead) { e.cd = Math.max(0.9, 2.1 - stage * 0.15) + Math.random(); enemyFire(e.x + e.face * 6, e.y - 8, px, py - 8, 80, 0) }
+                if (e.cd <= 0 && Math.abs(dxp) < 150 && !dead) { e.cd = Math.max(1.4, 2.8 - stage * 0.15) + Math.random(); enemyFire(e.x + e.face * 6, e.y - 8, px, py - 8, 64, 0) }
             } else if (e.kind == E_TURRET || e.kind == E_GUN) {
                 // snap aim to 8 directions
                 const a = Math.round(Math.atan2(dyp, dxp) / (Math.PI / 4)) * (Math.PI / 4)
                 e.sub = a
                 e.cd -= dt
                 if (e.cd <= 0 && Math.abs(dxp) < 150 && !dead) {
-                    e.cd = e.kind == E_GUN ? 1.6 : Math.max(0.9, 1.6 - stage * 0.1)
+                    e.cd = e.kind == E_GUN ? 2.2 : Math.max(1.3, 2.2 - stage * 0.1)
                     const ox = e.x + Math.cos(a) * 9
                     const oy = e.y + Math.sin(a) * 9
-                    if (e.kind == E_GUN) { for (let k = -1; k <= 1; k++) enemyFire(ox, oy, px, py - 8, 75, k * 0.25) }
-                    else enemyFire(ox, oy, ox + Math.cos(a), oy + Math.sin(a), 85, 0)
+                    if (e.kind == E_GUN) { for (let k = -1; k <= 1; k++) enemyFire(ox, oy, px, py - 8, 62, k * 0.25) }
+                    else enemyFire(ox, oy, ox + Math.cos(a), oy + Math.sin(a), 70, 0)
                 }
             } else if (e.kind == E_POD) {
                 e.x += 42 * dt
@@ -2929,7 +3578,9 @@ d d d d d d d d d d d d d .
                 const ptop = prone ? py - 5 : py - 13
                 if (Math.abs(e.x - px) < hw + 3 && e.y - hh < py && e.y > ptop) {
                     if (e.kind == E_PICK) {
-                        weapon = e.sub
+                        if (e.sub == weapon) wlv = 1
+                        else { weapon = e.sub; wlv = 0 }
+                        if (e.sub == weapon && wlv) OS.toast("POWER UP!")
                         e.alive = false
                         addScore(500)
                         music.baDing.play()
@@ -2940,20 +3591,20 @@ d d d d d d d d d d d d d .
         // runners keep coming from ahead (and later from behind too)
         spawnT -= dt
         if (spawnT <= 0 && camX < bossX - 200) {
-            spawnT = Math.max(0.8, 2.6 - stage * 0.25) + Math.random()
-            const fromBack = stage > 1 && Math.random() < 0.25
+            spawnT = Math.max(1.4, 3.4 - stage * 0.25) + Math.random()
+            const fromBack = stage > 1 && Math.random() < 0.15
             const sxp = fromBack ? camX - 4 : camX + 164
             const top = groundTop(Math.floor(sxp / TS))
             if (top < LH) {
                 const e = new En(E_RUNNER, sxp, top * TS)
-                e.vx = fromBack ? 52 : -52
+                e.vx = fromBack ? 46 : -46
                 e.awake = true
                 ens.push(e)
             }
         }
         podT -= dt
         if (podT <= 0 && camX < bossX - 220) {
-            podT = 14 + Math.random() * 8
+            podT = 9 + Math.random() * 5
             const pod = new En(E_POD, camX - 8, 0)
             pod.vy = 24 + Math.random() * 20
             pod.awake = true
@@ -2978,13 +3629,13 @@ d d d d d d d d d d d d d .
                 const hh = box % 100
                 const cy = e.kind == E_TURRET || e.kind == E_GUN || e.kind == E_CORE || e.kind == E_POD ? e.y + hh : e.y   // top-anchored kinds
                 if (Math.abs(bx[i] - e.x) < hw && by[i] < cy && by[i] > cy - hh) {
-                    if (bk[i] == 1) {
-                        if (e.flash <= 0) hitEnemy(e, 2)       // laser: pierces, hits each target once per pass
+                    if (bk[i] > 0) {
+                        if (e.flash <= 0) hitEnemy(e, bd[i])   // laser: pierces, hits each target once per pass
                         if (e.kind == E_CORE || e.kind == E_GUN) { bl[i] = 0; break }
                         continue
                     }
                     bl[i] = 0
-                    hitEnemy(e, 1)
+                    hitEnemy(e, bd[i])
                     break
                 }
             }
@@ -3023,9 +3674,9 @@ d d d d d d d d d d d d d .
                 for (let i = 0; i < NEB; i++) el[i] = 0
                 for (let i = 0; i < NB; i++) bl[i] = 0
                 spawnT = 2; podT = 5
-                applyTheme()
                 OS.saveLabel = "STAGE " + stage
                 OS.save(true)
+                brief()
             }
         }
         waveT += dt
@@ -3034,7 +3685,7 @@ d d d d d d d d d d d d d .
     // ---------- drawing ----------
     // sky bands per stage theme: dusk, night, day
     const SKY = hex`0e0305050f0f0e0e07070c0c`
-    function applyTheme() { }
+    function brief() { OS.story(BRIEF[(stage - 1) % 4], NAMES, PORT, [15, 4, 1, 15], null, null) }
 
     function drawWater(t: Image, cx: number) {
         // pits are flooded: animated water where the bottom row is empty
@@ -3046,9 +3697,7 @@ d d d d d d d d d d d d d .
             if (tiles[(LH - 1) * LW + wx] != 0) continue
             const x = tx * TS - ox
             t.fillRect(x, 112, TS, 8, 7)
-            const ph = Math.floor(waveT * 6 + wx * 3) % 8
-            t.setPixel(x + ph, 112, 1)
-            t.setPixel(x + (ph + 4) % 8, 114, 12)
+            t.setPixel(x + Math.floor(waveT * 6 + wx * 3) % 8, 112, 1)
         }
     }
 
@@ -3079,14 +3728,6 @@ d d d d d d d d d d d d d .
             for (let ty = 0; ty < LH; ty++) {
                 const id = tiles[ty * LW + wx]
                 if (id) t.drawTransparentImage(tileImg[id], tx * TS - ox, ty * TS)
-            }
-        }
-        // fortress lights
-        if (bossX - cx < 170) {
-            const bxs = bossX - cx
-            for (let k = 0; k < 5; k++) {
-                const on = Math.floor(waveT * 3 + k) % 3 == 0
-                t.fillRect(bxs + 10 + (k % 2) * 16, 10 + k * 16, 4, 3, on ? 2 : 3)
             }
         }
         // enemies
@@ -3125,7 +3766,7 @@ d d d d d d d d d d d d d .
             } else if (e.kind == E_PICK) {
                 if (Math.floor(e.t * 6) % 2 == 0 || e.vy == 0) {
                     t.drawTransparentImage(capImg, x - 5, y - 9)
-                    t.print(e.sub == 1 ? "M" : (e.sub == 2 ? "S" : "L"), x - 2, y - 8, 1, image.font5)
+                    t.print(WNAME.charAt(e.sub), x - 2, y - 8, 1, image.font5)
                 }
             }
         }
@@ -3161,6 +3802,7 @@ d d d d d d d d d d d d d .
             const y = Math.floor(by[i])
             if (bk[i] == 1) {
                 t.drawLine(x, y, x - Math.round(bvx[i] / 40), y - Math.round(bvy[i] / 40), 7)
+                t.drawLine(x, y - wlv, x - Math.round(bvx[i] / 40), y - wlv - Math.round(bvy[i] / 40), 7)
                 t.drawLine(x, y, x - Math.round(bvx[i] / 80), y - Math.round(bvy[i] / 80), 1)
             } else if (weapon == 2) { t.fillCircle(x, y, 2, 2); t.setPixel(x, y, 1) }
             else { t.fillRect(x - 1, y - 1, 2, 2, 1); t.setPixel(x - 2, y, 4) }
@@ -3178,12 +3820,11 @@ d d d d d d d d d d d d d .
         }
         // HUD: medals = lives, weapon box, stage, score
         for (let i = 0; i < Math.min(lives, 6); i++) t.drawTransparentImage(medal, 3 + i * 6, 2)
-        if (weapon > 0) {
-            t.fillRect(42, 1, 10, 9, 15)
-            t.drawRect(42, 1, 10, 9, 4)
-            t.print(weapon == 1 ? "M" : (weapon == 2 ? "S" : "L"), 45, 3, 4, image.font5)
-        }
-        OS.shadow(t, "STAGE " + stage, 58, 3, 1, 15, image.font5)
+        for (let i = 0; i < hp; i++) t.fillRect(3 + i * 5, 10, 4, 3, i == 0 && hp == 1 ? 2 : 7)
+        t.fillRect(42, 1, wlv ? 16 : 10, 9, 15)
+        t.drawRect(42, 1, wlv ? 16 : 10, 9, wlv ? 5 : 4)
+        t.print(WNAME.charAt(weapon) + (wlv ? "+" : ""), 45, 3, 4, image.font5)
+        OS.shadow(t, "STAGE " + stage, 62, 3, 1, 15, image.font5)
         OS.shadow(t, "" + score, 156 - ("" + score).length * 6, 3, 1, 15, image.font5)
         if (clearT > 0) {
             t.fillRect(26, 34, 108, 14, 15)
@@ -3196,12 +3837,14 @@ d d d d d d d d d d d d d .
     function newGame() {
         const st = OS.loadState()
         stage = st ? st[0] : 1
-        lives = st ? st[1] : 3
+        lives = st ? st[1] : 5
         score = st ? st[2] : 0
         nextLife = 20000
         over = false
         isNew = false
         weapon = 0
+        wlv = 0
+        hp = 3
         dead = false
         best = OS.hiScore(8)
         generate()
@@ -3212,6 +3855,7 @@ d d d d d d d d d d d d d .
         for (let i = 0; i < NEB; i++) el[i] = 0
         spawnT = 2; podT = 4
         clearT = 0
+        brief()
     }
 
     export function start() {
@@ -3260,20 +3904,22 @@ c c c c d d d d c c c c c c c c c c c c c c c c
     }
 
     OS.register(8, "IRON STORM", "Run-and-gun commando", "SHOOTER", start, icon,
-        "LEFT/RT=RUN;B=JUMP;DOWN+B=DROP THROUGH;A=SHOOT (HOLD);UP=AIM UP;UP+SIDE=AIM DIAGONAL;DOWN=GO PRONE;AIR+DOWN=SHOOT DOWN;PODS=WEAPON DROPS;M=MACHINE GUN;S=SPREAD SHOT;L=PIERCING LASER;GOAL=BLAST THE CORE")
+        "LEFT/RT=RUN;B=JUMP;DOWN+B=DROP THROUGH;A=SHOOT (HOLD);UP=AIM UP;UP+SIDE=AIM DIAGONAL;DOWN=GO PRONE;AIR+DOWN=SHOOT DOWN;PODS=WEAPON DROPS;M=MACHINE GUN;S=SPREAD SHOT;L=PIERCING LASER;SAME GUN AGAIN=POWER UP;GOAL=BLAST THE CORE")
 }
-
 // ============================================================
 //  GAME 12: DASH RUSH - high-speed momentum runner, 4 zones
 //   Left/Right run (build speed, use the hills), A jump (hold = higher)
 //   Down while running = roll, Down while still = crouch:
 //   tap A to rev a SPIN DASH, let go of Down to launch.
 //   Jump or roll into robots to smash them; chain smashes in the air
-//   for bigger points. Break item boxes: SHIELD, SPEED SHOES, 10
-//   SPARKS, 1-UP. Getting hit scatters your sparks; no sparks = a life.
+//   for bigger points. Item boxes show their prize: 10 SPARKS, SHIELD,
+//   F speed shoes, I invincibility, 1-UP. Getting hit scatters your
+//   sparks; no sparks = a life. The screen only scrolls forward.
 //   Zones change every stage: GREEN HILLS, SUNSET CANYON (rolling
 //   spike balls), NEON TECH (zappers, moving platforms), ICE CAP
-//   (slippery). Every 3rd stage ends with a boss: bounce on it 6 times.
+//   (slippery). Every 3rd stage ends with a boss that attacks in
+//   telegraphed patterns (bomb runs, dive slams with shockwaves) and
+//   rests after each one: bounce on it 5 times. Faster at 2 hits left.
 //
 //  Tech: the ground is a height-map (one byte per 2 px column) so
 //  slopes, angles and landing are a single lookup; momentum physics
@@ -3312,6 +3958,9 @@ namespace Dash {
     const K_BOX = 11
     const K_BOSS = 12
     const K_BOMB = 13
+    const K_WAVE = 14             // boss shockwave running along the ground
+    const ITEM = "+SFI1"          // box contents: 10 sparks, shield, fast shoes, invincible, 1-up
+    const PSEQ = [1, 2, 2, 1, 2, 1]  // boss attack order: bomb run, dive slam (a combo of 6)
 
     class Thing {
         kind: number
@@ -3331,10 +3980,6 @@ namespace Dash {
     let pR: Image[] = []                // idle, run1, run2, run3, fast (facing right)
     let pL: Image[] = []
     let ballImg: Image[] = []
-    let crawlImg: Image = null
-    let flyImg: Image[] = []
-    let boxImg: Image = null
-    let bossImg: Image = null
 
     // player
     let x = 40
@@ -3354,6 +3999,15 @@ namespace Dash {
     let inv = 0
     let shield = false
     let shoesT = 0
+    let starT = 0
+    let shake = 0
+    // boss brain
+    let bSt = 0                   // 0 hover, 1 bomb run, 2 dive slam, 4 rest (open), 5 exploding
+    let bT = 0
+    let bN = 0
+    let bHit = 0
+    let bTX = 0
+    let bGY = 0
     let chain = 0
     let dead = false
     let deadT = 0
@@ -3406,6 +4060,14 @@ namespace Dash {
         return plats[p] + plats[p + 3] * Math.sin(time * 1.4 + p)
     }
 
+    // item boxes decide their prize when placed, so you can see it
+    function box(bx: number, by: number) {
+        const b = new Thing(K_BOX, bx, by)
+        const r = rnd()
+        b.a = r < 0.35 ? 0 : (r < 0.58 ? 1 : (r < 0.76 ? 2 : (r < 0.92 ? 3 : 4)))
+        things.push(b)
+    }
+
     let gI = 0
     function put(v: number) {
         if (gI < H.length) { H[gI] = v; gI++ }
@@ -3432,23 +4094,25 @@ namespace Dash {
                 if (gI > 80) for (let k = 0; k < 5; k++) things.push(new Thing(K_SPARK, sx + 30 + k * 14, h - 12))
                 if (gI > 120) {
                     const q = rnd()
-                    if (q < 0.3 + stage * 0.03) things.push(new Thing(zone == 1 && rnd() < 0.5 ? K_ROLLER : K_CRAWL, sx + len, h))
-                    else if (q < 0.48) things.push(new Thing(zone == 2 ? K_ZAP : K_SPIKES, sx + len, h))
-                    else if (q < 0.62) things.push(new Thing(K_BOX, sx + len - 20, h))
+                    if (q < 0.42 + stage * 0.03) things.push(new Thing(zone == 1 && rnd() < 0.5 ? K_ROLLER : K_CRAWL, sx + len, h))
+                    else if (q < 0.62) things.push(new Thing(zone == 2 ? K_ZAP : K_SPIKES, sx + len, h))
+                    else if (q < 0.74) box(sx + len - 20, h)
                 }
             } else if (r < 0.42) {                                       // hill or valley
                 const amp = rint(14, 36) * (rnd() < 0.5 ? -1 : 1)
                 for (let k = 0; k < len * 2; k++) put(Math.max(70, Math.min(225, Math.round(h - amp * Math.sin(Math.PI * k / (len * 2))))))
                 if (amp > 0) for (let k = 0; k < 4; k++) things.push(new Thing(K_SPARK, sx + len * 2 - 20 + k * 12, h - amp - 30 - k * 2))
+                if (amp > 0 && rnd() < 0.5) { const f = new Thing(K_FLY, sx + len, h - amp - 34); f.a = f.y; things.push(f) }
                 if (zone == 1 && amp < 0) things.push(new Thing(K_ROLLER, sx + 10, h))
             } else if (r < 0.58) {                                       // slope to a new level
                 const nh = Math.max(80, Math.min(220, h + rint(-50, 50)))
                 for (let k = 0; k < len; k++) put(Math.round(h + (nh - h) * k / len))
+                if (rnd() < 0.45) things.push(new Thing(K_CRAWL, sx + len, nh))
                 h = nh
             } else if (r < 0.74) {                                       // launch ramp over a pit
                 const rise = rint(14, 26)
                 for (let k = 0; k < 30; k++) put(Math.round(h - rise * k / 30))
-                const gap = rint(20, 32) + Math.min(10, stage * 2)
+                const gap = rint(22, 34) + Math.min(16, stage * 3)
                 const lx = gI * 2
                 for (let k = 0; k < gap; k++) put(PIT)
                 for (let k = 0; k < 7; k++) things.push(new Thing(K_SPARK, lx + 10 + k * gap * 2 / 7, h - rise - 26 - Math.round(20 * Math.sin(Math.PI * k / 6))))
@@ -3462,7 +4126,7 @@ namespace Dash {
                 if (py > 30) {
                     plats.push(sx + 40); plats.push(py); plats.push(70); plats.push(zone == 2 ? 30 : 0)
                     for (let k = 0; k < 4; k++) things.push(new Thing(K_SPARK, sx + 50 + k * 14, py - 10))
-                    if (rnd() < 0.5) things.push(new Thing(K_BOX, sx + 100, py))
+                    if (rnd() < 0.5) box(sx + 100, py)
                     else { const f = new Thing(K_FLY, sx + 70, py - 26); f.a = py - 26; things.push(f) }
                 }
             } else {                                                     // dash pad down a slope
@@ -3483,109 +4147,248 @@ namespace Dash {
         boss = null
         if (bossOn) {
             arenaL = goalX - 170
-            boss = new Thing(K_BOSS, arenaL + 110, h - 50)
-            boss.a = 6
-            boss.vx = 50
+            boss = new Thing(K_BOSS, arenaL + 110, h - 56)
+            boss.a = 5
+            bGY = h
+            bSt = 0; bT = 0; bN = 0; bHit = 0
             things.push(boss)
         }
     }
 
     // ---------- art ----------
-    const UP = [
-        "......bbbb......",
-        ".....bbbbbbb....",
-        "...8bbbbbbbbb...",
-        "..88bbbbeeebb...",
-        "....bbbbe1ebb...",
-        "....bbbbbbbbbb..",
-        ".....bbbbbdd....",
-        "....2222222.....",
-        "..2.bbbdddbb....",
-        ".2..bbbdddb.b...",
-        "....b.bbbbb....."]
+    // player frames: idle, run1, run2, run3, fast (facing right)
+    const PRF: Image[] = [
+    img`
+        . . . . . . b b b b . . . . . .
+        . . . . . b b b b b b b . . . .
+        . . . 8 b b b b b b b b b . . .
+        . . 8 8 b b b b e e e b b . . .
+        . . . . b b b b e 1 e b b . . .
+        . . . . b b b b b b b b b b . .
+        . . . . . b b b b b d d . . . .
+        . . . . 2 2 2 2 2 2 2 . . . . .
+        . . 2 . b b b d d d b b . . . .
+        . 2 . . b b b d d d b . b . . .
+        . . . . b . b b b b b . . . . .
+        . . . . . . b . . b . . . . . .
+        . . . . . b b . . b b . . . . .
+        . . . . . b b . . b b . . . . .
+        . . . . 2 2 2 . . 2 2 2 . . . .
+        . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . b b b b . . . . . .
+        . . . . . b b b b b b b . . . .
+        . . . 8 b b b b b b b b b . . .
+        . . 8 8 b b b b e e e b b . . .
+        . . . . b b b b e 1 e b b . . .
+        . . . . b b b b b b b b b b . .
+        . . . . . b b b b b d d . . . .
+        . . . . 2 2 2 2 2 2 2 . . . . .
+        . . 2 . b b b d d d b b . . . .
+        . 2 . . b b b d d d b . b . . .
+        . . . . b . b b b b b . . . . .
+        . . . . . . b b . b b . . . . .
+        . . . . . b b . . . b b . . . .
+        . . . . b b . . . . . b 2 . . .
+        . . . 2 2 2 . . . . . 2 2 . . .
+        . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . b b b b . . . . . .
+        . . . . . b b b b b b b . . . .
+        . . . 8 b b b b b b b b b . . .
+        . . 8 8 b b b b e e e b b . . .
+        . . . . b b b b e 1 e b b . . .
+        . . . . b b b b b b b b b b . .
+        . . . . . b b b b b d d . . . .
+        . . . . 2 2 2 2 2 2 2 . . . . .
+        . . 2 . b b b d d d b b . . . .
+        . 2 . . b b b d d d b . b . . .
+        . . . . b . b b b b b . . . . .
+        . . . . . . b b b b . . . . . .
+        . . . . . . . b b . . . . . . .
+        . . . . . . b b b . . . . . . .
+        . . . . . . 2 2 2 . . . . . . .
+        . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . b b b b . . . . . .
+        . . . . . b b b b b b b . . . .
+        . . . 8 b b b b b b b b b . . .
+        . . 8 8 b b b b e e e b b . . .
+        . . . . b b b b e 1 e b b . . .
+        . . . . b b b b b b b b b b . .
+        . . . . . b b b b b d d . . . .
+        . . . . 2 2 2 2 2 2 2 . . . . .
+        . . 2 . b b b d d d b b . . . .
+        . 2 . . b b b d d d b . b . . .
+        . . . . b . b b b b b . . . . .
+        . . . . . . b b . b b . . . . .
+        . . . . . . b b . . b b . . . .
+        . . . . . 2 b b . . . b b . . .
+        . . . . . 2 2 . . . 2 2 2 . . .
+        . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . b b b b . . . . . .
+        . . . . . b b b b b b b . . . .
+        . . . 8 b b b b b b b b b . . .
+        . . 8 8 b b b b e e e b b . . .
+        . . . . b b b b e 1 e b b . . .
+        . . . . b b b b b b b b b b . .
+        . . . . . b b b b b d d . . . .
+        . . . . 2 2 2 2 2 2 2 . . . . .
+        . . 2 . b b b d d d b b . . . .
+        . 2 . . b b b d d d b . b . . .
+        . . . . b . b b b b b . . . . .
+        . . . . . b b b b b b . . . . .
+        . . . . b . . . . . . b . . . .
+        . . . . 2 . . . . . . 2 . . . .
+        . . . . . 2 2 2 2 2 2 . . . . .
+        . . . . . . . . . . . . . . . .
+    `
+    ]
+    const BALL0 = img`
+        . . . . . b b b b . . . . .
+        . . . b b b b b b b b . . .
+        . . b b b 8 b b b b b b . .
+        . b b b b b b b 8 b b b b .
+        . b b 8 b b b b b b b b b .
+        b b b b b b e e b b b 8 b b
+        b b b b b e 1 1 e b b b b b
+        b b 8 b b e e e b b b b b b
+        b b b b b b b b b b 8 b b b
+        . b b b b b 8 b b b b b b .
+        . b b b b b b b b b b b b .
+        . . b b b b 2 2 2 b b b . .
+        . . . b b b b b b b b . . .
+        . . . . . b b b b . . . . .
+    `
+    const CRAWL = img`
+        . . . . c c c c c c . . . .
+        . . c c c c 1 c c c c c . .
+        . c c 1 c c c c c 1 c c c .
+        c c c c c c c c 2 2 c c 1 c
+        c c c c c c c c c c c c c c
+        . e e e e e e e e e e e e .
+        . . e e . . e e . . e e . .
+        . . f f . . f f . . f f . .
+    `
+    const BOXI = img`
+        e e e e e e e e e e e e
+        e 1 f f f f f f f f 1 e
+        e f f f f f f f f f f e
+        e f f f f f f f f f f e
+        e f f f f f f f f f f e
+        e f f f f f f f f f f e
+        e f f f f f f f f f f e
+        e 1 f f f f f f f f 1 e
+        e e e e e e e e e e e e
+        . e e . . . . . . e e .
+        . e e . . . . . . e e .
+    `
+    const SPRING = img`
+        1 1 1 1 1 1 1 1 1 1
+        2 2 2 2 2 2 2 2 2 2
+        2 2 2 2 2 2 2 2 2 2
+        . . e e e e e e . .
+        . . e . e e . e . .
+        . . e e e e e e . .
+    `
+    const PAD = img`
+        . . 4 . . . . 4 . . . .
+        . . . 4 . . . . 4 . . .
+        . . . . 4 . . . . 4 . .
+        . . . 4 . . . . 4 . . .
+        e e e e e e e e e e e e
+        e e e e e e e e e e e e
+    `
+    const SPIKE = img`
+        . . 1 . . . 1 . . . 1 . . . 1 .
+        . . e . . . e . . . e . . . e .
+        . e e . . e e e . e e e . e e .
+        . e e e . e e e . e e e . e e e
+        e e e e e e e e e e e e e e e e
+        e e e e e e e e e e e e e e e e
+        e e e e e e e e e e e e e e e e
+    `
+    const FLY: Image[] = [img`
+        . . 1 1 . . . . 1 1 . .
+        . 1 1 1 1 . . 1 1 1 1 .
+        . . . c c c c c c . . .
+        . . c 4 c 4 c 4 c c . .
+        . c c 4 c 4 c 4 c 2 2 .
+        . . c c c c c c c c . .
+        . . . c . c c . c . . .
+        . . . . . . e . . . . .
+    `, img`
+        . . . . . . . . . . . .
+        1 1 1 1 . . . . 1 1 1 1
+        . 1 1 c c c c c c 1 1 .
+        . . c 4 c 4 c 4 c c . .
+        . c c 4 c 4 c 4 c 2 2 .
+        . . c c c c c c c c . .
+        . . . c . c c . c . . .
+        . . . . . . e . . . . .
+    `]
+    const BOSSI = img`
+        . . . . . . . . . . . . f f f f f f . . . . . . . . . . . .
+        . . . . . . . . . . f f 5 5 5 5 5 5 f f . . . . . . . . . .
+        . . . . . . . . . f 5 5 5 5 5 5 5 5 5 5 f . . . . . . . . .
+        . . . . . . . . f 5 5 1 1 1 1 5 5 5 5 5 5 f . . . . . . . .
+        . . . . . . . . f 5 5 1 1 1 1 5 5 5 5 5 5 f . . . . . . . .
+        . . . . . . . f 5 5 5 1 1 1 1 5 5 5 5 5 5 5 f . . . . . . .
+        . . . . . . . f 5 5 5 1 1 1 f f f f f 5 5 5 f . . . . . . .
+        . . . . . . . f 5 5 5 5 5 d f f f f f 5 5 5 f . . . . . . .
+        . . . . . . . f 5 5 5 5 5 d f f d f f 5 5 5 f . . . . . . .
+        . . . . . . f f f 1 e e e e e e e e e e e f f f . . . . . .
+        . . . . f f 1 e e e e e e e e e e e e e e e e e f f . . . .
+        . . . f 1 e e e e e e e e e e e e e e e e e e e e e f . . .
+        . . f 1 e e e e e e e e e e e e e e e e e e e e e e e f . .
+        . f 1 e c c 3 3 c c c c c c c c c c c c c c 3 3 c c e c f .
+        . f e e c c 3 3 c c c c c c c c c c c c c c 3 3 c c e c e f
+        f e e c e e e e e e e e e e e e e e e e e e e e e e c f e f
+        f e f f c c e e e e e e e 4 4 4 4 e e e e e e e c c f f e f
+        f e f . f f c c c e e e e 4 4 4 4 e e e e c c c f f . . f e
+        e e f . . f f f f c c c c c c c c c c c c f f f f f . . f e
+        e f . . . f f f . f f f f f f f f f f f f . . f f f . . f e
+        f f . . . f 4 f . . . . . . . . . . . . . . . f 4 f . . f f
+        . . . . . f 3 f . . . . . . . . . . . . . . . f 3 f . . . .
+    `
+    const BOSSA = img`
+        . . . . . . . . . . . . f f f f f f . . . . . . . . . . . .
+        . . . . . . . . . . f f 5 5 5 5 5 5 f f . . . . . . . . . .
+        . . . . . . . . . f 5 5 5 5 5 5 5 5 5 5 f . . . . . . . . .
+        . . . . . . . . f 5 5 1 1 1 1 5 5 5 5 5 5 f . . . . . . . .
+        . . . . . . . . f 5 5 1 1 1 1 5 5 5 5 5 5 f . . . . . . . .
+        . . . . . . . f 5 5 5 1 1 1 1 5 5 5 5 5 5 5 f . . . . . . .
+        . . . . . . . f 5 5 5 1 1 1 2 2 2 2 2 5 5 5 f . . . . . . .
+        . . . . . . . f 5 5 5 5 5 d 2 2 2 2 2 5 5 5 f . . . . . . .
+        . . . . . . . f 5 5 5 5 5 d f f d f f 5 5 5 f . . . . . . .
+        . . . . . . f f f 1 e e e e e e e e e e e f f f . . . . . .
+        . . . . f f 1 e e e e e e e e e e e e e e e e e f f . . . .
+        . . . f 1 e e e e e e e e e e e e e e e e e e e e e f . . .
+        . . f 1 e e e e e e e e e e e e e e e e e e e e e e e f . .
+        . f 1 e c c 3 3 c c c c c c c c c c c c c c 3 3 c c e c f .
+        . f e e c c 3 3 c c c c c c c c c c c c c c 3 3 c c e c e f
+        f e e c e e e e e e e e e e e e e e e e e e e e e e c f e f
+        f e f f c c e e e e e e e 2 2 2 2 e e e e e e e c c f f e f
+        f e f . f f c c c e e e e 2 2 2 2 e e e e c c c f f . . f e
+        e e f . . f f f f c c c c c c c c c c c c f f f f f . . f e
+        e f . . . f f f . f f f f f f f f f f f f . . f f f . . f e
+        f f . . . f 4 f . . . . . . . . . . . . . . . f 4 f . . f f
+        . . . . . f 3 f . . . . . . . . . . . . . . . f 3 f . . . .
+    `
 
     function buildArt() {
-        pR = [
-            OS.pic(UP.concat(["......b..b......", ".....bb..bb.....", ".....bb..bb.....", "....222..222....", "................"])),
-            OS.pic(UP.concat(["......bb.bb.....", ".....bb...bb....", "....bb.....b2...", "...222.....22...", "................"])),
-            OS.pic(UP.concat(["......bbbb......", ".......bb.......", "......bbb.......", "......222.......", "................"])),
-            OS.pic(UP.concat(["......bb.bb.....", "......bb..bb....", ".....2bb...bb...", ".....22...222...", "................"])),
-            OS.pic(UP.concat([".....bbbbbb.....", "....b......b....", "....2......2....", ".....222222.....", "................"]))
-        ]
+        pR = PRF
         pL = []
         for (const im of pR) pL.push(OS.flipped(im))
-        const b0 = OS.pic([
-            ".....bbbb.....",
-            "...bbbbbbbb...",
-            "..bbb8bbbbbb..",
-            ".bbbbbbb8bbbb.",
-            ".bb8bbbbbbbbb.",
-            "bbbbbbeebbb8bb",
-            "bbbbbe11ebbbbb",
-            "bb8bbeeebbbbbb",
-            "bbbbbbbbbb8bbb",
-            ".bbbbb8bbbbbb.",
-            ".bbbbbbbbbbbb.",
-            "..bbbb222bbb..",
-            "...bbbbbbbb...",
-            ".....bbbb....."])
-        ballImg = [b0]
-        const b1 = b0.clone(); b1.flipX(); ballImg.push(b1)
-        const b2 = b0.clone(); b2.flipX(); b2.flipY(); ballImg.push(b2)
-        const b3 = b0.clone(); b3.flipY(); ballImg.push(b3)
-        crawlImg = OS.pic([
-            "....cccccc....",
-            "..cccc1ccccc..",
-            ".cc1ccccc1ccc.",
-            "cccccccc22cc1c",
-            "cccccccccccccc",
-            ".eeeeeeeeeeee.",
-            "..ee..ee..ee..",
-            "..ff..ff..ff.."])
-        flyImg = [OS.pic([
-            "..11....11..",
-            ".1111..1111.",
-            "...cccccc...",
-            "..c4c4c4cc..",
-            ".cc4c4c4c22.",
-            "..cccccccc..",
-            "...c.cc.c...",
-            "......e....."]), OS.pic([
-            "............",
-            "1111....1111",
-            ".11cccccc11.",
-            "..c4c4c4cc..",
-            ".cc4c4c4c22.",
-            "..cccccccc..",
-            "...c.cc.c...",
-            "......e....."])]
-        boxImg = OS.pic([
-            "eeeeeeeeeeee",
-            "e1ffffffff1e",
-            "effffffffffe",
-            "effffffffffe",
-            "effffffffffe",
-            "effffffffffe",
-            "effffffffffe",
-            "e1ffffffff1e",
-            "eeeeeeeeeeee",
-            ".ee......ee.",
-            ".ee......ee."])
-        bossImg = OS.pic([
-            "........1111111.........",
-            "......11666666611.......",
-            ".....1666655556661......",
-            ".....16665dd5566610.....",
-            "......16666666661.......",
-            "..eeeeeeeeeeeeeeeeeeee..",
-            ".ee2eeeeeeeeeeeeeeee2ee.",
-            "eeeeeee444eeee444eeeeeee",
-            "ecccccccccccccccccccccce",
-            ".ecccccccccccccccccccce.",
-            "..eeeeeeeeeeeeeeeeeeee..",
-            ".....ee..........ee.....",
-            "....eee..........eee....",
-            "....4.4..........4.4...."])
+        ballImg = [BALL0]
+        const b1 = BALL0.clone(); b1.flipX(); ballImg.push(b1)
+        const b2 = BALL0.clone(); b2.flipX(); b2.flipY(); ballImg.push(b2)
+        const b3 = BALL0.clone(); b3.flipY(); ballImg.push(b3)
         buildZoneArt()
     }
 
@@ -3621,7 +4424,7 @@ namespace Dash {
     function pop(s: string, px: number, py: number) { popS = s; popX = px; popY = py; popT = 0.8 }
 
     function hurt(fromX: number) {
-        if (inv > 0 || dead || clearT > 0) return
+        if (inv > 0 || dead || clearT > 0 || starT > 0) return
         if (shield) {
             shield = false
             inv = 1.2
@@ -3671,7 +4474,8 @@ namespace Dash {
         inv = 1.5
         sparks = 0
         for (let i = things.length - 1; i >= 0; i--) if (things[i].kind == K_LOST || things[i].kind == K_BOMB) things.removeAt(i)
-        if (boss && boss.alive) boss.a = 6
+        camX = Math.max(0, checkX - 60)
+        if (boss && boss.alive) { boss.a = Math.max(boss.a, 3); bSt = 0; bT = 0 }
     }
 
     function land() {
@@ -3813,7 +4617,7 @@ namespace Dash {
         for (let i = things.length - 1; i >= 0; i--) {
             const t = things[i]
             if (!t.alive) { things.removeAt(i); continue }
-            if ((t.x < left || t.x > right) && t.kind != K_BOSS) { if (t.kind == K_LOST || t.kind == K_BOMB) things.removeAt(i); continue }
+            if ((t.x < left || t.x > right) && t.kind != K_BOSS) { if (t.kind == K_LOST || t.kind == K_BOMB || t.kind == K_WAVE) things.removeAt(i); continue }
             t.t += dt
             const dx = t.x - x
             const dy = t.y - (y - 6)
@@ -3848,26 +4652,33 @@ namespace Dash {
                 if (Math.abs(dx) < 9 && Math.abs(t.y - 6 - (y - 6)) < 11 && !dead) {
                     if (attacking()) {
                         t.alive = false
-                        const r = randint(0, 9)
-                        if (r < 4) { sparks += 10; pop("+10", t.x, t.y - 16) }
-                        else if (r < 7) { shield = true; pop("SHIELD", t.x, t.y - 16) }
-                        else if (r < 9) { shoesT = 10; pop("SPEED UP", t.x, t.y - 16) }
-                        else { lives++; pop("1-UP", t.x, t.y - 16) }
+                        const r = t.a
+                        if (r == 0) sparks += 10
+                        else if (r == 1) shield = true
+                        else if (r == 2) shoesT = 10
+                        else if (r == 3) { starT = 8; music.powerUp.play() }
+                        else lives++
+                        pop(["+10", "SHIELD", "SPEED UP", "INVINCIBLE!", "1-UP"][r], t.x, t.y - 16)
                         if (!onGround) vy = Math.min(vy, -200)
                         music.baDing.play()
                     } else if (onGround && Math.abs(dx) < 10) { gs = 0; x = t.x - OS.sgn(dx) * 10 }
                 }
             } else if (k == K_CRAWL || k == K_FLY || k == K_ROLLER) {
                 if (k == K_CRAWL || k == K_ROLLER) {
-                    const sp = k == K_ROLLER ? 70 : 25
+                    const sp = (k == K_ROLLER ? 70 : 25) + Math.min(25, stage * 4)
                     if (t.vx == 0) t.vx = -sp
                     t.x += t.vx * dt
                     const s = surf(t.x)
                     if (s == PIT || Math.abs(s - t.y) > 10) { t.vx = -t.vx; t.x += t.vx * dt * 2 } else t.y = s
                     if (k == K_ROLLER) t.a += t.vx * dt * 0.2
-                } else t.y = t.a + Math.sin(t.t * 3) * 10
+                } else {
+                    // flyers swoop at you when you get close
+                    if (Math.abs(dx) < 60) t.a += ((y - 14) - t.a) * dt * 0.9
+                    t.y = t.a + Math.sin(t.t * 3) * 10
+                }
                 if (Math.abs(dx) < 10 && Math.abs(dy) < 11 && !dead) {
-                    if (k == K_ROLLER && !(!onGround && vy > 0)) hurt(t.x)        // spikes: only a stomp from above works
+                    if (starT > 0) smash(t)
+                    else if (k == K_ROLLER && !(!onGround && vy > 0)) hurt(t.x)        // spikes: only a stomp from above works
                     else if (attacking()) smash(t)
                     else hurt(t.x)
                 }
@@ -3882,33 +4693,74 @@ namespace Dash {
                 }
             } else if (k == K_BOSS) {
                 if (camX < arenaL - 6) continue
-                t.x += t.vx * dt
-                if (t.x < arenaL + 20 || t.x > arenaL + 140) t.vx = -t.vx
-                t.y = t.a > 0 ? surf(t.x) - 50 + Math.sin(t.t * 2) * 6 : t.y + 60 * dt
-                if (t.a > 0 && Math.floor(t.t * 10) % 16 == 0 && t.vy <= 0) {
-                    t.vy = 0.3
-                    const b = new Thing(K_BOMB, t.x, t.y + 10)
-                    things.push(b)
-                }
-                if (t.vy > 0) t.vy -= dt
-                if (Math.abs(dx) < 14 && Math.abs(t.y - (y - 6)) < 12 && !dead && t.a > 0) {
-                    if (!onGround && vy > -50 && y < t.y + 4) {
-                        t.a--
-                        vy = -330
-                        chain = 0
-                        score += 500
-                        pop(t.a > 0 ? "HIT!" : "BOOM!", t.x, t.y - 16)
-                        OS.blip(150, 120)
-                        if (t.a <= 0) { music.bigCrash.play(); score += 5000 }
-                    } else hurt(t.x)
-                }
-                if (t.a <= 0 && t.y > surf(t.x)) t.alive = false
+                bossAI(t, dt, dx)
             } else if (k == K_BOMB) {
                 t.vy += 400 * dt
                 t.y += t.vy * dt
                 if (t.y > surf(t.x) - 3) { t.alive = false; continue }
                 if (Math.abs(dx) < 6 && Math.abs(dy) < 8) { t.alive = false; hurt(t.x) }
+            } else if (k == K_WAVE) {
+                t.x += t.vx * dt
+                t.y = surf(t.x)
+                if (t.t > 1.8 || t.x < arenaL - 4 || t.x > arenaL + 156) { t.alive = false; continue }
+                if (Math.abs(dx) < 6 && y > t.y - 9 && !dead) hurt(t.x)
             }
+        }
+    }
+
+    // the boss fights in telegraphed patterns, and rests (open to a bounce) after each one
+    function bossAI(t: Thing, dt: number, dx: number) {
+        let bx = t.x
+        let by = t.y
+        const k = t.a <= 2 ? 1.35 : 1                       // faster when it is nearly beaten
+        bT += dt * k
+        if (bHit > 0) bHit -= dt
+        let ty = bGY - 56
+        let go = 0                                           // where it wants to be (0 = stay)
+        if (bSt == 0) {                               // hover to the middle, then pick the next move
+            go = arenaL + 80
+            if (bT > 1.1) { bSt = PSEQ[bN % 6]; bN++; bT = 0; bTX = x; t.vx = bx < x ? -1 : 1 }
+        } else if (bSt == 1) {                               // bomb run: sweep across the arena dropping bombs
+            go = t.vx > 0 ? arenaL + 142 : arenaL + 18
+            ty = bGY - 64
+            if (bT > 0.5) { bT = 0; things.push(new Thing(K_BOMB, bx, by + 12)) }
+            if (Math.abs(go - bx) < 6) { bSt = 4; bT = 0 }
+        } else if (bSt == 2) {                               // dive slam: track you, flash, drop, shockwaves
+            ty = bGY - 84
+            if (bT < 1) { bTX = x; go = x }
+            else if (bT > 1.4) {
+                t.vy = Math.min(320, t.vy + 900 * dt)
+                by += t.vy * dt
+                ty = by
+                if (by >= bGY - 11) {
+                    by = bGY - 11; t.vy = 0; shake = 0.35; music.bigCrash.play()
+                    for (let s = -1; s <= 1; s += 2) { const w = new Thing(K_WAVE, bx + s * 14, bGY); w.vx = s * 95; things.push(w) }
+                    bSt = 4; bT = -0.6                              // dazed on the ground a little longer
+                }
+            }
+        } else {                                             // rest: low and slow, the core glows
+            ty = bGY - 30
+            if (bT > 1.5) { bSt = 0; bT = 0 }
+        }
+        if (go) bx += (go - bx) * dt * 2.4 * k
+        if (bSt != 2 || bT < 1.4) by += (ty + Math.sin(t.t * 3) * 3 - by) * dt * 4
+        t.x = bx
+        t.y = by
+        // contact: bounce on it from above to hit it, touching it any other way hurts
+        if (Math.abs(dx) < 15 && Math.abs(by - (y - 6)) < 13 && !dead && bSt != 5) {
+            if (!onGround && vy > -50 && y < by + 2 && bHit <= 0) {
+                t.a--
+                bHit = 0.8
+                vy = -340
+                chain = 0
+                score += 500
+                shake = 0.2
+                pop(t.a > 0 ? "HIT!" : "BOOM!", bx, by - 18)
+                OS.blip(150, 120)
+                if (t.a <= 0) { t.alive = false; shake = 0.5; music.bigCrash.play(); score += 5000; for (const o of things) if (o.kind == K_BOMB || o.kind == K_WAVE) o.alive = false }
+                else if (bSt != 4) bSt = 0
+                bT = 0
+            } else if (bHit <= 0) hurt(bx)
         }
     }
 
@@ -3933,8 +4785,9 @@ namespace Dash {
         }
         updateThings(dt)
         if (popT > 0) popT -= dt
-        const lead = Math.max(-40, Math.min(40, (onGround ? gs : vx) * 0.25))
-        camX += (x - 80 + lead - camX) * Math.min(1, dt * 6)
+        // the screen only scrolls forward: what you leave behind is gone
+        const lead = Math.max(0, Math.min(40, (onGround ? gs : vx) * 0.25))
+        camX = Math.max(camX, camX + (x - 70 + lead - camX) * Math.min(1, dt * 6))
         camY += (y - 72 - camY) * Math.min(1, dt * 4)
         // boss arena: the camera locks on one screen until the boss is beaten
         if (boss && boss.alive && x > arenaL) {
@@ -3943,6 +4796,9 @@ namespace Dash {
         }
         camX = Math.max(0, Math.min(LW - 160, camX))
         camY = Math.max(0, Math.min(130, camY))
+        if (x < camX + 6 && !dead) { x = camX + 6; if (gs < 0) gs = 0; if (vx < 0) vx = 0 }
+        if (shake > 0) shake -= dt
+        if (starT > 0) starT -= dt
     }
 
     // ---------- drawing ----------
@@ -3963,8 +4819,8 @@ namespace Dash {
     }
 
     function render(t: Image) {
-        const cx = Math.floor(camX)
-        const cy = Math.floor(camY)
+        const cx = Math.floor(camX) + (shake > 0 ? randint(-2, 2) : 0)
+        const cy = Math.floor(camY) + (shake > 0 ? randint(-2, 2) : 0)
         t.fillRect(0, 0, 160, 26, 6)
         t.fillRect(0, 26, 160, 24, 5)
         t.fillRect(0, 50, 160, 70, 5)
@@ -4034,25 +4890,20 @@ namespace Dash {
                 if (k == K_LOST && th.t > 3 && blink) continue
                 if (blink) { t.fillCircle(tx, ty, 2, 3); t.setPixel(tx - 1, ty - 1, 1) } else { t.fillRect(tx - 1, ty - 2, 2, 5, 3); t.setPixel(tx - 1, ty - 1, 1) }
             } else if (k == K_SPRING) {
-                const sq = th.t < 0.2 ? 2 : 0
-                t.fillRect(tx - 5, ty - 6 + sq, 10, 3, 2)
-                t.fillRect(tx - 5, ty - 6 + sq, 10, 1, 1)
-                t.fillRect(tx - 3, ty - 3 + sq, 6, 3 - sq, 14)
+                t.drawTransparentImage(SPRING, tx - 5, ty - (th.t < 0.2 ? 4 : 6))
             } else if (k == K_PAD) {
-                t.fillRect(tx - 6, ty - 2, 12, 2, 14)
-                for (let j = 0; j < 2; j++) { t.drawLine(tx - 4 + j * 5, ty - 5, tx - 2 + j * 5, ty - 3, 4); t.drawLine(tx - 2 + j * 5, ty - 3, tx - 4 + j * 5, ty - 1, 4) }
+                t.drawTransparentImage(PAD, tx - 6, ty - 6)
             } else if (k == K_SPIKES) {
-                for (let j = 0; j < 4; j++) { t.drawLine(tx - 8 + j * 4, ty, tx - 6 + j * 4, ty - 6, 14); t.drawLine(tx - 6 + j * 4, ty - 6, tx - 4 + j * 4, ty, 14); t.setPixel(tx - 6 + j * 4, ty - 6, 1) }
+                t.drawTransparentImage(SPIKE, tx - 8, ty - 6)
             } else if (k == K_ZAP) {
                 t.fillRect(tx - 1, ty - 28, 3, 28, 14)
                 t.fillRect(tx - 2, ty - 30, 5, 3, 14)
                 if (Math.floor(th.t / 1.2) % 2 == 0)
                     for (let j = 0; j < 6; j++) t.setPixel(tx + randint(-3, 3), ty - 4 - j * 4, j % 2 ? 7 : 1)
             } else if (k == K_CRAWL) {
-                const im = th.vx > 0 ? crawlImg : crawlImg
-                t.drawTransparentImage(im, tx - 7, ty - 8)
+                t.drawTransparentImage(CRAWL, tx - 7, ty - 8)
             } else if (k == K_FLY) {
-                t.drawTransparentImage(flyImg[blink], tx - 6, ty - 4)
+                t.drawTransparentImage(FLY[blink], tx - 6, ty - 4)
             } else if (k == K_ROLLER) {
                 t.fillCircle(tx, ty - 6, 5, 14)
                 t.fillCircle(tx - 1, ty - 7, 2, 1)
@@ -4061,8 +4912,9 @@ namespace Dash {
                     t.drawLine(tx + Math.round(Math.cos(a) * 5), ty - 6 + Math.round(Math.sin(a) * 5), tx + Math.round(Math.cos(a) * 8), ty - 6 + Math.round(Math.sin(a) * 8), 12)
                 }
             } else if (k == K_BOX) {
-                t.drawTransparentImage(boxImg, tx - 6, ty - 11)
-                t.fillCircle(tx, ty - 7, 2, blink ? 3 : 1)
+                t.drawTransparentImage(BOXI, tx - 6, ty - 11)
+                if (th.a == 0) t.fillCircle(tx, ty - 7, 2, blink ? 3 : 1)
+                else t.print(ITEM.charAt(th.a), tx - 2, ty - 9, th.a == 3 && blink ? 2 : 3, image.font5)
             } else if (k == K_CHECK) {
                 t.fillRect(tx, ty - 24, 2, 24, 14)
                 t.fillCircle(tx + 1, ty - 26, 3, checkX >= th.x ? 2 : 6)
@@ -4072,10 +4924,16 @@ namespace Dash {
                 t.fillRect(tx + 1 - w, ty - 44, w * 2, 14, boss && boss.alive ? 14 : 3)
                 t.drawRect(tx + 1 - w, ty - 44, w * 2, 14, 1)
             } else if (k == K_BOSS) {
-                if (th.a > 0 || blink) t.drawTransparentImage(bossImg, tx - 12, ty - 8)
-                if (th.a > 0 && camX >= arenaL - 6) {
-                    for (let j = 0; j < 6; j++) t.fillRect(56 + j * 8, 30, 6, 3, j < th.a ? 2 : 14)
+                if (bSt == 2 && bT < 1.4) {                    // where the slam will land
+                    const mx = Math.floor(bTX) - cx
+                    const gy = bGY - cy
+                    t.drawLine(mx - 4, gy - 4, mx + 4, gy + 2, 2); t.drawLine(mx - 4, gy + 2, mx + 4, gy - 4, 2)
                 }
+                if (!(bHit > 0 && blink) || bSt == 5) t.drawTransparentImage(th.a <= 2 || (bSt == 2 && bT > 1) ? BOSSA : BOSSI, tx - 15, ty - 11)
+                if (bSt == 4) t.fillCircle(tx, ty + 6, 3 + blink, 3)              // open: the core glows
+                if (bSt != 5) for (let j = 0; j < 5; j++) t.fillRect(56 + j * 10, 30, 8, 3, j < th.a ? 2 : 14)
+            } else if (k == K_WAVE) {
+                t.fillRect(tx - 4, ty - 4, 8, 4, 4); t.fillRect(tx - 2, ty - 6, 4, 2, 3); t.setPixel(tx, ty - 7, 1)
             } else if (k == K_BOMB) {
                 t.fillCircle(tx, ty, 3, 15)
                 t.setPixel(tx + 1, ty - 4, blink ? 4 : 2)
@@ -4085,20 +4943,21 @@ namespace Dash {
         const zy = Math.floor(y) - cy
         if (!(inv > 0 && blink) && !over) drawZip(t, zx, zy)
         if (shield && !dead) t.drawCircle(zx, zy - 7, 10, blink ? 5 : 1)
+        if (starT > 0 && !dead) for (let j = 0; j < 4; j++) t.setPixel(zx + randint(-10, 10), zy - 7 + randint(-10, 10), [1, 3, 4, 11][j])
         if (onGround && Math.abs(gs) > 300 && !dead) {
             for (let j = 0; j < 3; j++) t.drawLine(zx - face * (10 + j * 6), zy - 4 - j * 3, zx - face * (18 + j * 6), zy - 4 - j * 3, shoesT > 0 ? 3 : 1)
         }
         if (charge > 0) t.fillRect(zx - 8, zy + 2, charge * 2, 2, 4)
         if (popT > 0) OS.shadow(t, popS, Math.floor(popX) - cx - popS.length * 3, Math.floor(popY) - cy - Math.floor((0.8 - popT) * 20), 1, 15, image.font5)
         // HUD
-        OS.shadow(t, "SCORE", 3, 3, 3, 15, image.font5); OS.shadow(t, "" + score, 36, 3, 1, 15, image.font5)
+        OS.shadow(t, "SCORE " + score, 3, 3, 3, 15, image.font5)
         const sec = Math.floor(time)
-        OS.shadow(t, "TIME", 3, 11, 3, 15, image.font5)
-        OS.shadow(t, Math.idiv(sec, 60) + ":" + (sec % 60 < 10 ? "0" : "") + (sec % 60), 36, 11, 1, 15, image.font5)
-        OS.shadow(t, "SPARKS", 3, 19, sparks == 0 && blink ? 2 : 3, 15, image.font5); OS.shadow(t, "" + sparks, 42, 19, 1, 15, image.font5)
+        OS.shadow(t, "TIME " + Math.idiv(sec, 60) + ":" + (sec % 60 < 10 ? "0" : "") + (sec % 60), 3, 11, 3, 15, image.font5)
+        OS.shadow(t, "SPARKS " + sparks, 3, 19, sparks == 0 && blink ? 2 : 3, 15, image.font5)
         t.drawTransparentImage(ballImg[0], 128, 2)
         OS.shadow(t, "x" + Math.max(0, lives), 144, 6, 1, 15, image.font5)
-        if (shoesT > 0) OS.shadow(t, "FAST", 128, 18, blink ? 3 : 4, 15, image.font5)
+        if (shoesT > 0) OS.shadow(t, "F", 128, 18, blink ? 3 : 4, 15, image.font5)
+        if (starT > 0) OS.shadow(t, "I", 136, 18, blink ? 1 : 3, 15, image.font5)
         if (time < 2.5 && clearT <= 0) {
             t.fillRect(30, 40, 100, 26, 15)
             t.drawRect(30, 40, 100, 26, 3)
@@ -4187,25 +5046,29 @@ e e e e e e e e e e e e e e e e e e e e e e e e
     }
 
     OS.register(11, "DASH RUSH", "High-speed runner, 4 zones", "SPEED", start, icon,
-        "LEFT/RT=RUN;A=JUMP (HOLD HIGH);DOWN+RUN=ROLL ATTACK;STILL+DN=CROUCH;CROUCH+A=REV SPIN DASH;RELEASE=LAUNCH DASH;SPIN=SMASH ROBOTS;CHAIN=DOUBLE POINTS;BOXES=SHIELD, SHOES;ROLLERS=STOMP ONLY;BOSS=BOUNCE ON TOP;SPARKS=100 = 1-UP")
+        "LEFT/RT=RUN;A=JUMP (HOLD HIGH);DOWN+RUN=ROLL ATTACK;STILL+DN=CROUCH;CROUCH+A=REV SPIN DASH;RELEASE=LAUNCH DASH;SPIN=SMASH ROBOTS;CHAIN=DOUBLE POINTS;BOX S=SHIELD;BOX F=SPEED SHOES;BOX I=INVINCIBLE;ROLLERS=STOMP ONLY;BOSS=BOUNCE WHEN IT RESTS;X MARK=DIVE SLAM, JUMP THE WAVES;SPARKS=100 = 1-UP")
 }
+
 
 // ============================================================
 //  GAME 8: FIST CLASH - 1-on-1 fighting
 //   Left/Right walk (hold AWAY from the opponent to block)
 //   Up jump, Down crouch, A punch, B kick
 //   Crouch + A low punch, Crouch + B sweep (knockdown), air A/B
-//   KI BLAST      Down, Down-Forward, Forward + A
-//   RISING STRIKE Forward, Down, Down-Forward + A  (anti-air, invincible start)
-//   SUPER (meter full) Down, Down-Forward, Forward + B
-//   Pick 1 of 6 fighters and a stage (or AUTO = each rival's home),
-//   best of 3 rounds, beat 5 rivals to become champion.
+//   KI BLAST      Forward + A
+//   RISING STRIKE Back + A  (anti-air, invincible start)
+//   SUPER         Forward + B when the meter is full
+//   COMBOS        keep tapping A while your hits land: jab, jab, kick,
+//                 ki blast; press B in the chain for a sweep finisher
+//   Pick 1 of 6 fighters; the fights start on a random stage and the
+//   stage changes after every fight. Best of 3 rounds, beat 5 rivals.
 //
 //  Tech: fighters are drawn from ~14 rectangles per pose in two passes
 //  (black outline, then colour), so any palette works and memory stays
 //  tiny; each stage is pre-rendered once into one image; frame data
 //  (startup/active/recovery, hit/hurt boxes) lives in flat tables;
-//  motion inputs are read from a short timestamped direction buffer.
+//  specials are one direction + one button, combos cancel a move that
+//  connected into the next link of a fixed chain.
 // ============================================================
 namespace Fist {
     const FLOOR = 104
@@ -4232,7 +5095,7 @@ namespace Fist {
     const MV_KD = hex`000000000000010000000000000001000100`
     const MV_STUN = hex`dc004001dc00f40140011801900158025802`
     const MV_PUSH = hex`3200500028003c003c0032005a0028005a00`
-    // roster: name, gi, belt, skin, hair, hair style, hp, power %, speed %, ki colour, home stage
+    // roster: name, gi, belt, skin, hair, hair style, hp, power %, speed %, ki colour
     const NAMES = ["KAI", "RAZA", "TORA", "LIN", "BRUNO", "KAGE"]
     const GI = hex`010002000400060008000f00`
     const BELT = hex`0f000f000500050005000200`
@@ -4243,20 +5106,20 @@ namespace Fist {
     const POW = hex`64006e0069005a007d007300`
     const SPD = hex`64005f006900780050006e00`
     const KI = hex`090004000500060002000a00`
-    const HOME = hex`000001000200030001000200`
-    const SNAMES = ["ROOFTOP", "DOJO", "TEMPLE", "HARBOR", "AUTO"]
+    const SNAMES = ["ROOFTOP", "DOJO", "TEMPLE", "HARBOR", "RANDOM"]
+    const CHAIN = [0, 0, 1, 6]          // tap A while hits land: jab, jab, kick, ki blast
 
     class Fighter {
         def: number; x: number; y: number; vx: number; vy: number; face: number
         hp: number; disp: number; state: number; t: number; move: number; hit: boolean; stun: number
         crouch: boolean; back: boolean; cpu: boolean; wins: number; flash: number; projCd: number; walkT: number
-        inDir: number; aiT: number; aiHold: number; meter: number
+        inDir: number; aiT: number; aiHold: number; meter: number; chain: number
         constructor(def: number, cpu: boolean) {
             this.def = def; this.cpu = cpu; this.wins = 0
             this.x = 0; this.y = FLOOR; this.vx = 0; this.vy = 0; this.face = 1
             this.hp = OS.rd(MAXHP, def); this.disp = this.hp; this.state = ST_IDLE; this.t = 0; this.move = -1
             this.hit = false; this.stun = 0; this.crouch = false; this.back = false; this.flash = 0
-            this.projCd = 0; this.walkT = 0; this.inDir = 0; this.aiT = 0; this.aiHold = 0; this.meter = 0
+            this.projCd = 0; this.walkT = 0; this.inDir = 0; this.aiT = 0; this.aiHold = 0; this.meter = 0; this.chain = 0
         }
     }
     class Ball {
@@ -4292,10 +5155,9 @@ namespace Fist {
     let aEdge = false
     let bEdge = false
     let upEdge = false
-    // direction history for motion inputs (numpad notation relative to facing)
-    const hDir: number[] = [5, 5, 5, 5, 5, 5, 5, 5]
-    const hTime: number[] = [0, 0, 0, 0, 0, 0, 0, 0]
-    let lastDir = 5
+    let startStage = 0          // first fight's stage; each new rival brings the next one
+    let combo = 0               // hits in the current combo (yours)
+    let comboT = 0
 
     // ---------- stages (pre-rendered once per match) ----------
     function skyline(c: number, win: number) {
@@ -4338,8 +5200,7 @@ namespace Fist {
             for (let k = 0; k < 3; k++) { const lx = 30 + k * 50; bg.drawLine(lx, 12, lx, 20, 15); bg.fillCircle(lx, 26, 6, 2); bg.fillRect(lx - 6, 25, 13, 1, 4); bg.fillRect(lx - 2, 32, 5, 2, 15) }
             // hanging scroll with brush strokes
             bg.fillRect(70, 30, 20, 46, 1); bg.fillRect(68, 28, 24, 3, 14); bg.fillRect(68, 75, 24, 3, 14)
-            bg.fillRect(78, 36, 3, 10, 15); bg.fillRect(74, 40, 11, 2, 15); bg.fillRect(76, 52, 8, 2, 15)
-            bg.fillRect(79, 54, 2, 12, 15); bg.fillRect(75, 62, 3, 6, 15); bg.fillRect(84, 66, 2, 2, 2)
+            bg.fillRect(78, 36, 3, 30, 15); bg.fillRect(74, 40, 11, 2, 15); bg.fillRect(84, 66, 2, 2, 2)
             bg.fillRect(0, 84, 160, 12, 4)
             bg.fillRect(0, 96, 160, 24, 14)
             for (let y = 99; y < 120; y += 5) bg.drawLine(0, y, 159, y, 4)
@@ -4377,8 +5238,8 @@ namespace Fist {
             bg.fillRect(40, 38, 6, 10, 15); bg.fillRect(52, 40, 4, 8, 15)
             for (let k = 0; k < 5; k++) bg.fillRect(36 + k * 5, 51, 2, 2, 8)
             // crates + crane
-            bg.fillRect(120, 70, 18, 16, 14); bg.drawRect(120, 70, 18, 16, 15); bg.drawLine(120, 70, 137, 85, 15)
-            bg.fillRect(146, 30, 3, 66, 4); bg.fillRect(110, 30, 40, 3, 4); bg.drawLine(114, 33, 114, 60, 15)
+            bg.fillRect(120, 70, 18, 16, 14); bg.drawRect(120, 70, 18, 16, 15)
+            bg.fillRect(146, 30, 3, 66, 4); bg.fillRect(110, 30, 40, 3, 4)
             bg.fillRect(0, 86, 160, 10, 14)
             bg.fillRect(0, 96, 160, 24, 14)
             for (let y = 96; y < 120; y += 4) bg.drawLine(0, y, 159, y, 15)
@@ -4403,7 +5264,7 @@ namespace Fist {
         p1.wins = 0
         p1.meter = 0
         round = 1
-        buildStage(stagePick == 4 ? OS.rd(HOME, p2.def) : stagePick)
+        buildStage((startStage + ladder - 1) % 4)
         resetRound()
     }
     function buildOrder() {
@@ -4414,6 +5275,7 @@ namespace Fist {
         order.push(boss)
     }
     function beginRun() {
+        startStage = randint(0, 3)
         p1 = new Fighter(pick, false)
         buildOrder()
         newMatch()
@@ -4504,7 +5366,12 @@ namespace Fist {
             tgt.flash = 0.1
             tgt.stun = OS.rdf(MV_STUN, m)
             tgt.move = -1
-            if (att == p1) score += scaled * 10
+            if (att == p1) {
+                score += scaled * 10
+                combo = comboT > 0 ? combo + 1 : 1
+                comboT = 1.2
+                if (combo >= 2) score += combo * 50
+            }
             if (OS.rd(MV_KD, m) || tgt.y < FLOOR - 1) { tgt.state = ST_DOWN; tgt.vy = -150; tgt.vx = -tgt.face * push; tgt.stun = 0.9 }
             else { tgt.state = ST_HIT; tgt.vx = -tgt.face * push }
             if (OS.rd(MV_DMG, m) >= 10) shake = 0.15
@@ -4589,24 +5456,6 @@ namespace Fist {
     }
 
     // ---------- input ----------
-    function recordDir(d: number) {
-        if (d == lastDir) return
-        lastDir = d
-        for (let i = 7; i > 0; i--) { hDir[i] = hDir[i - 1]; hTime[i] = hTime[i - 1] }
-        hDir[0] = d
-        hTime[0] = control.millis()
-    }
-    function hasSeq(a: number, b: number, c: number): boolean {
-        const now = control.millis()
-        let want = 2
-        const seq = [a, b, c]
-        for (let i = 0; i < 8 && want >= 0; i++) {
-            if (now - hTime[i] > 500) break
-            if (hDir[i] == seq[want]) want--
-        }
-        return want < 0
-    }
-
     function playerInput() {
         const l = controller.left.isPressed()
         const r = controller.right.isPressed()
@@ -4614,19 +5463,27 @@ namespace Fist {
         const dn = controller.down.isPressed()
         let h = (r ? 1 : 0) - (l ? 1 : 0)
         const fwd = h * p1.face
-        recordDir((dn ? 1 : (u ? 7 : 4)) + (fwd > 0 ? 2 : (fwd < 0 ? 0 : 1)))
         p1.inDir = fwd
         p1.back = fwd < 0
         p1.crouch = dn && p1.state != ST_JUMP && p1.y >= FLOOR - 0.5
         if (rstate != 1) { aEdge = false; bEdge = false; upEdge = false; return }
+        // combo: a move that connected can be cancelled into the next link of the chain
+        if (p1.state == ST_ATTACK && p1.hit && p1.move <= 2 && p1.chain < 3 && (aEdge || bEdge)) {
+            p1.chain++
+            startMove(p1, aEdge ? CHAIN[p1.chain] : 3)
+            if (bEdge) p1.chain = 3
+            aEdge = false; bEdge = false; upEdge = false
+            return
+        }
         if (canAct(p1)) {
             const air = p1.y < FLOOR - 0.5
+            p1.chain = 0
             if (aEdge) {
-                if (!air && hasSeq(6, 2, 3)) startMove(p1, 7)
-                else if (!air && hasSeq(2, 3, 6)) startMove(p1, 6)
+                if (!air && fwd < 0) startMove(p1, 7)                 // Back + A: rising strike
+                else if (!air && fwd > 0) startMove(p1, 6)            // Forward + A: ki blast
                 else startMove(p1, air ? 5 : (p1.crouch ? 2 : 0))
             } else if (bEdge) {
-                if (!air && p1.meter >= 100 && hasSeq(2, 3, 6)) startMove(p1, 8)
+                if (!air && fwd > 0 && p1.meter >= 100) startMove(p1, 8)   // Forward + B, meter full: super
                 else startMove(p1, air ? 4 : (p1.crouch ? 3 : 1))
             }
             else if (upEdge && !air && p1.state == ST_IDLE) {
@@ -4687,6 +5544,7 @@ namespace Fist {
         if (flashT > 0) { flashT -= dt; dt *= 0.25 }               // super flash: the world slows
         if (rstate == 2) dt *= rT > 1.6 ? 0.3 : 1         // slow-motion on the deciding hit
         if (shake > 0) shake -= dt
+        if (comboT > 0) { comboT -= dt; if (comboT <= 0) combo = 0 }
         if (sparkT > 0) sparkT -= dt
         playerInput()
         cpuThink(dt)
@@ -4841,7 +5699,6 @@ namespace Fist {
 
     function render(t: Image) {
         if (rstate == 5) { renderPick(t); return }
-        if (rstate == 6) { renderStagePick(t); return }
         sx = shake > 0 ? randint(-2, 2) : 0
         t.drawImage(bg, sx, 0)
         if (sx != 0) t.fillRect(sx > 0 ? 0 : 158, 0, 2, 120, 15)
@@ -4869,6 +5726,10 @@ namespace Fist {
         }
         bar(t, 4, p1, false)
         bar(t, 90, p2, true)
+        if (combo >= 2 && comboT > 0) {
+            const cs = combo + " HITS!"
+            t.print(cs, 4, 30, Math.floor(comboT * 10) % 2 == 0 ? 5 : 4, image.font8)
+        }
         const ts = "" + Math.ceil(timer)
         t.fillRect(72, 2, 16, 11, 15)
         t.print(ts, 80 - ts.length * 3, 4, timer < 10 ? 2 : 1, image.font5)
@@ -4886,23 +5747,6 @@ namespace Fist {
     }
 
     // ---------- fighter / stage select ----------
-    function portrait(t: Image, d: number, x: number, y: number) {
-        const skin = OS.rd(SKIN, d)
-        const hair = OS.rd(HAIR, d)
-        const st = OS.rd(STYLE, d)
-        t.fillRect(x + 4, y + 4, 14, 14, skin)
-        t.fillRect(x + 2, y + 18, 18, 6, OS.rd(GI, d) == 15 ? 12 : OS.rd(GI, d))
-        if (st == 4) { t.fillRect(x + 4, y + 2, 14, 7, 15); t.fillRect(x + 4, y + 11, 14, 7, 12) }
-        else if (st != 3) {
-            t.fillRect(x + 3, y + 2, 16, 5, hair)
-            if (st == 1) { t.fillRect(x + 4, y, 3, 3, hair); t.fillRect(x + 10, y - 1, 3, 3, hair); t.fillRect(x + 15, y, 3, 3, hair) }
-            if (st == 2) t.fillRect(x + 1, y + 4, 3, 14, hair)
-        }
-        t.fillRect(x + 7, y + 10, 2, 2, st == 4 ? 1 : 15); t.fillRect(x + 13, y + 10, 2, 2, st == 4 ? 1 : 15)
-        if (st != 4) t.fillRect(x + 8, y + 15, 6, 1, 14)
-        if (st != 4 && d != 4) t.fillRect(x + 3, y + 6, 16, 2, OS.rd(BELT, d) == 15 ? 2 : OS.rd(BELT, d))
-    }
-
     function renderPick(t: Image) {
         t.drawImage(bg, 0, 0)
         t.fillRect(0, 0, 160, 12, 15)
@@ -4913,7 +5757,10 @@ namespace Fist {
             const on = i == pick
             t.fillRect(x - 2, y - 2, 28, 30, on ? 5 : 12)
             t.fillRect(x, y, 24, 26, on ? 8 : 15)
-            portrait(t, i, x + 1, y + 2)
+            // a tile in the fighter's colours with their initial
+            t.fillRect(x + 3, y + 3, 18, 20, OS.rd(GI, i) == 15 ? 12 : OS.rd(GI, i))
+            t.fillRect(x + 6, y + 6, 12, 8, OS.rd(SKIN, i))
+            OS.shadow(t, NAMES[i].charAt(0), x + 8, y + 14, 1, 15, image.font8)
         }
         const px = 104
         t.fillRect(px - 4, 14, 58, 60, 15)
@@ -4934,26 +5781,11 @@ namespace Fist {
         t.print("B: BIT-OS", 4, 110, 11, image.font5)
     }
 
-    function renderStagePick(t: Image) {
-        t.drawImage(bg, 0, 0)
-        t.fillRect(0, 0, 160, 12, 15)
-        OS.center(t, "CHOOSE A STAGE", 3, 5, image.font5)
-        t.fillRect(20, 40, 120, 40, 15)
-        t.drawRect(20, 40, 120, 40, 5)
-        OS.center(t, "< " + SNAMES[stagePick] + " >", 48, 1, image.font8)
-        OS.center(t, stagePick == 4 ? "RIVAL'S HOME STAGES" : "EVERY FIGHT HERE", 62, 9, image.font5)
-        if (Math.floor(control.millis() / 400) % 2 == 0) OS.center(t, "A: FIGHT!   B: BACK", 70, 5, image.font5)
-    }
-
     function selKey(dx: number, dy: number) {
         if (rstate == 5) {
             const c = pick % 3
             const r = Math.idiv(pick, 3)
             pick = ((r + dy + 2) % 2) * 3 + (c + dx + 3) % 3
-            OS.blip(880, 20)
-        } else if (rstate == 6 && dx != 0) {
-            stagePick = (stagePick + dx + 5) % 5
-            buildStage(stagePick == 4 ? 0 : stagePick)
             OS.blip(880, 20)
         }
     }
@@ -4976,14 +5808,12 @@ namespace Fist {
         clock = new OS.Clock()
         controller.A.onEvent(ControllerButtonEvent.Pressed, function () {
             if (rstate == 4) newGame()
-            else if (rstate == 5) { rstate = 6; OS.blip(990, 40); buildStage(stagePick == 4 ? 0 : stagePick) }
-            else if (rstate == 6) { music.powerUp.play(); beginRun() }
+            else if (rstate == 5) { music.powerUp.play(); beginRun() }
             else aEdge = true
         })
         controller.B.onEvent(ControllerButtonEvent.Pressed, function () {
             if (rstate == 4) OS.toMenu()
             else if (rstate == 5) OS.toMenu()
-            else if (rstate == 6) { rstate = 5; buildStage(0) }
             else bEdge = true
         })
         controller.left.onEvent(ControllerButtonEvent.Pressed, function () { selKey(-1, 0) })
@@ -5024,7 +5854,7 @@ e e e e e e e e e e e e e e e e e e e e e e e e
     }
 
     OS.register(7, "FIST CLASH", "6 fighters, 4 stages", "FIGHT", start, icon,
-        "LEFT/RT=WALK;AWAY=BLOCK;UP=JUMP;DOWN=CROUCH;A=PUNCH;B=KICK;DOWN+A=LOW PUNCH;DOWN+B=SWEEP;AIR A/B=JUMP ATTACKS;D,DF,F+A=KI BLAST;F,D,DF+A=RISING STRIKE;D,DF,F+B=SUPER (FULL);HITS=FILL SUPER")
+        "LEFT/RT=WALK;AWAY=BLOCK;UP=JUMP;DOWN=CROUCH;A=PUNCH;B=KICK;FWD+A=KI BLAST;BACK+A=RISING STRIKE;FWD+B=SUPER (FULL);TAP A ON HIT=COMBO CHAIN;B IN CHAIN=SWEEP FINISH;DOWN+A=LOW PUNCH;DOWN+B=SWEEP;AIR A/B=JUMP ATTACKS;HITS=FILL SUPER")
 }
 
 // ============================================================

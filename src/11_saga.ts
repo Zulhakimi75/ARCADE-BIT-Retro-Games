@@ -1111,11 +1111,9 @@ namespace Saga {
             flags = F_INTRO | F_SEEN | F_MET
             story([
                 "3:ARIN! LYRA! BRAM! THANK THE STARS YOU CAME.",
-                "3:LAST NIGHT THE SKY TORE OPEN ABOVE THE SEA. THE VOID KING HAS RETURNED.",
-                "0:THE VOID KING? THAT'S A STORY FOR SCARING CHILDREN, ELDER.",
-                "3:A STORY WITH TEETH. HIS SHADOW IS EATING THE LIGHT OF THE CRYSTALS.",
-                "2:THEN WE FIND THEM BEFORE HE DOES. WHERE DO WE BEGIN?",
-                "3:THE EARTH CRYSTAL LIES IN THE CAVE TO THE NORTH-EAST, PAST THE FOREST.",
+                "3:THE VOID KING HAS RETURNED. HE HUNTS THE THREE CRYSTALS.",
+                "2:THEN WE FIND THEM FIRST. WHERE DO WE BEGIN?",
+                "3:THE EARTH CRYSTAL LIES IN THE CAVE TO THE NORTH-EAST.",
                 "0:COME ON, YOU TWO. LET'S GO BE HEROES."
             ], function () { say("FIND THE CAVE (NORTH-EAST)", 3) })
         }
@@ -1163,8 +1161,8 @@ namespace Saga {
             if (!(flags & F_CAPT)) {
                 flags |= F_CAPT
                 story([
-                    "4:AHOY! CAPTAIN REY OF THE SEA-LARK. THE ELDER PAID YOUR PASSAGE.",
-                    "4:I'LL SAIL TO ANY ISLE YOU HOLD A CRYSTAL FOR. THE SEA KNOWS WHO'S WORTHY."
+                    "4:AHOY! CAPTAIN REY. THE ELDER PAID YOUR PASSAGE.",
+                    "4:I'LL SAIL TO ANY ISLE YOU HOLD A CRYSTAL FOR."
                 ], null)
             }
             return
@@ -1190,22 +1188,22 @@ namespace Saga {
     // what the villain says before each guardian
     function bossLines(): string[] {
         if (isle == 0) return [
-            "5:(A VOICE ECHOES) SO THE ELDER SENDS CHILDREN TO DO A KING'S WORK.",
+            "5:(A VOICE ECHOES) THE ELDER SENDS CHILDREN?",
             "5:MY WYRM WILL MAKE A MEAL OF YOU. LEAVE THE CRYSTAL TO ME.",
             "1:THEN LET'S GIVE HIM A SHOW. ARIN, UP FRONT!"]
         if (isle == 1) return [
-            "5:THE SUN CRYSTAL FEEDS MY TITAN. EVERY STEP YOU TAKE IS IN ITS SHADOW.",
+            "5:THE SUN CRYSTAL FEEDS MY TITAN. YOU WALK IN ITS SHADOW.",
             "2:SHADOWS FADE AT NOON, KING. AND WE BROUGHT THE SUN."
 ]
         if (isle == 2) return [
             "5:CLEVER LITTLE HEROES. YOU BRING ME THE CRYSTALS ONE BY ONE.",
             "1:BRING THEM TO HIM? WHAT DOES HE MEAN?",
-            "5:EVERY CRYSTAL YOU WAKE CALLS OUT TO ME. NOW, DRAKE - FREEZE THEM.",
+            "5:EVERY CRYSTAL YOU WAKE CALLS TO ME. DRAKE - FREEZE THEM.",
             "0:IT DOESN'T MATTER WHAT HE WANTS. WE FINISH THIS!"]
         return [
-            "5:AT LAST. THREE CRYSTALS, CARRIED TO ME BY THE ONLY HANDS THAT COULD WAKE THEM.",
+            "5:AT LAST. THREE CRYSTALS, BROUGHT BY THE ONLY HANDS THAT COULD WAKE THEM.",
             "1:YOU NEEDED US. YOU COULDN'T TOUCH THEM YOURSELF.",
-            "5:WITH THEIR LIGHT I WILL OPEN THE HOLLOW, AND THIS WORLD WILL SLEEP IN DARKNESS.",
+            "5:WITH THEIR LIGHT I OPEN THE HOLLOW. YOUR WORLD WILL SLEEP IN DARKNESS.",
             "0:NOT WHILE WE STAND. LYRA, BRAM - TOGETHER!"]
     }
     function dungeonBattle() {
@@ -1214,7 +1212,7 @@ namespace Saga {
             story([
                 "6:HALT! GENERAL MORG GUARDS THESE STAIRS. NONE PASS.",
                 "0:WE'VE COME TOO FAR TO TURN BACK NOW.",
-                "6:THE KING PROMISED MY PEOPLE A NEW SUN. YOU WILL NOT TAKE IT FROM US!",
+                "6:THE KING PROMISED MY PEOPLE A NEW SUN. YOU WON'T TAKE IT!",
                 "2:HE TRULY BELIEVES IT... HE'S BEEN LIED TO."
             ], function () { startBattle([34], isle + 1, false); bMorg = true })
             return
@@ -1581,32 +1579,32 @@ namespace Saga {
         const first = !(flags & (F_MET << isle))
         flags |= F_MET << isle
         if (isle == 0) {
-            if (crystals == 0) return ["3:THE CAVE IS NORTH-EAST, PAST THE FOREST. REST AT THE INN BEFORE YOU GO."]
+            if (crystals == 0) return ["3:THE CAVE IS NORTH-EAST, PAST THE FOREST. REST AT THE INN FIRST."]
             if (crystals < 3) return ["3:EACH CRYSTAL YOU FREE MAKES THE SKY A LITTLE BRIGHTER."]
             return ["3:THE TOWER... I SEE IT FROM HERE. GO, AND COME HOME SAFE."]
         }
         if (isle == 1) {
             if (crystals < 2) return first ? [
                 "7:STRANGERS FROM ELM? THE VOID KING'S TITAN HAS TAKEN MY PYRAMID.",
-                "7:BRING IT DOWN AND THE SUN CRYSTAL IS YOURS. MY PEOPLE OWE YOU THAT."
-            ] : ["7:THE PYRAMID LIES NORTH. STRIKE THE TITAN WITH ICE MAGIC - IT HATES THE COLD."]
-            return ["7:THE SUN SHINES ON DUNE AGAIN. MAY IT LIGHT YOUR WAY, HEROES."]
+                "7:BRING IT DOWN AND THE SUN CRYSTAL IS YOURS."
+            ] : ["7:THE PYRAMID IS NORTH. HIT THE TITAN WITH ICE MAGIC."]
+            return ["7:THE SUN SHINES ON DUNE AGAIN. GO WELL, HEROES."]
         }
         if (isle == 2) {
             if (crystals < 3) return first ? [
-                "8:HAH! SOUTHERNERS IN THE SNOW. YOU'LL FREEZE BEFORE THE DRAKE FINDS YOU.",
-                "8:THE FROST DRAKE SLEEPS IN THE ICE CAVE, NORTH-WEST. FIRE MELTS ITS SCALES."
-            ] : ["8:FIRE, FRIENDS. THE DRAKE FEARS FIRE. AND STOCK UP ON POTIONS."]
+                "8:HAH! SOUTHERNERS IN THE SNOW. YOU'LL FREEZE FIRST.",
+                "8:THE FROST DRAKE SLEEPS IN THE ICE CAVE, NORTH-WEST. FIRE MELTS IT."
+            ] : ["8:FIRE, FRIENDS. THE DRAKE FEARS FIRE."]
             return ["8:THE SAGAS WILL SING OF YOU THREE. NOW GO AND FINISH HIM."]
         }
         return []
     }
 
     function landLines(): string[] {
-        if (isle == 1) return ["1:THE TOWN OF DUNE IS WEST OF THE DOCK. LET'S FIND THE QUEEN."]
-        if (isle == 2) return ["2:THE TOWN OF RIME IS TO THE EAST. STAY CLOSE, AND STAY WARM."]
+        if (isle == 1) return ["1:DUNE IS WEST OF THE DOCK. LET'S FIND THE QUEEN."]
+        if (isle == 2) return ["2:THE TOWN OF RIME IS EAST. STAY CLOSE."]
         return [
-            "5:WELCOME TO MY ISLE, HEROES. CLIMB MY TOWER. I WILL BE WAITING AT THE TOP.",
+            "5:WELCOME TO MY ISLE, HEROES. I WAIT AT THE TOP OF MY TOWER.",
             "2:HE KNOWS WE'RE HERE. SEVEN FLOORS... STAY SHARP."]
     }
 
@@ -1616,10 +1614,9 @@ namespace Saga {
             "2:THE ELDER SAID A SHIP WAITS AT THE DOCK. SAND ISLE IS NEXT."]
         if (crystals == 2) return [
             "2:THE SUN CRYSTAL. IT BURNS WITHOUT ANY HEAT.",
-            "1:FROST ISLE IS NEXT. I HOPE YOU PACKED SOMETHING WARM, ARIN."]
+            "1:FROST ISLE IS NEXT. PACK SOMETHING WARM."]
         return [
-            "1:ALL THREE! LOOK - THE SEA IS BOILING. A TOWER IS RISING!",
-            "3:(FROM FAR AWAY) THE VOID ISLE... THE CRYSTALS HAVE CALLED IT UP.",
+            "1:ALL THREE! LOOK - A TOWER IS RISING FROM THE SEA!",
             "0:THAT'S WHERE HE IS. NO MORE RUNNING. WE END IT THERE."]
     }
 
@@ -1639,7 +1636,7 @@ namespace Saga {
                 story([
                     "5:FOOLS... I WAS NEVER THE MASTER. I WAS ONLY... THE DOOR...",
                     "2:THE SKY IS SPLITTING! SOMETHING IS COMING THROUGH!",
-                    "1:THE CRYSTALS ARE SHINING - ALL THREE! THEY'RE GIVING US THEIR LIGHT!",
+                    "1:ALL THREE CRYSTALS ARE SHINING - THEY'RE GIVING US THEIR LIGHT!",
                     "0:THEN THIS IS THE REAL FIGHT. EVERYTHING WE HAVE - NOW!"
                 ], function () {
                     for (const h of party) { if (h.hp <= 0) h.hp = Math.idiv(h.maxhp, 2); h.mp = h.maxmp }
@@ -1648,8 +1645,8 @@ namespace Saga {
                 return
             }
             story([
-                "1:IT'S... GONE. THE HOLLOW IS SEALED. THE CRYSTALS SING TOGETHER.",
-                "3:(FAR AWAY, ON ELM ISLE) THE SKY IS CLEAR AGAIN. THEY DID IT!",
+                "1:IT'S GONE. THE HOLLOW IS SEALED.",
+                "3:(ON ELM ISLE) THE SKY IS CLEAR. THEY DID IT!",
                 "2:LET'S GO HOME. I COULD SLEEP FOR A WEEK.",
                 "0:HOME... AND AFTER THAT, MAYBE THE NEXT ADVENTURE."
             ], endGame)

@@ -229,38 +229,37 @@ namespace Night {
             "4:YOU'RE THE HUNTER? GOOD. THE COUNT TOOK YOUR SISTER AT MOONRISE.",
             "0:ELIN... WHERE IS SHE?",
             "4:THE CASTLE ON THE HILL. UNDER THE BLOOD MOON, VORAS CANNOT DIE.",
-            "0:THEN I'LL FINISH WHAT HE STARTED."]
+            "0:THEN I'M GOING IN AFTER HER."]
         if (stage == 2) return [
             "1:STOP, YOU'RE BLEEDING! I AM SISTER MARA, OF THE OLD CHAPEL.",
-            "1:HOLY WATER BURNS THEM FROM BELOW, AND THE CROSS RETURNS TO A TRUE HAND.",
-            "1:THEN THE NIGHT WYRM STANDS BETWEEN YOU. IT FEARS ONLY STEEL AND FIRE."]
+            "1:HOLY WATER BURNS THEM, AND THE CROSS RETURNS TO A TRUE HAND.",
+            "1:THE NIGHT WYRM STANDS BETWEEN YOU. IT FEARS ONLY STEEL."]
         if (stage == 3) return [
-            "3:(A WHISPER IN THE DARK) KAEL... I CAN HEAR YOU. THE MOON IS SO RED...",
+            "3:(A WHISPER) KAEL... I CAN HEAR YOU. THE MOON IS SO RED...",
             "0:ELIN! HOLD ON - I'M COMING!"]
         if (stage == 4) return [
-            "4:HUNTER! THE GRAVES ARE EMPTY. EVERY DEAD THING IN THE VALLEY IS RISING.",
-            "4:THE COUNT IS CALLING HIS ARMY. THE KNIGHTS WILL BE WAITING FOR YOU."]
+            "4:HUNTER! THE GRAVES ARE EMPTY. THE DEAD ARE RISING."]
         if (stage == 5) return [
             "1:KAEL, LISTEN TO ME. ELIN ISN'T SLEEPING. SHE IS BEING TURNED.",
-            "1:WHEN THE MOON IS FULL, HIS BITE WILL TAKE HER FOREVER. TWO MORE NIGHTS."]
+            "1:WHEN THE MOON IS FULL, HIS BITE TAKES HER FOREVER."]
         if (stage == 6) return [
             "3:KAEL... I CAN'T FEEL MY HANDS. THE BLOOD SINGS TO ME...",
             "0:FIGHT IT, ELIN! REMEMBER HOME! I'M ALMOST THERE!"]
         if (stage == 7) return [
             "4:THE KEEP. VORAS WAITS ON THE HIGHEST STAIR, AND ELIN WITH HIM.",
             "1:I WILL PRAY FOR YOU. NOW GO - THE MOON IS NEARLY FULL."]
-        if (stage == STORY_END + 1) return ["4:THE CASTLE STILL STANDS, HUNTER. THE NIGHT IS ENDLESS NOW... HOW FAR CAN YOU CLIMB?"]
+        if (stage == STORY_END + 1) return ["4:THE NIGHT IS ENDLESS NOW, HUNTER. HOW FAR CAN YOU CLIMB?"]
         return []
     }
     function bossLines(): string[] {
         if (stage == 1) return [
-            "2:A HUNTER. HOW QUAINT. YOUR FATHER CAME THROUGH THAT GATE ONCE, TOO.",
+            "2:A HUNTER. HOW QUAINT. YOUR FATHER CAME HERE TOO.",
             "0:WHERE IS ELIN, VORAS?",
             "2:SAFE. ASLEEP. SHE WILL WAKE AS MY BRIDE WHEN THE MOON IS FULL.",
             "0:NOT WHILE I'M BREATHING."]
         if (stage == 2) return ["0:SO THAT'S THE WYRM. HE KEEPS PETS NOW."]
         if (stage == 3) return [
-            "2:STILL CLIMBING? ELIN CALLS YOUR NAME IN HER SLEEP. IT IS... TOUCHING.",
+            "2:STILL CLIMBING? ELIN CALLS YOUR NAME IN HER SLEEP.",
             "0:SHE'LL CALL IT AWAKE, VORAS. WHEN YOU'RE DUST."]
         if (stage == 4) return ["0:ANOTHER WYRM... THE COUNT IS AFRAID OF ME."]
         if (stage == 5) return [
@@ -274,12 +273,12 @@ namespace Night {
         return []
     }
     function clearLines(): string[] {
-        if (stage == 1 || stage == 3 || stage == 5) return ["2:(FADING INTO MIST) YOU WOUND ONLY MY SHADOW... CLIMB HIGHER, LITTLE HUNTER."]
+        if (stage == 1 || stage == 3 || stage == 5) return ["2:(FADING) YOU WOUND ONLY MY SHADOW... CLIMB HIGHER, HUNTER."]
         if (stage == STORY_END) return [
             "2:IMPOSSIBLE... THE BLOOD MOON... FADES...",
             "3:KAEL? KAEL! THE COLD IS GONE... I'M ME AGAIN!",
             "0:I'VE GOT YOU. WE'RE GOING HOME.",
-            "4:BUT EVIL NEVER SLEEPS FOREVER. COME BACK WHEN THE NIGHT CALLS... ENDLESS NIGHT AWAITS."]
+            "4:BUT EVIL NEVER SLEEPS FOREVER. ENDLESS NIGHT AWAITS."]
         return []
     }
 

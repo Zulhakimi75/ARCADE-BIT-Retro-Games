@@ -44,7 +44,7 @@ Cytron-Retro cartridge replaces it; to get MicroCode back, flash it again from C
 |---|---|
 | D-pad | movement, aiming, menus |
 | A | main action (shoot, jump, confirm) |
-| B | second action (reload, kick, jump, back); hold-B actions in Hellbit, Dead Night, City Heist |
+| B | second action (reload, kick, jump, back); hold-B actions in Hellbit and Dead Night |
 | MENU | the Cytron-Retro game menu |
 | A + B held 0.6 s | opens the game menu too, in games that don't use hold-B |
 | B on the home screen | battery type: alkaline / rechargeable |
@@ -65,11 +65,11 @@ The free space below is what remains after that reserve: what you can still add.
 
 | Cartridge | Games | Free flash |
 |---|---|---|
-| `bit_os_volume1.ts` · ACTION | Hellbit, Dead Night, Nitro Run, Block Drop | **1,920 bytes** |
-| `bit_os_volume2.ts` · ARCADE | City Heist, Iron Storm, Dash Rush, Fist Clash | **4,736 bytes** |
-| `bit_os_volume3.ts` · RPG | Pip's Quest, Night Hunter, Crystal Saga, Maze Munch | **1,616 bytes** |
+| `bit_os_volume1.ts` · ACTION | Hellbit, Dead Night, Nitro Run, Block Drop | **384 bytes** |
+| `bit_os_volume2.ts` · ARCADE | Gloombound, Iron Storm, Dash Rush, Fist Clash | **288 bytes** |
+| `bit_os_volume3.ts` · RPG | Pip's Quest, Night Hunter, Crystal Saga, Maze Munch | **240 bytes** |
 
-All three are nearly full. As a guide, one line of game logic costs about 80 bytes once compiled,
+All three are full: anything new has to save its own space first. As a guide, one line of game logic costs about 80 bytes once compiled,
 while art stored as `img` literals costs half a byte per pixel. Iron Storm and Nitro Run swapped
 cartridges in version 5 so that the story games fit.
 
@@ -136,4 +136,9 @@ set `BATT_CAL` to the ratio (for example 1.03), then rebuild the cartridges.
 - Work is spread over time: flow-field path-finding 3–4 times a second, line-of-sight about
   5 times a second, HUDs redrawn only when their numbers change, cached text strings.
 - Lighting (Dead Night) uses pre-shaded tiles, so darkness costs nothing per pixel.
+- Hellbit draws its walls with `blitRow` (one native call per screen column) and its sprites
+  with `blit`: each visible run of sprite columns is one scaled native call, so a demon in your
+  face costs a handful of calls instead of thousands of pixel reads. Distance shading and the
+  white hit flash recolour a reused scratch copy with `mapRect`. The sky and floor are images
+  built once per level; the embers are computed from the clock, so they need no memory.
 - Off-screen enemies sleep, and far-away cars and people are recycled.

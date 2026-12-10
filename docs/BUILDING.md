@@ -32,22 +32,13 @@ screen and home bar, for example `"VOLUME 1: ACTION"`) and the games, in home-sc
 
 A cartridge must fit in the micro:bit V2's **344 KB program area**, minus about **8 KB** the
 compiler keeps in reserve (see [HARDWARE.md](HARDWARE.md#flash-budget-three-cartridges-of-four-games)).
-MakeCode's engine plus the OS take about 150 KB of it. Roughly what each game adds in version 5
-(each measured alone with the OS; approximate):
-
-| Game | Size | | Game | Size |
-|---|---|---|---|---|
-| Hellbit | ~68 KB | | Dash Rush | ~43 KB |
-| Crystal Saga | ~78 KB | | Fist Clash | ~41 KB |
-| City Heist | ~61 KB | | Iron Storm | ~37 KB |
-| Dead Night | ~59 KB | | Nitro Run | ~31 KB |
-| Night Hunter | ~50 KB | | Pip's Quest | ~31 KB |
-| Block Drop | ~23 KB | | Maze Munch | ~22 KB |
-
+MakeCode's engine plus the OS take about 150 KB of it; the four games share the rest.
 Games in one cartridge share engine code, and the story dialogue box (about 4 KB) is counted
 once per cartridge, so a cartridge is not exactly the sum of its games.
-**Free space now: volume 1 1,920 bytes, volume 2 4,736 bytes, volume 3 1,616 bytes.** All three
-are nearly full: adding to a game usually means saving space somewhere else first.
+**Free space now: volume 1 384 bytes, volume 2 288 bytes, volume 3 240 bytes.** All three
+are full: adding to a game means saving space somewhere else first. Rough costs: about
+50–80 bytes per line of game logic, half a byte per pixel of `img` art, about 20 bytes per
+class field access.
 If MakeCode says **"program too big by N bytes"**, that is exactly how much has to go.
 
 ## Size tools
@@ -58,14 +49,25 @@ If MakeCode says **"program too big by N bytes"**, that is exactly how much has 
   run it on new games.
 - **Art as `img` literals.** `tools/art.py` is a small pixel-art kit (shapes, auto-shading,
   outlines) that prints sprites as MakeCode `img` literals and saves preview sheets to `/tmp`.
-  The scripts in `art/` drew the story portraits, Crystal Saga's monsters, heroes and tiles, and
-  Night Hunter's and Dead Night's characters:
+  The scripts in `art/` drew the story portraits, Crystal Saga's monsters, heroes and tiles,
+  Night Hunter's and Dead Night's characters, and the newer art for Hellbit, Iron Storm,
+  Dash Rush, Pip's Quest and Gloombound:
 
   ```
   python3 art/gen_saga.py      # writes art/saga_art.ts
   python3 art/night_art.py     # writes art/night_art.ts
   python3 art/zombie_art.py    # writes art/zombie_art.ts
+  python3 art/zombie_mobs.py   # Dead Night zombies and map tiles
+  python3 art/hellbit_art.py   # Hellbit demons
+  python3 art/iron_art.py      # Iron Storm tiles and portraits
+  python3 art/dash_art.py      # Dash Rush boss
+  python3 art/pip_art.py       # Pip's Quest sprites
+  python3 art/gloom_art.py     # Gloombound tiles, hero, people, portraits, beasts
+  python3 art/gloom_maps.py    # Gloombound's six maps (RLE), checks every route is reachable
   ```
+
+  `art/bundle/bundle.ts` holds the Gloombound creatures converted from the Roguelike Dungeon
+  asset bundle (see the licence note in the README). Gloombound draws them at 2×.
 
   Paste the output into the game module. Crystal Saga's game module uses the first 14 of the
   generated map tiles (the last two belonged to a removed island).

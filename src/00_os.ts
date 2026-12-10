@@ -1,5 +1,5 @@
 // ============================================================
-//  CYTRON-RETRO  (BIT-OS 4)  -  game console for MakeCode Arcade
+//  CYTRON-RETRO  (BIT-OS 6)  -  game console for MakeCode Arcade
 //  micro:bit V2 + arcade shield (160 x 120)
 //
 //  Paste into arcade.makecode.com -> JavaScript tab -> Download
@@ -254,7 +254,8 @@ namespace OS {
     export function story(lines: string[], names: string[], faces: Image[], col: number[], done: () => void, pal: Buffer) {
         if (lines.length == 0) { if (done) done(); return }
         stQ = lines; stNames = names; stFaces = faces; stCol = col; stDone = done; stPal = pal
-        if (stFrames == 0) { stFrames = 1; game.onUpdate(storyTick) }   // hooked on first use only
+        if (stFrames == 0) game.onUpdate(storyTick)   // hooked on first use only
+        stFrames = 1                                    // wait a few frames so the screen behind is current
     }
     export function storyPending(): boolean { return stQ != null }
     function storyTick() {
@@ -318,7 +319,8 @@ namespace OS {
             t.fillRect(0, 80, 160, 40, tkCol[0])
             t.drawRect(2, 82, 156, 36, tkCol[1])
             t.fillRect(5, 86, 28, 28, 15)
-            t.drawImage(tkFaces[tkWho], 7, 88)
+            const fc = tkFaces[tkWho]
+            t.drawImage(fc, 19 - (fc.width >> 1), 100 - (fc.height >> 1))
             const nm = tkNames[tkWho]
             t.fillRect(4, 72, nm.length * 6 + 6, 10, tkCol[1])
             t.print(nm, 7, 73, tkCol[3], image.font5)
