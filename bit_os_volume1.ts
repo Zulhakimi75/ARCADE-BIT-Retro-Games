@@ -268,9 +268,13 @@ namespace OS {
         const l = stQ
         const d = stDone
         stQ = null
-        if (stPal) image.setPalette(stPal)
+        // a scene with its own palette stands in as the game's palette while it is open,
+        // so the menu dims and restores it correctly
+        const g = gamePal
+        if (stPal) { image.setPalette(stPal); gamePal = stPal }
         talk(l, stNames, stFaces, stCol, function () {
-            if (gamePal) image.setPalette(gamePal)
+            gamePal = g
+            if (g) image.setPalette(g)
             if (d) d()
         })
     }
@@ -316,6 +320,7 @@ namespace OS {
         game.pushScene()
         controller.A.onEvent(ControllerButtonEvent.Pressed, tkNext)
         controller.B.onEvent(ControllerButtonEvent.Pressed, function () { tkI = tkLines.length; tkN = 80; tkNext() })
+        controller.menu.onEvent(ControllerButtonEvent.Pressed, openMenu)
         scene.createRenderable(0, function (t: Image, c: scene.Camera) {
             if (!tkLines) return
             tkN += 1.5                                  // typewriter
@@ -365,14 +370,14 @@ namespace OS {
     }
 
     // ---------- move list (shared by the title screen and the game menu) ----------
+    // each row: key (yellow), then its action (white) just after the key, never under it
     let mvKeys: string[] = []
     let mvActs: string[] = []
     let mvScroll = 0
     function loadMoves(g: Game) {
         mvKeys = []
         mvActs = []
-        const parts = g.moves.split(";")
-        for (let p of parts) {
+        for (let p of g.moves.split(";")) {
             const e = p.indexOf("=")
             if (e < 0) continue
             mvKeys.push(p.substr(0, e))
@@ -391,9 +396,9 @@ namespace OS {
             const k = i + mvScroll
             if (k >= mvKeys.length) break
             const y = 28 + i * 9
-            if (i & 1) t.fillRect(10, y - 2, 140, 9, 12)
+            if (i & 1) t.fillRect(10, y - 2, 137, 9, 12)
             t.print(mvKeys[k], 13, y, 5, image.font5)
-            t.print(mvActs[k], 60, y, 1, image.font5)
+            t.print(mvActs[k], Math.max(60, 19 + mvKeys[k].length * 6), y, 1, image.font5)
         }
         if (mvKeys.length > rows) {
             const h = Math.max(6, Math.idiv(72 * rows, mvKeys.length))
@@ -628,9 +633,9 @@ namespace OS {
             if (tView == 1) scrollMoves(1); else { tSel = (tSel + 1) % 4; blip(660, 20) }
         })
         controller.A.onEvent(ControllerButtonEvent.Pressed, titlePick)
-        controller.B.onEvent(ControllerButtonEvent.Pressed, function () {
-            if (tView == 1) tView = 0; else toMenu()
-        })
+        const back = function () { if (tView == 1) tView = 0; else toMenu() }
+        controller.B.onEvent(ControllerButtonEvent.Pressed, back)
+        controller.menu.onEvent(ControllerButtonEvent.Pressed, back)
         scene.createRenderable(0, function (t: Image, c: scene.Camera) {
             if (!tIcon) return
             const ms = control.millis()
@@ -5210,7 +5215,7 @@ f f f f f f f f f 6 6 6 6 6 6 f f f f f f f f f
     }
 
     OS.register(2, "DEAD NIGHT", "Zombie survival horror", "HORROR", start, icon,
-        "SURVIVORS=REACH THEM IN TIME;GRABBED=KEEP MOVING;HORDE=NIGHT 4+, RUN;WHITE ARROW=SURVIVOR;INFECTION 50%+=KEEPS RISING;DIALOGUE=A NEXT, B SKIP;D-PAD=MOVE / AIM;A=SHOOT;TAP B=RELOAD;HOLD B=SWAP GUN;NO AMMO=A BASHES;GOAL=SURVIVE 10;INFECTED=BITES ADD %;ANTIDOTE=INFECTION-50;BATTERY=LIGHT DRAINS;FLARE=SUPPLY CRATE;NIGHT 10=REACH CHOPPER")
+        "SURVIVORS=SAVE IN TIME;GRABBED=KEEP MOVING;HORDE=NIGHT 4+, RUN;WHITE ARROW=SURVIVOR;INFECTION 50%+=RISES;DIALOGUE=A NEXT/B SKIP;D-PAD=MOVE / AIM;A=SHOOT;TAP B=RELOAD;HOLD B=SWAP GUN;NO AMMO=A BASHES;GOAL=SURVIVE 10;INFECTED=BITES ADD %;ANTIDOTE=INFECTION-50;BATTERY=LIGHT DRAINS;FLARE=SUPPLY CRATE;NIGHT 10=REACH CHOPPER")
 }
 
 // ============================================================

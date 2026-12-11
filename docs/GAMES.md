@@ -1,6 +1,6 @@
 # The games
 
-Twelve games on three cartridges. Every game has:
+Eleven games on three cartridges (Gloombound fills the space of two). Every game has:
 
 - a **title screen**: NEW GAME, CONTINUE (shown with the save's label, for example "LEVEL 2"), MOVE LIST, BIT-OS HOME;
 - an **in-game menu** on **MENU** (or by holding **A + B** in games that don't use hold-B):
@@ -129,38 +129,96 @@ the rescue helicopter.
 ### Gloombound · dark monster-taming RPG
 
 <img src="screenshots/gloom_intro.png" width="240"> <img src="screenshots/gloom_choice.png" width="240"> <img src="screenshots/gloom_village.png" width="240">
-<br><img src="screenshots/gloom_woods.png" width="240"> <img src="screenshots/gloom_battle.png" width="240"> <img src="screenshots/move_list.png" width="240">
+<br><img src="screenshots/gloom_battle.png" width="240"> <img src="screenshots/gloom_magic.png" width="240"> <img src="screenshots/gloom_lich.png" width="240">
+<br><img src="screenshots/gloom_crypt.png" width="240"> <img src="screenshots/gloom_deeps.png" width="240"> <img src="screenshots/gloom_frost.png" width="240">
+<br><img src="screenshots/gloom_shop.png" width="240"> <img src="screenshots/gloom_party.png" width="240"> <img src="screenshots/move_list.png" width="240">
 
 The **Hollow King** has woken, and his shadow is turning the beasts of the vale into
-**Hollowed** monsters: violet aura, red eyes. **Wren**, a warden's child, carries a soul lantern
-that can burn the dark out of a weakened beast and bind it as a companion.
+**Hollowed** monsters. **Wren**, a warden's child with a sword and a soul lantern, fights
+beside the beasts she binds. Two seals hold the King's gate shut from the outside; breaking
+them opens the way to the Hollow. This cartridge gives Gloombound the room of two games, so
+Volume 2 has three games.
 
 | Control | Action |
 |---|---|
 | D-pad | walk |
-| A | talk · use a shrine |
-| B | your beasts and the bestiary |
+| A | talk, use a shrine, open a shop |
+| B | party screen: beasts, bag, gold, objective, bestiary |
 | in battle | D-pad + A to choose, B to go back |
-| story scenes | A next line, B skip |
+| story scenes | A next line, B skip · MENU opens the game menu |
 
-- **Places:** Ashfall village, the Whispering Woods (a fork), the Sunken Marsh or the Bone Crag,
-  the Ruined Chapel, and the Hollow itself. Dark grass, reeds, bone fields and crystals hide
-  wild Hollowed beasts.
-- **Battles:** FIGHT (up to three moves per beast; level 7 unlocks the third), **TAME** (uses a
-  lantern; the weaker the beast, the better the odds; you can bind up to four), TONIC (+40 HP), SWAP, RUN.
-  Elements: **EMBER beats ROOT beats MIRE beats EMBER**, and DUSK hurts DUSK.
-- **Monsters:** 21 in all. **18 can be tamed** (the bestiary counts them); three are bosses that
-  can't be: the **Bog Mother** in the marsh, the **Bone Tyrant** on the crag, and the Hollow King.
-  Beating a route boss leaves 3 lanterns and 2 tonics.
-- **Choose your own adventure:**
-  - your first beast: **Cindrake** (ember), **Mirefang** (mire) or **Bramblehart** (root);
-  - **Morwen** the marsh witch blesses your lanterns (more lanterns, easier taming) or your beast (+2 levels);
-  - **Grisk** the crag hermit gives the **Ember Sigil** (all your beasts hit harder) or five tonics;
-  - after beating the rival **Vesper** at the chapel: let her go (she gives you 4 lanterns and holds
-    back the King's shadows, so he fights weaker) or take her lantern (+1 level to every beast);
-  - at the end: **tame** the Hollow King or **destroy** him. Four endings.
-- **Shrines** heal your beasts, **save the game** and mark where you wake if your whole party falls.
-- Saving also works from the menu, except during a battle or a scene.
+**Finding your way.** The banner at the top of each area shows its name and your current
+objective, and a small **compass mark** next to Wren points to the exit that leads there.
+The objectives run: talk to Elder Odo → reach the Ruined Chapel → break the **crypt seal** →
+break the **deeps seal** → face the Hollow King. The gate into the Hollow stays shut until
+both seals are broken.
+
+**Areas (8):** Ashfall village, the Whispering Woods, the Sunken Marsh, the Bone Crag, the
+Ruined Chapel, the Sunken Crypt (down from the chapel), the Crystal Deeps (east of the crag)
+and the Hollow. Each has its own wild beasts, which grow stronger the further you go, and a
+shrine.
+
+**Starters and evolution.** Choose one of three beasts, each with two evolutions (level 10 and level 18):
+
+| Starter | Element | Evolves into |
+|---|---|---|
+| **Emberling** (red phoenix) | EMBER | Flarewing → **Solphoenix** |
+| **Tideling** (blue dragon) | MIRE | Tidedrake → **Leviathan** |
+| **Silverpup** (silver wolf) | WILD | Silverfang → **Moonfang** |
+
+Many wild beasts evolve too (for example Rotbat → Briarbat, Gravewalker → Plague Ghoul,
+Banshee → Wailing Queen, Gargoyle → Stonewing). The party screen shows "EVOLVES L#" for each
+beast that can still change. 54 species in all; **47 can be tamed** (the bestiary counts them).
+
+**Battles.** Each round, Wren acts and then your lead beast uses one of its moves:
+
+| Wren | What it does |
+|---|---|
+| **FIGHT** | a sword slash; builds 1 **focus** (up to 3) |
+| **SKILL** (focus) | **GUARD** (1): halves hits this round and blunts a dark burst · **CLEAVE** (2): cuts through shadow · **RALLY** (1): lead beast hits ×1.5 for 3 rounds |
+| **MAGIC** (MP) | **LIGHT** (4): breaks one shadow · **MEND** (5): heals Wren and the beast · **SEAL** (6): cancels a dark burst being gathered |
+| **ITEM** | tonic, ether, lantern, great lantern, revive, smoke |
+| **SWAP** | send in another beast (up to six in the party) |
+| **RUN** | flee a wild battle |
+
+- **Shadows.** Every Hollowed foe wears a shadow, and bosses wear two (the pips on the foe's
+  plate). While any shadow is left, your beasts' hits are halved and a lantern is repelled.
+  LIGHT breaks one shadow and CLEAVE cuts through it; bosses grow a shadow back every few rounds.
+- **Foe intent.** The right column of the battle menu shows what the foe will do next
+  ("NEXT>"): a move, aimed at Wren or at your beast, or **GATHER**, a dark burst that hits the
+  whole party next round. Answer it with GUARD or SEAL.
+- **Moves.** Move names are coloured by effectiveness against the foe. Moves can burn, bind,
+  drain, heal, raise or lower stats, or strike first; some can miss, and hits can be critical.
+  Elements: **EMBER beats WILD beats MIRE beats EMBER**, and DUSK hurts DUSK.
+- **Taming.** Break the foe's shadow, wear it down, then raise a lantern. The lower its HP,
+  the better the odds (a nearly full beast almost never stays); a great lantern, a bound foe
+  and Morwen's blessing help, and a foe far above your level resists.
+- **Losing.** If Wren falls, the battle is lost. You wake at the last shrine you used and lose
+  a quarter of your gold.
+
+**Shops.** Tallow's stall in Ashfall sells tonics, ethers, lanterns and smoke; the peddler's cart
+at the chapel sells everything. Gold comes from battles:
+
+| Item | Price | Effect |
+|---|---|---|
+| Tonic | 15 G | +30 HP to Wren and the lead beast |
+| Ether | 20 G | +12 MP |
+| Lantern | 25 G | try to tame |
+| Great lantern | 60 G | a much better chance to tame |
+| Revive | 40 G | wakes a fallen beast at half HP |
+| Smoke | 15 G | escape a wild battle |
+
+**Bosses (7).** The Bog Mother (marsh), the Bone Tyrant (crag), the Goblin King (woods), the
+Pale Lich (crypt seal), the Colossus (deeps seal), the Dungeon Lord (the Hollow, optional:
+beating him weakens the King) and the Hollow King. The rival **Vesper** waits at the chapel.
+
+**Choices and endings.** Your first beast; **Morwen**'s blessing (brighter lanterns, or +2 levels
+for your beast); **Grisk**'s gift (the Ember Sigil, +20% damage for all beasts, or tonics and
+ethers); Vesper's fate (spare her and she weakens the King, or take her lantern); and at the
+end, **tame** or **destroy** the Hollow King. Four endings.
+
+**Saving.** Shrines heal everyone and save. Saving also works from the menu, except during a
+battle, a shop or a scene. Saves from older versions of Gloombound are converted when loaded.
 
 ### Iron Storm · run-and-gun
 
@@ -181,26 +239,6 @@ Side-scrolling commando through jungle stages with parallax, water pits and a co
 - **Three hearts per life:** a hit costs a heart and your power-up.
 - **Story:** Col. **Stone** briefs you before every stage, and General **Krag** taunts you.
 - Destroy the fortress core to clear a stage. Saves record the stage.
-
-### Dash Rush · high-speed runner
-
-<img src="screenshots/dash.png" width="240"> <img src="screenshots/dash_tech.png" width="240">
-
-| Control | Action |
-|---|---|
-| Left / Right | run |
-| A (hold) | jump |
-| Down while running | roll attack |
-| Down standing, then A | rev a spin dash · release Down to launch |
-
-- **Zones:** Green Hills, Sunset Canyon, Neon Tech, Ice Cap, each with its own terrain and enemies.
-- **Item boxes show their prize:** 10 sparks, **S** shield, **F** speed shoes, **I** invincibility,
-  1-up. 100 sparks = extra life. Chaining smashes in the air doubles the points.
-- Getting hit scatters your sparks; with no sparks a hit costs a life.
-- **The screen only scrolls forward.** Rolling spike balls (Sunset Canyon) can only be stomped from above.
-- Every 3rd stage ends with a **boss** that attacks in telegraphed patterns: bomb runs, and dive
-  slams marked with an **X** that send shockwaves along the ground (jump them). After each attack it
-  rests with its core glowing: bounce on it then. Five hits; it speeds up with two left.
 
 ### Fist Clash · 1-on-1 fighter
 

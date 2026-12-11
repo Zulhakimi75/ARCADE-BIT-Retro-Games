@@ -1,6 +1,52 @@
 # Changelog
 
-## v6.0 · Gloombound, a hellish Hellbit, upgraded games (current)
+## v7.0 · Gloombound grows up (current)
+
+**Console**
+- **Dash Rush is removed** so that Gloombound can take about half of volume 2. Volume 2 is now
+  Gloombound, Iron Storm and Fist Clash; the console has 11 games.
+- **Move lists:** each row places its action after its own key, so long keys (FIGHT, DARKNESS,
+  WREN FALLS) no longer print over the action text. Move texts in Dead Night, Maze Munch, Pip's
+  Quest, Gloombound, Fist Clash, Iron Storm, Night Hunter and Crystal Saga were shortened to fit
+  the box.
+- **MENU during a story scene** opens the game menu instead of the home screen.
+- A story scene with its own palette now restores the game's palette when it closes, and the
+  menu restores whichever palette was showing.
+- On a game's title screen, MENU also works as back (move list → title → home).
+- Cheaper move-list, palette and back-button code in the OS, `hex` tables in Fist Clash and Iron
+  Storm drawing: about 4 KB saved across the three cartridges, all of it spent on Gloombound.
+- Free flash: volume 1 240 bytes, volume 2 64 bytes, volume 3 64 bytes.
+- New guide **[docs/FLASHING.md](docs/FLASHING.md)**: from the cartridge file on GitHub to a
+  `.hex` in MakeCode Arcade, copied onto the micro:bit from a laptop or PC, with troubleshooting.
+
+**Gloombound**
+- **Wren fights.** Each round Wren acts (FIGHT, SKILL, MAGIC, ITEM, SWAP, RUN), then the lead
+  beast uses one of its moves, and each beast animates its own attack. Focus and MP feed
+  skills (GUARD, CLEAVE, RALLY) and spells (LIGHT, MEND, SEAL).
+- **Strategy:** every foe wears a shadow (bosses two) that halves your hits and repels lanterns;
+  the foe's next action is shown in the menu ("NEXT>"), including dark bursts to GUARD or SEAL;
+  burn and bind, critical hits, misses, quick moves, stat moves, and move names coloured by
+  effectiveness.
+- **Battle layout:** everyone stands on the ground with shadows; the foe's HP plate floats above
+  it with shadow pips; a status strip shows Wren, the beast, focus and MP.
+- **New starters** from supplied reference art: Emberling (red phoenix), Tideling (blue dragon)
+  and Silverpup (silver wolf), each with two evolutions. The starter screen shows the sprites.
+- **Evolution** for starters and many wild beasts, shown in battle and on the party screen.
+- **54 species** (47 tameable), with new creatures and bosses converted from the Undead
+  Monsters, Golems and skeleton packs. Taming is harder: a beast has to be badly hurt.
+- **8 areas**, adding the Sunken Crypt and the Crystal Deeps; two seals (the Pale Lich and the
+  Colossus) must break before the Hollow's gate opens. New bosses: the Goblin King, the Dungeon
+  Lord, the Pale Lich and the Colossus.
+- **Navigation:** the area banner shows the current objective and a compass mark points to the
+  exit that leads to it.
+- **Shops** (Tallow's stall and the chapel peddler), gold, and a bag of six items: tonic, ether,
+  lantern, great lantern, revive and smoke. Party of up to six.
+- **Fixes:** losing a battle wakes you at your last shrine (it used to send you back to the
+  start after some boss fights) and costs a quarter of your gold; Tallow no longer blocks the
+  road; the status strip no longer shows an evolved name early; starter names no longer overlap.
+- Save format updated; older Gloombound saves are converted when loaded.
+
+## v6.0 · Gloombound, a hellish Hellbit, upgraded games
 
 **Console**
 - **Gloombound replaces City Heist** on volume 2 (City Heist could crash on NEW GAME, most

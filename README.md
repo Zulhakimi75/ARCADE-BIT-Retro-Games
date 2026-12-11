@@ -1,8 +1,9 @@
-# Retro-Bit · Cytron-Retro (BIT-OS 6)
+# Retro-Bit · Cytron-Retro (BIT-OS 7)
 
 **Cytron-Retro** is a retro game console for the **micro:bit V2** in the **ARCADE:BIT** shield,
-built in **MakeCode Arcade**. It comes as **three cartridges**, each a home screen and **four games**:
-12 original games in total, from a raycast FPS to a dark monster-taming RPG. Every game has
+built in **MakeCode Arcade**. It comes as **three cartridges**, each a home screen and its games:
+11 original games in total, from a raycast FPS to a dark monster-taming RPG that fills
+half a cartridge on its own. Every game has
 the same title screen, in-game menu, move list and **save game** slot, and four of them tell
 full stories with portrait dialogue (Dead Night, Night Hunter, Crystal Saga, Gloombound).
 
@@ -20,6 +21,9 @@ full stories with portrait dialogue (Dead Night, Night Hunter, Crystal Saga, Glo
    [`bit_os_volume3.ts`](bit_os_volume3.ts).
 4. Click **Download**, choose the micro:bit V2 arcade hardware (**N3**), and copy the `.hex` to the board.
 
+**New to this?** Follow the step-by-step guide, from GitHub to MakeCode to a `.hex`
+copied onto the micro:bit from a laptop or PC: **[docs/FLASHING.md](docs/FLASHING.md)**.
+
 The micro:bit holds one program at a time, so load one cartridge at a time. High scores and
 saved games stay in the micro:bit's flash until you flash a different program.
 
@@ -29,8 +33,8 @@ saved games stay in the micro:bit's flash until you flash a different program.
 |---|---|---|
 | **Hellbit**: raycast FPS, 4 levels | **Gloombound**: dark monster-taming RPG | **Pip's Quest**: platformer, 5 worlds |
 | **Dead Night**: survival horror, 10-night story | **Iron Storm**: run-and-gun | **Night Hunter**: gothic action, 7-stage story |
-| **Nitro Run**: pseudo-3D racer, 4 tracks | **Dash Rush**: high-speed runner | **Crystal Saga**: story RPG across 4 islands |
-| **Block Drop**: falling blocks, 4 modes | **Fist Clash**: 1-on-1 fighter | **Maze Munch**: maze chase |
+| **Nitro Run**: pseudo-3D racer, 4 tracks | **Fist Clash**: 1-on-1 fighter | **Crystal Saga**: story RPG across 4 islands |
+| **Block Drop**: falling blocks, 4 modes | | **Maze Munch**: maze chase |
 | <img src="docs/screenshots/home_volume1.png" width="240"> | <img src="docs/screenshots/home_volume2.png" width="240"> | <img src="docs/screenshots/home_volume3.png" width="240"> |
 
 <p>
@@ -41,7 +45,7 @@ saved games stay in the micro:bit's flash until you flash a different program.
 <br>
 <img src="docs/screenshots/gloom_battle.png" width="200">
 <img src="docs/screenshots/iron.png" width="200">
-<img src="docs/screenshots/dash.png" width="200">
+<img src="docs/screenshots/gloom_lich.png" width="200">
 <img src="docs/screenshots/fist.png" width="200">
 <br>
 <img src="docs/screenshots/pip.png" width="200">
@@ -58,7 +62,7 @@ saved games stay in the micro:bit's flash until you flash a different program.
 <br>
 <img src="docs/screenshots/gloom_intro.png" width="200">
 <img src="docs/screenshots/gloom_choice.png" width="200">
-<img src="docs/screenshots/gloom_woods.png" width="200">
+<img src="docs/screenshots/gloom_crypt.png" width="200">
 <img src="docs/screenshots/hellbit_inferno.png" width="200">
 </p>
 
@@ -100,18 +104,20 @@ Board details, measured flash budget and battery-gauge wiring: **[docs/HARDWARE.
 
 ```
 bit_os_volume1.ts      cartridge 1, ready to paste: ACTION  (OS + 4 games)
-bit_os_volume2.ts      cartridge 2, ready to paste: ARCADE  (OS + 4 games)
+bit_os_volume2.ts      cartridge 2, ready to paste: ARCADE  (OS + 3 games)
 bit_os_volume3.ts      cartridge 3, ready to paste: RPG     (OS + 4 games)
 src/                   the same code as separate modules
   00_os.ts             Cytron-Retro OS: boot, home, title screen, game menu, saves,
                        battery gauge, story dialogue box
-  01_hellbit.ts ...    one file per game (12 games)
+  01_hellbit.ts ...    one file per game (11 games)
 tools/
   build_volumes.py     rebuilds the three cartridge files from src/
   convert_tables.py    turns number tables into flash hex buffers (size optimisation)
   art.py               small pixel-art kit used by the art/ scripts
 art/                   scripts that draw the story portraits, monsters and tiles
                        and print them as MakeCode img literals
+  gloom_*.py           Gloombound maps, species and moves, and the starter sprites
+  undead_convert.py    converts the undead / golem / skeleton packs for Gloombound
   bundle/bundle.ts     Gloombound creatures converted from a third-party asset bundle
                        (not MIT: see Licence)
 docs/
@@ -119,6 +125,7 @@ docs/
   HARDWARE.md          ARCADE:BIT, flash and RAM budget, battery gauge
   ARCHITECTURE.md      how the OS works inside, and its API for games
   BUILDING.md          editing, rebuilding, making your own cartridge
+  FLASHING.md          step by step: cartridge file → .hex → micro:bit, from a laptop or PC
   screenshots/         captured from the MakeCode Arcade simulator
 CHANGELOG.md           version history
 ```
@@ -135,11 +142,17 @@ and paste the regenerated cartridge file into MakeCode Arcade. See **[docs/BUILD
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE). The code, characters and stories are original, and so is the art,
-with one exception: in **Gloombound**, the Bog Mother and Bone Tyrant bosses and the Grave Goblin,
-Bonewalker and Bog Slime foes are converted from the third-party *Roguelike Dungeon* asset bundle
-(`art/bundle/bundle.ts`). That bundle came without a licence file, so those sprites are **not**
-covered by this repository's MIT licence: check the bundle's terms before any commercial release,
-or replace them. The games borrow genres and mechanics from classic games, which copyright does
-not protect. MakeCode Arcade itself is MIT-licensed; keep its licence notice with
-any binaries you distribute.
+MIT. See [LICENSE](LICENSE). The code, story, maps and most of the art are original. The
+exceptions are all in **Gloombound**, and are **not** covered by this repository's MIT licence:
+
+| Sprites | Source | Where in the repo |
+|---|---|---|
+| Bog Mother, Bone Tyrant, Goblin King, Dungeon Lord, Grave Goblin, Bonewalker, Bog Slime and their evolutions | *Roguelike Dungeon* asset bundle | `art/bundle/bundle.ts` |
+| Pale Lich, Banshee, Twin Ghoul, Gargoyle, Gravewalker, Gravecaller, Bone Guard, Colossus / Ember Golem, Crawler | *Undead Monsters*, *Golems (free version)* and *skeleton* asset packs | converted by `art/undead_convert.py`, built into `src/07_gloom.ts` |
+| Emberling, Tideling, Silverpup lines (phoenix, dragon, wolf) | reference images supplied by the project owner | converted by `art/gloom_refs.py`, built into `src/07_gloom.ts` |
+
+None of these packs came with a licence file. Check each one's terms with its author before
+any commercial release, or replace those sprites. The source packs themselves are not in this
+repository. The games borrow genres and mechanics from classic games, which copyright does
+not protect. MakeCode Arcade itself is MIT-licensed; keep its licence notice with any
+binaries you distribute.

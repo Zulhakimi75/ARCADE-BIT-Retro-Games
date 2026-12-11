@@ -89,7 +89,6 @@ namespace Fist {
     let stage = 0
     let order: number[] = []
     let flashT = 0
-    let petals = 0
     let rT = 0
     let timer = 60
     let score = 0
@@ -128,7 +127,7 @@ namespace Fist {
         stage = n
         bg = image.create(160, 120)
         if (n == 0) {                          // city rooftop at sunset
-            const bands = [12, 12, 10, 10, 3, 3, 4]
+            const bands = hex`0c0c0a0a030304`
             for (let i = 0; i < bands.length; i++) bg.fillRect(0, i * 11, 160, 11, bands[i])
             bg.fillCircle(118, 70, 12, 5)
             bg.fillRect(0, 74, 160, 26, 4)
@@ -155,7 +154,7 @@ namespace Fist {
             for (let y = 99; y < 120; y += 5) bg.drawLine(0, y, 159, y, 4)
             for (let k = 0; k < 11; k++) bg.drawLine(80 + (k - 5) * 16, 96, 80 + (k - 5) * 34, 119, 15)
         } else if (n == 2) {                   // temple courtyard at night, cherry trees
-            const bands = [15, 15, 12, 12, 12, 10, 10]
+            const bands = hex`0f0f0c0c0c0a0a`
             for (let i = 0; i < bands.length; i++) bg.fillRect(0, i * 13, 160, 13, bands[i])
             for (let k = 0; k < 24; k++) bg.setPixel((k * 53 + 9) % 160, (k * 29) % 50, 1)
             bg.fillCircle(30, 22, 10, 13); bg.fillCircle(33, 20, 9, 1)
@@ -547,6 +546,12 @@ namespace Fist {
         else t.fillRect(x, y, w, h, c)
     }
 
+    // a fixed group of body parts: (dx + 64, dy + 64, w, h, colour slot) per part
+    let cols: number[] = []
+    function P(t: Image, f: Fighter, b: Buffer, ox: number, oy: number) {
+        for (let i = 0; i < b.length; i += 5) R(t, f, b[i] - 64 + ox, b[i + 1] - 64 + oy, b[i + 2], b[i + 3], cols[b[i + 4]])
+    }
+
     function drawFighter(t: Image, f: Fighter) {
         const gi = f.flash > 0 ? 1 : OS.rd(GI, f.def)
         const belt = OS.rd(BELT, f.def)
@@ -555,10 +560,11 @@ namespace Fist {
         const style = OS.rd(STYLE, f.def)
         const pants = gi == 15 ? 12 : (f.def == 4 ? 8 : gi)
         const wide = f.def == 4 ? 2 : 0
+        cols = [gi, pants, skin, hair, belt, 15, 12, 1]
         // shadow
         if (pass == 0) t.fillRect(Math.floor(f.x) - 9 + sx, FLOOR, 18, 2, 15)
         if (f.state == ST_KO || (f.state == ST_DOWN && f.y >= FLOOR - 2 && f.vy == 0)) {
-            R(t, f, -16, -6, 24, 5, gi); R(t, f, 6, -5, 14, 4, pants); R(t, f, -23, -7, 7, 7, skin); R(t, f, -24, -7, 3, 7, hair)
+            P(t, f, hex`303a180500463b0e040129390707022839030703`, 0, 0)
             return
         }
         const m = f.state == ST_ATTACK ? f.move : -1
@@ -570,14 +576,14 @@ namespace Fist {
         const top = crouch ? 8 : 0              // everything above the legs drops when crouching
         // legs
         if (air) {
-            R(t, f, -5, -13, 5, 7, pants); R(t, f, 1, -15, 5, 7, pants)
-            if (m == 4 && active) { R(t, f, 2, -13, 13, 4, pants); R(t, f, 15, -14, 5, 4, skin) }
+            P(t, f, hex`3b330507014131050701`, 0, 0)
+            if (m == 4 && active) { P(t, f, hex`42330d04014f32050402`, 0, 0) }
         } else if (crouch) {
-            R(t, f, -7, -9, 6, 9, pants); R(t, f, 1, -9, 6, 9, pants)
-            if (m == 3 && active) { R(t, f, 2, -4, 18, 4, pants); R(t, f, 20, -5, 4, 4, skin) }
+            P(t, f, hex`39370609014137060901`, 0, 0)
+            if (m == 3 && active) { P(t, f, hex`423c120401543b040402`, 0, 0) }
         } else if (m == 1) {
             R(t, f, -5, -14, 4, 14, pants)
-            if (active) { R(t, f, 0, -22, 18, 5, pants); R(t, f, 18, -23, 6, 5, skin) }
+            if (active) { P(t, f, hex`402a1205015229060502`, 0, 0) }
             else R(t, f, 1, -16, 8, 5, pants)
         } else {
             const st = f.inDir != 0 && f.state == ST_IDLE ? Math.floor(f.walkT * 8) % 2 * 3 - 1 : 0
@@ -589,36 +595,36 @@ namespace Fist {
         R(t, f, -6 + lean - wide, ty, 12 + wide * 2, 14, f.def == 4 ? skin : gi)
         if (f.def == 4) R(t, f, -6 + lean - wide, ty + 8, 12 + wide * 2, 6, gi)        // wrestler: bare chest
         else if (f.def != 5) R(t, f, -1 + lean, ty, 4, 6, skin)                       // open gi collar
-        if (f.def == 2 && pass == 1) { R(t, f, -5 + lean, ty + 3, 2, 1, 15); R(t, f, 2 + lean, ty + 6, 2, 1, 15); R(t, f, -3 + lean, ty + 9, 2, 1, 15) }   // tiger stripes
+        if (f.def == 2 && pass == 1) P(t, f, hex`3b4302010542460201053d49020105`, lean, ty)   // tiger stripes
         R(t, f, -6 + lean - wide, ty + 12, 12 + wide * 2, 2, belt)
         R(t, f, -3 + lean * 2, ty - 8, 7, 8, skin)
         const hx = lean * 2
-        if (style == 0) { R(t, f, -4 + hx, ty - 9, 8, 3, hair); R(t, f, -4 + hx, ty - 9, 2, 6, hair) }
-        else if (style == 1) { R(t, f, -5 + hx, ty - 10, 9, 3, hair); R(t, f, -4 + hx, ty - 12, 2, 2, hair); R(t, f, 0 + hx, ty - 12, 2, 2, hair); R(t, f, -5 + hx, ty - 8, 2, 5, hair) }
-        else if (style == 2) { R(t, f, -4 + hx, ty - 9, 8, 3, hair); R(t, f, -7 + hx, ty - 8, 4, 3, hair); R(t, f, -9 + hx, ty - 6, 3, 8, hair) }
-        else if (style == 4) { R(t, f, -4 + hx, ty - 9, 8, 4, 15); R(t, f, -4 + hx, ty - 4, 8, 4, 12) }
+        if (style == 0) { P(t, f, hex`3c370803033c37020603`, hx, ty) }
+        else if (style == 1) { P(t, f, hex`3b360903033c3402020340340202033b38020503`, hx, ty) }
+        else if (style == 2) { P(t, f, hex`3c370803033938040303373a030803`, hx, ty) }
+        else if (style == 4) { P(t, f, hex`3c370804053c3c080406`, hx, ty) }
         if (style != 4 && f.def != 4 && pass == 1) { R(t, f, -4 + hx, ty - 7, 8, 1, belt == 15 ? 2 : belt); R(t, f, -6 + hx - (Math.floor(control.millis() / 200) % 2), ty - 7, 2, 1, belt == 15 ? 2 : belt) }   // headband
         if (pass == 1) R(t, f, 2 + hx, ty - 5, 1, 1, style == 4 ? 1 : 15)
         // arms
         if (f.state == ST_BLOCK || (f.back && f.state == ST_IDLE && f.stun > 0)) {
-            R(t, f, 4, ty + 1, 4, 3, gi); R(t, f, 6, ty - 3, 3, 12, skin)
+            P(t, f, hex`4441040300463d030c02`, 0, ty)
         } else if (m == 0 || m == 2 || m == 5) {
             if (active) {
                 const ay = m == 5 ? ty + 6 : ty + 1
                 R(t, f, 4, ay, 12, 3, gi); R(t, f, 16, ay - 1, 5, 5, skin)
-            } else { R(t, f, 2, ty + 1, 4, 3, gi); R(t, f, 5, ty, 3, 4, skin) }
+            } else { P(t, f, hex`42410403004540030402`, 0, ty) }
             R(t, f, -4, ty + 3, 4, 3, gi)
         } else if (m == 6) {
-            R(t, f, 4, ty + 2, 10, 4, gi); R(t, f, 14, ty + 1, 4, 6, skin)
+            P(t, f, hex`44420a04004e41040602`, 0, ty)
         } else if (m == 7) {
-            R(t, f, 2, ty - 16, 3, 16, gi); R(t, f, 1, ty - 21, 5, 5, skin)
+            P(t, f, hex`4230031000412b050502`, 0, ty)
         } else if (f.state == ST_WIN) {
-            R(t, f, 1, ty - 12, 3, 13, gi); R(t, f, 0, ty - 16, 5, 4, skin)
+            P(t, f, hex`4134030d004030050402`, 0, ty)
         } else if (f.state == ST_HIT || f.state == ST_DOWN) {
-            R(t, f, -9, ty, 5, 3, gi); R(t, f, 4, ty - 2, 5, 3, gi)
+            P(t, f, hex`3740050300443e050300`, 0, ty)
         } else {
-            R(t, f, -2, ty + 3, 4, 3, gi); R(t, f, 1, ty, 3, 4, skin)
-            R(t, f, 4, ty + 1, 4, 3, gi); R(t, f, 7, ty - 2, 3, 5, skin)
+            P(t, f, hex`3e430403004140030402`, 0, ty)
+            P(t, f, hex`4441040300473e030502`, 0, ty)
         }
     }
 
@@ -630,8 +636,8 @@ namespace Fist {
         t.fillRect(x - 1, 3, w + 2, 8, 1)
         t.fillRect(x, 4, w, 6, 15)
         const hc = f.hp < max * 0.25 && Math.floor(control.millis() / 150) % 2 == 0 ? 4 : 5
-        if (right) { t.fillRect(x + w - dW, 4, dW, 6, 2); t.fillRect(x + w - hpW, 4, hpW, 6, hc); t.fillRect(x + w - hpW, 4, hpW, 1, 1) }
-        else { t.fillRect(x, 4, dW, 6, 2); t.fillRect(x, 4, hpW, 6, hc); t.fillRect(x, 4, hpW, 1, 1) }
+        const hx = right ? x + w - hpW : x
+        t.fillRect(right ? x + w - dW : x, 4, dW, 6, 2); t.fillRect(hx, 4, hpW, 6, hc); t.fillRect(hx, 4, hpW, 1, 1)
         const nm = NAMES[f.def]
         OS.shadow(t, nm, right ? x + w - nm.length * 6 : x, 13, 1, 15, image.font5)
         for (let i = 0; i < f.wins; i++) t.fillRect(right ? x + w - 6 - i * 6 - nm.length * 6 - 2 : x + nm.length * 6 + 3 + i * 6, 13, 4, 4, 5)
@@ -642,7 +648,7 @@ namespace Fist {
         t.fillRect(mx - 1, my - 1, 42, 5, 15)
         const full = f.meter >= 100
         const mc = full ? (Math.floor(control.millis() / 120) % 2 == 0 ? 9 : 1) : 8
-        if (right) t.fillRect(mx + 40 - mw, my, mw, 3, mc); else t.fillRect(mx, my, mw, 3, mc)
+        t.fillRect(right ? mx + 40 - mw : mx, my, mw, 3, mc)
         if (full) t.print("SUPER", right ? mx - 32 : mx + 44, my - 1, 9, image.font5)
     }
 
@@ -803,5 +809,5 @@ e e e e e e e e e e e e e e e e e e e e e e e e
     }
 
     OS.register(7, "FIST CLASH", "6 fighters, 4 stages", "FIGHT", start, icon,
-        "LEFT/RT=WALK;AWAY=BLOCK;UP=JUMP;DOWN=CROUCH;A=PUNCH;B=KICK;FWD+A=KI BLAST;BACK+A=RISING STRIKE;FWD+B=SUPER (FULL);TAP A ON HIT=COMBO CHAIN;B IN CHAIN=SWEEP FINISH;DOWN+A=LOW PUNCH;DOWN+B=SWEEP;AIR A/B=JUMP ATTACKS;HITS=FILL SUPER")
+        "LEFT/RT=WALK;AWAY=BLOCK;UP=JUMP;DOWN=CROUCH;A=PUNCH;B=KICK;FWD+A=KI BLAST;BACK+A=RISING STRIKE;FWD+B=SUPER (FULL);TAP A ON HIT=COMBO;B IN CHAIN=SWEEP;DOWN+A=LOW PUNCH;DOWN+B=SWEEP;AIR A/B=JUMP ATTACKS;HITS=FILL SUPER")
 }

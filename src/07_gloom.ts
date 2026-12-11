@@ -5,19 +5,29 @@
 //   warden's child, carries a soul lantern that can burn the dark out
 //   of a weakened beast and bind it as a companion.
 //
-//   OVERWORLD  D-pad walk, A talk / use a shrine, B party & bestiary
-//              Dark grass, reeds, bone fields and crystals hide wild
-//              Hollowed. Shrines heal and mark where you wake if you
-//              fall. Six places: Ashfall village, the Whispering Woods
-//              (a fork), the Sunken Marsh or the Bone Crag, the Ruined
-//              Chapel and the Hollow itself.
-//   BATTLE     FIGHT (3 moves per beast), TAME (uses a lantern; the
-//              weaker the beast, the better the odds), TONIC (+40 HP),
-//              SWAP, RUN. Elements: EMBER > ROOT > MIRE > EMBER, DUSK
-//              hurts DUSK. Level 7 unlocks each beast's third move.
+//   OVERWORLD  D-pad walk, A talk / shrine / shop, B beasts and bag.
+//              Grass, reeds, bone fields and crystals hide wild Hollowed.
+//              Every area has a shrine (heal, save, where you wake if
+//              you fall). Tallow's stall in Ashfall and the chapel
+//              peddler sell tonics, ethers, lanterns, revives, smoke.
+//   BATTLE     Wren fights beside the lead beast. Each round: Wren's
+//              FIGHT (+1 focus) / SKILL (guard, cleave, rally: focus) /
+//              MAGIC (light, mend, seal: MP) / ITEM / SWAP / RUN, then
+//              the beast's move (it lunges, with an element effect),
+//              then the foe. Hollowed foes wear a shadow (half damage,
+//              no taming) that LIGHT breaks; they gather darkness for a
+//              burst you GUARD or SEAL. Burn and bind, crits, accuracy.
+//              Taming: shadow broken, lantern, the lower its HP the
+//              better. Beasts evolve by level; three starter lines
+//              (phoenix, dragon, wolf). EMBER > WILD > MIRE > EMBER.
+//   ROUTE      Beat Vesper at the chapel, break the two seals (the Pale
+//              Lich in the Sunken Crypt, the Colossus in the Crystal
+//              Deeps), then the King's gate opens. A gold mark by Wren
+//              always points to the next exit or the objective.
 //   CHOICES    Your first beast; Morwen's or Grisk's blessing (or
 //              both); spare Vesper or take her lantern; tame or destroy
-//              the Hollow King. Four endings.
+//              the Hollow King. Four endings. Optional bosses: the
+//              Goblin King (woods) and the Dungeon Lord (the Hollow).
 //
 //  Tech: 20x15 maps of 16x16 tiles (one byte per tile), grid walking
 //  with tweening, a pre-built vignette for the dark places, battle
@@ -25,7 +35,7 @@
 //  values they should show so bars drain in step with the text.
 // ============================================================
 namespace Gloom {
-    const PAL = hex`000000f0eadcc8283c6a1428f08c28f8d86058d0d01c5a646a9a3a2a4a2a9a5ad04a24688a8a9a3c3c507a5030120c18`
+    const PAL = hex`000000f0eadcc8283c6a1428f08c28f8d86058d0d02c54b86a9a3a2a4a2a9a5ad04a24688a8a9a3c3c507a5030120c18`
     // 1 bone | 2 blood | 3 dark red | 4 ember | 5 gold | 6 spirit | 7 deep teal | 8 moss
     // 9 dark green | 10 violet | 11 dark violet | 12 grey | 13 slate | 14 brown | 15 black
 
@@ -1003,128 +1013,846 @@ namespace Gloom {
         f f d d d d d d d d d d d d d d d d d d d d f f
         f f d d d d d d d d d d d d d d d d d d d d f f
     `
-    // ---- creatures from the Roguelike Dungeon asset bundle (drawn at 2x) ----
-    const BUNDLE: Image[] = [
-    img`
-        . . 8 . 9 8 . . . . .
-        . . 9 8 8 8 . . . . .
-        . . . 8 8 8 . . . . .
-        . . f . . . . . . . .
-        . 3 3 f d . . . . . .
-        3 f d 3 f . . . . 5 .
-        . f f f . f 9 4 5 . .
-        . f 8 5 . 4 4 . . 4 5
-        d . f . f . . . . . .
-        . f 3 . 3 . . . . . .
-        . . . . f . . . . . .
-        f f f f d f f . . . .
-    `,
-    img`
-        . . . . . . 1 1 . . . . .
-        . . . . . . 1 1 . . . . 1
-        . . d 3 . f . 1 . . . . c
-        . d d c f c f f d . . c .
-        d d d c c d c c . . . c d
-        d d c 3 c d c c f . d d .
-        d d d d c f d d . d d . .
-        . d d d f f f . . . d . .
-        . . . f d 3 c . . . . . .
-        . . . f 3 3 f d . . . . .
-        . . . f . . . . f c . . .
-        . . . f . . . . . f . . .
-        . . f . . . . . . d . . .
-        . . c . . . . . d . . . .
-        . f . . . . . . . . . . .
-        . 3 . . . . . . . . . . .
-        d . . . . . . . . . . . .
-        . . . . . . . . . . . . .
-        . f f f f f f f f f . . .
-    `,
-    img`
-        . . . . . . . . . . . . . . d . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . d . . . . . . . . . . . . .
-        . . . . . . . . . . . . . 2 2 . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . 2 . . . . . . . . . . . . .
-        . . . . . . . . . . . . . 2 . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . d . . . . . . . . . . . . . .
-        d d . . . . . . . . . . . d . . . . . d . . . . . . . .
-        . . 3 3 . . . . . 9 8 8 8 d . . . . . d . . . . . . . .
-        . 3 . . 2 d . 9 9 8 8 8 8 8 8 8 . d d . . . . . . . . .
-        . . . . . . d d d 8 8 8 8 8 8 8 8 8 d c . . . . . . . .
-        . . . . . 9 9 d 9 8 8 8 9 f 8 f f 8 8 8 8 8 8 . . . . .
-        . . . . . 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 . 8 8
-        . . . . . f f 9 f 9 9 8 8 f f f f f 9 9 8 8 8 . . . f f
-        . . . . . . . f . f f f f . . . . . f f f f f . . . . .
-    `,
-    img`
-        . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . d c . . . . . 1 . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . d . 8 9 8 8 8 8 f 1 . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . d d 9 8 8 8 8 9 d c 8 c . . . . . . . . . . . .
-        . . . . . . . . . . . . . 8 8 8 9 8 8 f 8 f 8 8 d 9 9 . . . . . . . . . . . .
-        . . . . . . . . . . . . . 8 8 8 8 8 8 8 f 8 8 8 8 8 8 8 . . . . . . . . . . .
-        . . . . . . . . . . . . 8 8 8 8 8 8 9 9 f f f 8 8 8 8 8 9 9 e . . . . . . . .
-        . . . . . . . . . . . 9 8 8 8 8 8 9 f f f f f 9 8 8 8 8 8 8 e d e . . . . . .
-        . . . . . . . . . . 9 9 8 8 8 8 8 9 f f f f f 9 9 8 8 8 8 8 e 8 d . . . . . .
-        . . . . . . . . . 9 9 9 8 8 8 8 9 9 f f f f f 9 9 8 8 8 8 8 8 9 8 . . . . . .
-        . . . . . . . d f 9 9 9 8 8 8 8 9 9 f f f f f 9 9 8 8 8 8 8 8 8 8 . . . . . .
-        . . . . . . d d f 9 9 9 8 8 8 8 9 8 f f d f f 9 9 8 8 8 8 8 8 8 8 8 . . . . .
-        . . . . . 9 d f 9 9 9 9 9 8 8 8 8 8 f f f f f 9 9 8 8 8 8 8 8 8 8 8 d c . . .
-        . . . . 9 9 9 9 9 9 9 9 9 8 8 8 8 8 f f f f f 9 8 8 8 8 8 8 8 8 8 8 9 9 . . .
-        . . . 9 9 9 d 9 9 9 9 9 9 9 8 8 8 8 f 8 f f f f 8 8 8 8 8 8 8 8 9 c 8 9 d . .
-        . 9 9 9 9 f d f 9 9 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 9 3 8 8 8 . .
-        9 9 9 9 9 9 f 9 9 9 9 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 9 8 8 8 8 .
-        9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8
-        . f 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 f
-        . . . f 9 9 9 9 9 9 9 9 f f f f 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 9 9 9 9 9 9 f .
-        . . . . . . . f f f f 9 f f f 9 f 9 f 9 9 9 9 9 9 9 9 9 9 9 9 f f . . . . . .
-        . . . . . . . . . . . f f f f f f f f f f f f f 9 9 f f f f f f f . . . . . .
-        . . . . . . . . . . . . f f f f f f f f f f f f f f f f f f f . . . . . . . .
-        . . . . . . . . . . . . . f f f f f f f f f f f f f f f . . . . . . . . . . .
-        . . . . . . . . . . . . . f f f f f f f f f f f f f f . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . f f f f f f f f f f f f . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . f . f f f f f f f f . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . f f . . . . . f . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-    `,
-    img`
-        . . . . . . . . . . . . . . . 7 . . . . . . . . . . . . . .
-        . . . . . . . . 7 . . . . . . f f . . . . . . . . . . . . .
-        . . . . . . 7 f 7 7 7 . . . . f f . . . . . . . . . . . . .
-        . . . . . 7 f f f f 7 . . f f f f f f . . . . . . . . . . .
-        . . . . f f f f f f 7 7 . f f f f f f . . . . . . . . . . .
-        . . 7 f f f f . f f f 7 f f f f f f f f . . . . . . . . . .
-        . f f f . . . . f f f 7 f f 1 8 8 1 f f . . . . . . . . . .
-        f . . . . . . . . f f f 8 1 1 f f 1 1 1 . . . . . . . . . .
-        f . . . . . . . . f f 8 1 1 1 1 1 1 1 1 1 7 . 7 7 7 7 . . .
-        f . . . . . . . . . f 8 1 1 f f f f 1 1 1 7 7 f 7 f f . . .
-        f . . . . . . . . . . 8 1 f f 1 1 f f 1 1 f f f f f f f . .
-        8 . . . . . . . . . f 8 8 8 f 1 1 f 8 1 1 f f . . . f f 7 .
-        f . . . . . . . . 7 f 8 8 1 1 f f 1 1 8 1 . . . . f . f f .
-        f . . . . . . . f f f . f 1 1 1 1 1 8 f . . . . . f . . f f
-        f . . . . . . f f . . . . f f f f f f . . . . . . . 7 . . f
-        f . . . . . f . . . . . 8 f . . . . f 1 . . . . . . f . . f
-        7 . . . . . f . . . . . 8 1 f f f f 1 1 . . . . . . . . . f
-        7 7 . . . . . 8 . . . . . 1 1 1 1 1 1 . . . . . . . . . . f
-        . . . . . . . . . . . . . . 1 1 1 1 . . . . . . . . . . . f
-        . . . . . . . f . . . . . . . . . 1 . . . . . 7 . . . . . f
-        . . . . . . . f . . . . . . . . . . . . . . . . . . . . 1 .
-        . . . . . . . f . . . . . . 8 . . . . . . . . . . . . . 7 .
-        . . . . . . f f . . . . . . . . . . . . . . . . f f f . . 7
-        . . . . . . . . . . . . . . . . . . . . . . . . . . . . f .
-        . . . . . . . . . . . . . . . . . . . . . . . . . . . 7 f 7
-    `,
+    // Wren in battle: idle, sword swing, scepter cast (Roguelike Dungeon bundle, drawn at 2x)
+    const WREN: Image[] = [
+        img`
+            . . . . f f . . . . . . . . . . .
+            . . . f 1 1 f f . . . . . . . . .
+            . . f c f f 6 6 f . . . . . . . .
+            . . . f . f 6 5 5 f . . . . . . .
+            . . . f f f 7 5 f . . . . . . . .
+            . . f 6 6 d d f f . . . . . . . .
+            . . f 7 d 6 d d 7 f . . . . . . .
+            . . f d d 7 6 6 f . . . . . . . .
+            . f 6 f 7 7 6 6 d f . . . . . . .
+            f d f f d 7 7 7 d f . . . . . . .
+            f d f f d 7 6 6 d f . f . . . . .
+            f 6 f f d c c c f 7 f c f f f f .
+            f 7 f f d d d d f 3 7 c c c c 1 f
+            . f . f d f f f d f f c f f f f .
+            . . . f d f . f d f . f . . . . .
+            . . . f 6 f . f 7 6 f . . . . . .
+            . f f 6 7 f f f 7 f f . . . . . .
+            f d d 6 d d d d 7 d d f . . . . .
+            . f f f f f f f f f f . . . . . .
+        `,
+        img`
+            . . . . . . . f f f . . . . . . . . . . . . . . .
+            . . . . . . f c 1 1 f f . . . . . . . . . . . . .
+            . . . . . . . f f f 6 6 f . . . . . . . . . . . .
+            . . . . . . . . . f 6 5 5 f . . . . . . . . . . .
+            . . . . . . f f f f 7 5 f . . . . f . . . . . . .
+            . . . . . f 6 6 d d d f f f f f f c f f f f f . .
+            . . . f f d 7 d 6 d d 7 d d d 3 7 c c c c c 1 f .
+            . . f d 6 f f d 7 6 6 f f 7 f f f c c c c c c c f
+            . f 6 f f . f 7 7 6 6 f . f . f f c c c c c c f .
+            f 7 f . . f d 7 7 7 f . f f f c c c c c c c f . .
+            . f . . . f d 7 6 6 f f c c c c c c c f f f . . .
+            . . . . f f d c c c c c c c c f f f f . . . . . .
+            . . . f c c c c d d d f f f f . . . . . . . . . .
+            . . . . f d f f f f f d f f . . . . . . . . . . .
+            . . . f 6 f . . . . . f d 6 f . . . . . . . . . .
+            . . f 7 f . . . . . . . f 7 f . . . . . . . . . .
+            . f 6 f f f f f f f f f f 7 f f f . . . . . . . .
+            f 6 d d d d d d d d d d d 7 d d d f . . . . . . .
+            . f f f f f f f f f f f f f f f f . . . . . . . .
+        `,
+        img`
+            . . . . f 1 1 f f . . . . . . . . . . . . . . . .
+            . . . f c f f 6 6 f . . . . . . . . . f . . f . .
+            . . . . f . f 6 5 5 f . . . . . . . f 3 f f 3 f .
+            . . . . f f f 7 5 f . . . . . . . f 3 5 f f 2 3 f
+            . . . f 6 6 d d f f f f f f f f f f 4 f 2 3 f f .
+            . . f f 7 d 6 d d 7 d d d 5 4 7 4 3 4 f 3 3 f f .
+            . f 6 f d d 7 6 6 f f f 6 f f f f f 3 4 f f 2 3 f
+            . f d d f 7 7 6 6 f . . f . . . . . f 3 f f 3 f .
+            . f d f f d 7 7 7 f . . . . . . . . . f . . f . .
+            f 6 f . f d 7 6 6 f . . . . . . . . . . . . . . .
+            f 7 f . f d c c c f . . . . . . . . . . . . . . .
+            . f . . f d d d d f . . . . . . . . . . . . . . .
+            . . . . f d f f f d f . . . . . . . . . . . . . .
+            . . . . f d f . . f d f . . . . . . . . . . . . .
+            . . . . f 6 f . . f 7 6 f . . . . . . . . . . . .
+            . . . . f 7 f . . f 7 f . . . . . . . . . . . . .
+            . f f f 6 f f f f f 7 f f f f f . . . . . . . . .
+            f d d 6 d d d d d d 7 d d d d d f . . . . . . . .
+            . f f f f f f f f f f f f f f f . . . . . . . . .
+        `
     ]
-    // ---- maps generated by art/gloom_maps.py (20 x 15 tiles each, one byte per tile) ----
+
+    // creatures from the Roguelike Dungeon asset bundle (art/bundle/convert.py): goblin, skeleton, slime,
+    // slime king, skeleton king, goblin raider, bone knight, bog ooze, goblin king, dungeon master
+    const BUNDLE: Image[] = [
+        img`
+            . . . f . f f . . . . . .
+            . . f 8 f 9 8 f . . . . .
+            . . f 9 8 8 8 f . . . . .
+            . . . f 8 8 8 f . . . . .
+            . . f d f f f . . . . . .
+            . f 3 3 d 3 f . . . f . .
+            f 3 d 3 3 d f f f f 5 f .
+            . f d d d f d 9 4 5 f f .
+            . f d 8 5 f 4 4 f f 4 5 f
+            f 3 f d f d f f . . f f .
+            . f d 3 f 3 f . . . . . .
+            . f f f f d f f . . . . .
+            f d d d d 3 d d f . . . .
+            . f f f f f f f . . . . .
+        `,
+        img`
+            . . . . . . . f f . . . . . .
+            . . . . . . f 1 1 f . . . f .
+            . . . f f . f 1 1 f . . f 1 f
+            . . f 3 3 f d f 1 f . . f c f
+            . f b b c d c d d b f f c f .
+            f b 3 3 c c b c c f . f c b f
+            f b 3 c 3 c b c c d f b b f .
+            f b b 3 3 c d b b f 3 3 f . .
+            . f b b b d d d f . f b f . .
+            . . f f d 3 3 c f . . f . . .
+            . . . f d 3 3 d 3 f f . . . .
+            . . . f d f f f f d c f . . .
+            . . . f d f . . . f d f . . .
+            . . f d f . . . . f 3 f . . .
+            . . f c f . . . f 3 f . . . .
+            . f d f . . . . . f . . . . .
+            . f 3 f . . . . . . . . . . .
+            f 3 f . . . . . . . . . . . .
+            . f f f f f f f f f f . . . .
+            . f d d d d d d d d d f . . .
+            . . f f f f f f f f f . . . .
+        `,
+        img`
+            . . . . . f f f f . . . . . . . . . . . . . . . .
+            . . . f f 9 8 8 8 f f f . . . . . . . . . . . . .
+            . . f 9 9 8 8 8 8 8 8 8 f f . . . . . . . . . . .
+            . f 9 9 9 8 8 8 8 8 8 8 8 8 f f f f f . . . . . .
+            f 9 9 9 9 8 8 8 9 d 8 d d 8 8 8 8 8 8 f f . f f .
+            f 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 f 8 8 f
+            f d d 9 d 9 9 8 8 d d d d d 9 9 8 8 8 f f f d d f
+            . f f d f d d d d f f f f f d d d d d f . . f f .
+            . . . f . f f f f . . . . . f f f f f . . . . . .
+        `,
+        img`
+            . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+            . . . . . . . . . . . . . . . . . . f f . . . . . f . . . . . . . . . . . . . . .
+            . . . . . . . . . . . . . . . . f f b c f f f f f 1 f . . . . . . . . . . . . . .
+            . . . . . . . . . . . . . . . f b f 8 9 8 8 8 8 d 1 f f . . . . . . . . . . . . .
+            . . . . . . . . . . . . . . f f b b 9 8 8 8 8 9 b c 8 c f . . . . . . . . . . . .
+            . . . . . . . . . . . . . f 8 8 8 9 8 8 d 8 d 8 8 b 9 9 f . . . . . . . . . . . .
+            . . . . . . . . . . . . . f 8 8 8 8 8 8 8 d 8 8 8 8 8 8 8 f f f . . . . . . . . .
+            . . . . . . . . . . . . f 8 8 8 8 8 8 9 9 d d d 8 8 8 8 8 9 9 e f f . . . . . . .
+            . . . . . . . . . . . f 9 8 8 8 8 8 9 d d d d d 9 8 8 8 8 8 8 e 3 e f . . . . . .
+            . . . . . . . . . . f 9 9 8 8 8 8 8 9 d d d d d 9 9 8 8 8 8 8 e 8 3 f . . . . . .
+            . . . . . . . . f f 9 9 9 8 8 8 8 9 9 d d d d d 9 9 8 8 8 8 8 8 9 8 f . . . . . .
+            . . . . . . . f 3 d 9 9 9 8 8 8 8 9 9 d d d d d 9 9 8 8 8 8 8 8 8 8 f . . . . . .
+            . . . . . . f b 3 d 9 9 9 8 8 8 8 9 8 d d 3 d d 9 9 8 8 8 8 8 8 8 8 8 f f . . . .
+            . . . . . f 9 3 d 9 9 9 9 9 8 8 8 8 8 d d d d d 9 9 8 8 8 8 8 8 8 8 8 b c f . . .
+            . . . . f 9 9 9 9 9 9 9 9 9 8 8 8 8 8 d d d d d 9 8 8 8 8 8 8 8 8 8 8 9 9 f . . .
+            . . f f 9 9 9 b 9 9 9 9 9 9 9 8 8 8 8 d 8 d d d d 8 8 8 8 8 8 8 8 9 c 8 9 b f . .
+            . f 9 9 9 9 d 3 d 9 9 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 9 3 8 8 8 f . .
+            f 9 9 9 9 9 9 d 9 9 9 9 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 9 8 8 8 8 f .
+            f 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 f
+            . f d 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 d f
+            . . f f d 9 9 9 9 9 9 9 9 d d d d 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 9 9 9 9 9 9 d f .
+            . . . . f f f f d d d d 9 d d d 9 d 9 d 9 9 9 9 9 9 9 9 9 9 9 9 d d f f f f f . .
+            . . . . . . . . f f f f d d d d d d d d d d d d d 9 9 d d d d d d d f . . . . . .
+            . . . . . . . . . . . . f d d d d d d d d d d d d d d d d d d d f f . . . . . . .
+            . . . . . . . . . . . . . f d d d d d d d d d d d d d d d f f f . . . . . . . . .
+            . . . . . . . . . . . . . f d d d d d d d d d d d d d d f . . . . . . . . . . . .
+            . . . . . . . . . . . . . . f f d d d d d d d d d d d d f . . . . . . . . . . . .
+            . . . . . . . . . . . . . . . f d f d d d d d d d d f f . . . . . . . . . . . . .
+            . . . . . . . . . . . . . . . . f f d d f f f f f d f . . . . . . . . . . . . . .
+            . . . . . . . . . . . . . . . . . . f f . . . . . f . . . . . . . . . . . . . . .
+            . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        `,
+        img`
+            . . . . . . . . . . . . . . . . f . . . . . . . . . . . . . . .
+            . . . . . . . . . f . . . . . f 6 f . . . . . . . . . . . . . .
+            . . . . . . . f f 6 f f . . . f d d f . . . . . . . . . . . . .
+            . . . . . . f 6 d 6 6 6 f . f f d d f f . . . . . . . . . . . .
+            . . . . . f 6 d d d d 6 f f d d d d d d f . . . . . . . . . . .
+            . . . f f d d d d d d 6 6 f d d d d d d f . . . . . . . . . . .
+            . . f 6 d d d d f d d d 6 d d d d d d d d f . . . . . . . . . .
+            . f d d d f f f f d d d 6 d d 1 8 8 1 d d f . . . . . . . . . .
+            f d f f f . . . . f d d d 8 1 1 d d 1 1 1 f f . f f f f . . . .
+            f d f . . . . . . f d d 8 1 1 1 1 1 1 1 1 1 6 f 6 6 6 6 f . . .
+            f d f . . . . . . . f d 8 1 1 d d d d 1 1 1 6 6 d 6 d d f . . .
+            f d f . . . . . . . . f 8 1 d d 1 1 d d 1 1 d d d d d d d f . .
+            f 8 f . . . . . . . f d 8 8 8 d 1 1 d 8 1 1 d d f f f d d 6 f .
+            f d f . . . . . . f 6 d 8 8 1 1 d d 1 1 8 1 f f . f d f d d f .
+            f d f . . . . . f d d d f d 1 1 1 1 1 8 d f . . . f d f f d d f
+            f d f . . . . f d d f f . f d d d d d d f . . . . . f 6 f f d f
+            f d f . . . f d f f . . f 8 d f f f f d 1 f . . . . f d f f d f
+            f 6 f . . . f d f . . . f 8 1 d d d d 1 1 f . . . . . f . f d f
+            f 6 6 f . . . f 8 f . . . f 1 1 1 1 1 1 f . . . . . . . . f d f
+            . f f . . . . . f . . . . . f 1 1 1 1 f . . . . f . . . . f d f
+            . . . . . . . f d f . . . . . f f f 1 f . . . f 6 f . . . f d f
+            . . . . . . . f d f . . . . . f . . f . . . . . f . . . f 1 f .
+            . . . . . . . f d f . . . . f 8 f . . . . . . . . f f f f 6 f .
+            . . . . . . f d d f . . . . . f . . . . . . . . f d d d f f 6 f
+            . . . . . . . f f . . . . . . . . . . . . . . . . f f f f d f .
+            . . . . . . . . . . . . . . . . . . . . . . . . . . . f 6 d 6 f
+            . . . . . . . . . . . . . . . . . . . . . . . . . . . . f f f .
+        `,
+        img`
+            . . . . f . f . . . . . .
+            . . . f e f 5 f . . . . .
+            . . f 4 5 5 2 f . . . . .
+            . . f 9 8 8 8 f . . . . .
+            . . . f 8 8 8 f . . . . .
+            . . f d f f f . . . . . .
+            . f 5 5 d 4 f . . . f . .
+            f 5 d 4 5 d f f f f 5 f .
+            . f d d d f d 9 4 5 f f .
+            . f d 8 5 f 4 4 f f 4 5 f
+            f 4 f d f d f f . . f f .
+            . f d 5 f 5 f . . . . . .
+            . f f f f d f f . . . . .
+            f d d d d 4 d d f . . . .
+            . f f f f f f f . . . . .
+        `,
+        img`
+            . . . . . . . f . . . . . . . .
+            . . . . . . f 6 f . . . . . f .
+            . . . . . . f 6 6 f . . . f 1 f
+            . . . . . f 6 1 1 f . . . f c f
+            . . . f f . f 1 1 f . . f 1 f .
+            . . f 3 3 f d f 1 f . . f c f .
+            . f b b c d 3 d d 3 f f c f . .
+            f b 3 3 c c 3 3 3 f . f c b f .
+            f b 3 c 3 c 3 3 3 d f b b f . .
+            f b 3 c 3 c d 3 3 f 3 3 f . . .
+            f b 3 3 3 c d d f . f b f . . .
+            . f b 3 c 3 3 c f . . f . . . .
+            . . f b d 3 3 d 3 f f . . . . .
+            . . . f d f f f f d 3 f . . . .
+            . . . f d f . . . f d f . . . .
+            . . f d f . . . . f 3 f . . . .
+            . . f 3 f . . . f 3 f . . . . .
+            . f d f . . . . . f . . . . . .
+            . f 3 f . . . . . . . . . . . .
+            f 3 f . . . . . . . . . . . . .
+            . f f f f f f f f f f . . . . .
+            . f d d d d d d d d d f . . . .
+            . . f f f f f f f f f . . . . .
+        `,
+        img`
+            . . . . . . . . . . . . . . . f . . . . . . . . . . . . . .
+            . . . . . . . . . . . . . . f 3 f . . . . . . . . . . . . .
+            . . . . . . . . . . . . . . f 3 f . . . . . . . . . . . . .
+            . . . . . . . . . . . . . f 2 2 f . . . . . . . . . . . . .
+            . . . . . . . . . . . . . . f 2 f . . . . . . . . . . . . .
+            . . . . . . . . . . . . . f 2 f . . . . . . . . . . . . . .
+            . f f . . . . . . . . . . f 3 f . . . . f . . . . . . . . .
+            f 3 3 f f . . . . . f f f f 3 f . . . f 3 f . . . . . . . .
+            . f f 3 3 f f . f f 9 8 8 8 3 f f . f f 3 f . . . . . . . .
+            . f 3 f f 2 3 f 9 9 8 8 8 8 8 8 8 f b 3 f . . . . . . . . .
+            . . f . . f f 3 3 b 8 8 8 8 8 8 8 8 8 b c f f f . . . . . .
+            . . . . . f 9 9 b 9 8 8 8 9 d 8 d d 8 8 8 8 8 8 f f . f f .
+            . . . . . f 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 f 8 8 f
+            . . . . . f d d 9 d 9 9 8 8 d d d d d 9 9 8 8 8 f f f d d f
+            . . . . . . f f d f d d d d f f f f f d d d d d f . . f f .
+            . . . . . . . . f . f f f f . . . . . f f f f f . . . . . .
+        `,
+        img`
+            . . . . . . . . . . . . . . . . . . . . . f f . . .
+            . . . . . . . . . . . . . . . . . . . . f 3 2 f . .
+            . . . . . . . . . . . . . . . . . . . f f 3 3 f f .
+            . . . . . . . . . . . . . . . . . . f 4 f f f f 5 f
+            . . . . . . . . . . . . . . . . . . . f 4 4 5 5 f .
+            . . . . . . . . . . . . f . . . . . . . f 5 f f . .
+            . . . . . . . . f . f f 5 f . . . . . . f 5 f . . .
+            . . . . . . . f 8 f 3 f 5 9 f . . . . . f 5 f . . .
+            . . . . . . . f 8 4 5 5 3 5 f . . . . . f 5 f . . .
+            . . . . . . . f 9 8 8 2 8 2 f . . . . f 4 f . . . .
+            . . . . . . . . f 9 8 8 8 8 f . . . . f 5 f . . . .
+            . . . . . . . . f 9 8 8 8 8 f . . . . f 5 f . . . .
+            . . . . f f f . f 9 9 8 8 8 f . . . . f 5 f . . . .
+            . . . f 5 5 5 f d f f f f f 5 f . . f f 9 f . . . .
+            . . f 5 4 5 5 d d d d d d d d 5 f f d d 5 f . . . .
+            . . f 4 4 4 4 5 d d d 3 d 3 d 4 d d f f 5 f . . . .
+            . . f 4 d d d d 5 d d 5 d 5 d f f f . f 5 f . . . .
+            . . f d d d d d 4 5 5 5 5 5 5 f . . . f 5 f . . . .
+            . f d d d d d d 4 5 5 5 5 5 5 f . . . f 5 f . . . .
+            f 5 d f f 3 d d 4 5 5 5 5 5 5 f . . f 4 f . . . . .
+            f d f . f d 3 3 4 4 5 5 5 5 5 f . . f 5 f . . . . .
+            . f 8 f . f d d 4 4 5 5 5 5 5 f . . f 5 f . . . . .
+            . . f . . f d d d 4 4 4 5 5 5 f . . f 5 f . . . . .
+            . . . . . f d d d 4 4 4 4 4 4 f . . f 5 f . . . . .
+            . . . . . f d d d d d d d d d f . . f 5 f . . . . .
+            . . . . f d d d d 3 3 5 5 5 3 f . . f 5 f . . . . .
+            . . . . f d d d d d d 5 5 5 d f . . f 5 f . . . . .
+            . . . . f d d d d d d d d d d f . . f 5 f . . . . .
+            . . . . f d d d d d f d d d d f . . f 5 f . . . . .
+            . . . . . f f f d 5 d f f f f . . f 4 f . . . . . .
+            . . . . . . f 4 f f f . . . . . . f 4 f . . . . . .
+            . . . . . . . f . . . . . . . . . f 4 f . . . . . .
+            . . . . . . . . . . . . . . . . . f 4 f . . . . . .
+            . . . . . . . . . . . . . . . . . f 5 f . . . . . .
+            . . . f f f f f f f f f f f f f f f f . . . . . . .
+            . . f d d d d d d d d d d d d d d d d f . . . . . .
+            . . . f f f f f f f f f f f f f f f f f f f f . . .
+            . . . . . . . . . . . . . . . . . f d d d d d f . .
+            . . . . . . . . . . . . . . . . . . f f f f f . . .
+        `,
+        img`
+            . . . . . . . . . . . . . . . f . . . . . . . . . . . . . . .
+            . . . . . . . . . . . . . . f 6 f . . . . . . . . . . . . . .
+            . . . . . . . . . . . . . . f 6 f . . . . . . . . . . . . . .
+            . . . . . . . . . . . . . . f 6 6 f . . . . . . . . f f . . .
+            . . . . . . . . . . . . . . f 6 6 f . . . . . . . f 3 2 f . .
+            . . . . . . . . . . . f . f 6 6 d 6 f . . . . . f f 3 3 f f .
+            . . . . . . . . . . f d f f f f 6 f f . . . . f 4 f f f f 5 f
+            . . . . . . . . . . f d d 2 3 f f f d f . . . . f 4 4 5 5 f .
+            . . . . . . . . . . . f 2 2 2 3 3 3 2 f . . . . . f 5 f f . .
+            . . . . . . . . . . . . f f 2 2 2 2 f . . . . . . f 5 f . . .
+            . . . . . . . . . . . . f 2 2 5 5 2 5 f . . . . . f 5 f . . .
+            . . . . . . f . . . . . f 3 2 5 2 2 f . . f . . . f 5 f . . .
+            . . . . . f 2 f f f f f d d 2 d 5 5 f f f 2 f . f 4 f . . . .
+            . . . . . f 2 3 2 2 2 d d d 2 2 d 5 f 2 3 2 f . f 5 f . . . .
+            . . f . . f 2 2 2 2 2 d d d d 3 2 2 d 2 2 2 f . f 5 f . . . .
+            . f 8 f . f 3 3 2 2 3 d d d d d 3 d d 2 2 3 f . f 5 f . . . .
+            . f 8 8 f f d d 3 3 d 3 3 2 d d d d 2 3 3 d f . f 5 f . . . .
+            f 8 9 9 f d d d d d d 3 3 3 d d d d 3 d d f . . f 2 f . . . .
+            f 9 2 3 f d d d d d d 3 3 2 2 2 3 2 2 d d f f f 3 5 f . . . .
+            . f f d d d d f d d d 3 3 3 2 2 3 2 2 d d d d d f 5 f . . . .
+            . . f d d d 2 f d d d 3 3 3 3 3 3 3 3 f 3 d d d f 5 f . . . .
+            . . . f f f f . f 3 3 3 3 3 2 2 3 2 3 f f f f f f 5 f . . . .
+            . . . . . . . . f d d 3 3 3 3 3 3 3 3 f . . . f 4 f . . . . .
+            . . . . . . . . f 3 d 3 3 3 2 2 3 2 3 f . . . f 5 f . . . . .
+            . . . . . . . . f 3 d 3 3 3 3 3 3 3 3 f . . . f 5 f . . . . .
+            . . . . . . . . f d d d d d 4 5 5 5 e f . . . f 5 f . . . . .
+            . . . . . . . . f d d 3 3 3 d d d d d f . . . f 5 f . . . . .
+            . . . . . . . f d d d d d d d d d d d d f . . f 5 f . . . . .
+            . . . . . . . f d d d d d d 3 3 3 d d d d f . f 5 f . . . . .
+            . . . . . . . f d d d d d f f f f d d 3 2 f . f 5 f . . . . .
+            . . . . . . f d 3 2 d f f . . . f f d 3 3 f . f 5 f . . . . .
+            . . . . . . f d 3 3 f . . . . f 2 3 d d f . . f 5 f . . . . .
+            . . . . . . f d d f . . . . . f 2 2 f f . . f 4 f . . . . . .
+            . . . . . f 2 3 f . . . . . f 3 f f . . . . f 4 f . . . . . .
+            . . . . . f 2 2 f . . . . . f 2 f . . . . . f 4 f . . . . . .
+            . . . . f 3 f f . . . . . . . f . . . . . . f 4 f . . . . . .
+            . . . . f 2 f . . . . . . . . . . . . . . . f 5 f . . . . . .
+            . . . . . f . . . . . . . . . . . . . . . . . f . . . . . . .
+            . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+            . . . f f f f f f f f f f f f f f f f f f f f f f f f . . . .
+            . . f d d d d d d d d d d d d d d d d d d d d d d d d f . . .
+            . . . f f f f f f f f f f f f f f f f f f f f f f f f . . . .
+        `
+    ]
+
+    // phoenix, wolf and dragon lines from reference pictures (art/gloom_refs.py): base form, second stage
+    const REFS: Image[] = [
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . f . . . . . . . . . . . . . . . . . . .
+        . . . . . . . f 5 f . . . . . . . . . . . f . . . . . .
+        . . . . . f f 4 5 f . . . . . . . . . . f 4 f f . . . .
+        . . . . f 2 2 5 f 2 f . . . . . . . . f f 5 5 4 f . . .
+        . . . f 2 4 4 5 f 2 f . . . . . f . f 4 5 5 5 4 f . . .
+        . . . f 2 4 5 5 4 2 f . . . . f 4 f f 2 5 5 4 2 f . . .
+        . . . f 2 4 5 5 5 4 f . . . . f 4 4 2 4 5 5 4 f f . . .
+        . . f 2 4 4 5 5 5 5 5 f . . . f 4 5 4 5 5 4 2 f 4 f . .
+        . . . f 2 4 4 5 5 5 f . . . f 4 4 5 5 5 5 5 4 2 2 f . .
+        . . . . f 2 4 5 5 5 f . f f f f f 5 5 5 5 5 2 2 f . . .
+        . . . f 4 2 5 5 5 f . f 2 2 4 f 4 5 5 5 4 4 2 f . . . .
+        . . . . f 4 5 5 5 f f 5 4 4 f 2 5 5 5 4 2 2 2 f . . . .
+        . . . . f 2 4 5 5 f 5 5 4 f f 4 5 5 5 4 4 4 f . . . . .
+        . . . f 2 2 2 4 5 f 2 4 f f 5 5 5 5 5 4 4 2 2 f . . . .
+        . . . . f f f 4 4 f f 5 4 2 5 5 5 4 4 2 f f f . . . . .
+        . . . . . f 2 4 f 2 5 5 5 f 4 5 4 f 2 2 2 f . . . . . .
+        . . . . . . f f 2 f 5 5 5 2 f f 2 f f 2 f . . . . . . .
+        . . . . . . . . f f 5 5 5 f . . f . . f . . . . . . . .
+        . . . . . . . . . f 4 5 5 f . f . . . . . . . . . . . .
+        . . . . . . . . . . f 4 2 2 f 2 f . . . . . . . . . . .
+        . . . . . . . . . . . f 2 2 4 4 4 f . . . . . . . . . .
+        . . . . . . . . . . . f 2 2 4 2 5 5 f . . . . . . . . .
+        . . . . . . . . . . f 5 5 4 4 4 f 5 5 f . . . . . . . .
+        . . . . . . . . . . . f f 4 5 4 f f 5 f . . . . . . . .
+        . . . . . . . . . . . . f 5 f 5 4 f f . . . . . . . . .
+        . . . . . . . . . . . . . f . f 4 f . . . . . . . . . .
+        . . . . . . . . . . . . . . . . f . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . . . . f f . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . . . f 5 4 f . . . . . . . . .
+        . . . . . . . . . . . f . . . . . . . . . . . . . f 4 f 5 5 f . . . . . . . .
+        . . . . . . . . . f f 5 f . . . . . . . . . . . . . f 4 f 1 2 f . . . . . . .
+        . . . . . . . . f 2 4 5 f . . . . . . . . . . . . . . f f 5 4 f . . . . . . .
+        . . . . . . f . f 2 5 1 f . . . . . . . . . . . . . . . f 5 5 f f . . . . . .
+        . . . . . f 2 f 2 4 5 f 2 f . . . . . . . . . . . . . f f 5 5 f 4 f . . . . .
+        . . . . . f 2 4 4 5 5 f 2 f . . . . . . . . f . . . f 2 5 5 5 f 4 f . . . . .
+        . . . . . f 2 4 4 5 4 4 2 f . . . . . . . f 5 f f f f 2 5 5 4 4 4 f . . . . .
+        . . . f f f 4 4 5 5 5 5 4 f . . . . . . . f 5 4 2 2 f 2 5 5 4 4 2 f . f . . .
+        . . f 2 2 f 2 4 5 5 5 5 5 f f . . . . . . . f 4 4 2 2 4 5 5 4 2 2 f f 2 f . .
+        . . . f 2 4 2 4 5 5 5 5 5 5 1 f . . . . f f f 4 5 5 4 5 5 5 4 2 2 2 4 2 f . .
+        . . . . f 2 4 4 4 5 5 5 5 5 f . . . . f 2 2 f 4 5 5 5 5 5 5 5 4 2 2 2 f . . .
+        . . . . . f 2 4 4 5 5 5 5 5 f . . . . . f 4 2 f 5 5 5 5 5 5 5 4 2 2 f . . . .
+        . . . . f f 2 2 4 5 5 5 5 f . . . f f f . f 2 f 5 5 5 5 5 5 4 2 2 f . . . . .
+        . . . f 2 4 2 2 4 5 5 5 5 f . . f 2 2 2 f f 2 4 5 5 5 5 4 5 2 2 f . . . . . .
+        . . . f 2 2 4 4 4 5 5 5 f . f f 4 2 4 5 f f f 5 5 5 5 4 2 2 2 f . . . . . . .
+        . . . . f f f 4 4 5 5 5 f f 5 5 5 4 2 f f 2 4 5 5 5 4 4 4 4 2 2 f . . . . . .
+        . . . . f 2 2 2 2 5 5 5 f 2 5 1 5 2 f . f 4 5 5 5 5 5 4 4 4 2 f f . . . . . .
+        . . . . . f 2 2 2 2 4 5 5 f 2 f 4 f f f 4 5 5 5 5 5 5 4 4 4 2 2 2 f . . . . .
+        . . . . . . f f f f 4 4 f . f 5 4 f 2 4 5 5 5 5 4 4 4 2 f f f f 2 f . . . . .
+        . . . . . . f 2 2 4 2 4 4 f 4 5 5 4 2 4 5 5 4 4 4 2 2 2 2 2 f . f . . . . . .
+        . . . . . . . f 2 4 f f 4 f 4 5 5 4 f 4 4 5 4 4 f 2 2 2 2 2 f . . . . . . . .
+        . . . . . . . . f f f 2 f f 5 5 5 5 2 2 f f 2 2 f f f 2 2 f . . . . . . . . .
+        . . . . . . . . . f 2 2 f 2 5 5 5 5 f 2 2 f f 2 2 f . f f . . . . . . . . . .
+        . . . . . . . . . . f f f 2 5 5 5 5 f f 2 2 f f f . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . f 4 5 5 5 f . f f . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . f 4 4 5 2 2 f 2 f . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . f 2 2 2 f 2 2 2 f f . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . f f 2 2 f 2 4 2 4 f . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . f 2 2 4 4 4 4 5 5 f . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . f f 4 2 4 4 2 f 5 f f f . . . . . . . . . . . .
+        . . . . . . . . . . . . . . f 5 f 5 4 4 4 4 f f 5 5 4 f . . . . . . . . . . .
+        . . . . . . . . . . . . . f 1 5 f 5 4 4 5 4 2 f f 5 4 f . . . . . . . . . . .
+        . . . . . . . . . . . . . . f f . f 5 4 f 5 2 f . f 5 f . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . f 4 4 f f 4 f . . f . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . f 4 f f 5 5 f . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . f . . f 4 f . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . f . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . f f . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . f d d f f f f . f . . . . . . .
+        . . . . . . . . . . . . . . . . f f f d d d f d f d f . . . . . .
+        . . . . . . . . . . . f f f f f d d d d d c d d f d f . . . . . .
+        . . . . . . . . . f f d d d c c d d c c c c d c d d f f . . . . .
+        . . . . . . . . f d d c c c c d d f d c c c c c c c d d f . . . .
+        . . . . . . . . f d c c c c c d d d c c c c c d c c d d f . . f .
+        . . . . . . . f d c c c c c c c d d c c c c d d d c c d f f f d f
+        . . . . . . . f d c c c c c c c d d c c c d d c d c c c d d d f .
+        . . . . . . . f c c c c c c c c c d d c c d c c d d c c c d d f .
+        . . . . . . . f c c c c d c c c c f d c c d c c d c c c c d f . .
+        . . . . . . f f d c c c f d c c d d d d c c c c c c c c c c f . .
+        . . . . . . f f d c c c f f d d c d d d c c c c c c c c c d c f .
+        . . . . . f f f d c c d f f f c c c d d d d c c c d 1 1 c c d f .
+        . . . . f d f f d c c f . . f c c c d d d c c c c d 2 c c d 2 f .
+        . f . f d f f f f f d f . f d c c c d f d c c c 1 c c d c c f . .
+        . f f f f f f f f f f . . f d c c c c f d c c c c c 1 1 c c d f .
+        . . f f f f f f f f . . . f d c c c f . f d d c d d d c 1 1 c d f
+        . . . . f f f d f f . . . . f c c c f . . f f f f c d f c c d f .
+        . . . . . . f d d d f . . . f c c c d f . . . . f d c d c d f . .
+        . . . . . . f d c c c f . . . f c c d f . . . . . f d c d d f . .
+        . . . . . . . f d f d f . . . f d c d f . . . . . f d c c c f . .
+        . . . . . . . . f . f . . . . f d c c f f . . . . . f d d d f . .
+        . . . . . . . . . . . . . . . . f c c c d f . . . . . f f f . . .
+        . . . . . . . . . . . . . . . . f c c c c d f . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . f d d d f . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . f f f . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . . . f f f . . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . . . f b b f . . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . . . f b b b f . f f . . f f . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . f f f f f b c b f f b f . f c f . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . f f f f b b b b b b c b f b b f f c f . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . f f b b f b b c c b b c c b b c b f b f . . . . . . . . .
+        . . . . . . . . . . . . . . . f f f f b c c c b b b c c c c c c b c c b b b f f f . . . . . . .
+        . . . . . . . . . . . . . f f b b c c c c c c c b b b b c c c c c c c c b b f b f . . . . . . .
+        . . . . . . . . . . . . f b b c c c c c c c b b f f b b b c c c c c c c c c b c f f . . . . . .
+        . . . . . . . . . . . . f b c c c c c c c c b b b b c c c c c c c c b c c c b c f f . . . . . .
+        . . . . . . . . . . . f b c c c c c c c c c c b b b b c c c c c b b b b c c b c b b f . f f f .
+        . . . . . . . . . . . f b c c c c c c c c c c c f b c c c c c c b b b f b c c c b b f f b b f .
+        . . . . . . . . . . . f c c c c c c c c c c c b b c c c c c c b b c c b b c c c c c b b b f f .
+        . . . . . . . . . . f b c c c c c c c c c c c b b b b c c c c b b c c b f c c c c c b f b b f .
+        . . . . . . . . . . f b c c c c c b c c c c c c b f f b c c c b c 1 1 b b c c c c c b b b b f .
+        . . . . . . . . . f f b c c c c c f b c c c c c c f b c c c c b b c c b c c c c c c c f f f . .
+        . . . . . . . . . f f f c c c c c f f c c c c c f b c b b c c b b c c c c c c c c c c c f f . .
+        . . . . . . . . f f f f b c c c c f f b c b b c b b b b b b c c c c c c c c c c c c c c b b f .
+        . . . . . . . . f f f f c c c c c f f f f f b c c b b b b b c c c c c c c 1 1 c c c b b c b f .
+        . . . . . . . f f f f f b c c c b f f f f f c c c c b b b b c c c c c c b c 1 1 c c b c c b f .
+        . . . . . . f f f f f b b c c c b f f . . f c c c c b b b b b c c c c c b f c c 1 c b b b f . .
+        . . . . . f b b f f f b b c c b f . . . f b c c c c b b b b b c c c c c c b 5 c c c b f 5 f . .
+        . f . . f b b f f f f b f f b f . . . . f b c c c c b f f f b c c c c 1 1 c b b f b c b f . . .
+        . f f f b b f f f f f b f f f . . . . . f c c c c c c c f b b c c c c c 1 1 1 1 c c c c b f . .
+        . f f f f f f f f f f b f f . . . . . f b c c c c c c f f f b c c c c c c b c 1 1 1 c c c f . .
+        . . . f f f f f f f f b f f . . . . . . f c c c c c b f . . f b b c c c f 2 b b 1 1 1 c c c f .
+        . . . . f f f f f . f b f f . . . . . . f b c c c c b f . . . f f f b b f 1 b f b 1 1 c c c f .
+        . . . . . . . . . . f b f f f . . . . . f b c c c c b f . . . . . . f f b c b b f c 1 c f f f .
+        . . . . . . . . . . f c b b c f . . . . . f c c c c c f . . . . . . . . f b c 2 b c b f f f . .
+        . . . . . . . . . . f 1 c c b c f . . . . f b c c c c f . . . . . . . . . f b b 2 c b f . . . .
+        . . . . . . . . . . f c c c b c f . . . . . f b c c c f . . . . . . . . . f f b 1 b b c f . . .
+        . . . . . . . . . . f b f f f b f . . . . . f f c c c b f . . . . . . . . f c c b c b c f . . .
+        . . . . . . . . . . . f . . . f . . . . . . . f b c c b f . . . . . . . . . f b c b b c f . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . f c c c b f . . . . . . . . . f f f f f . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . f c c c c b f . . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . f c 1 c c c c f . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . f b c c b b c f . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . . f b b f f b f . . . . . . . . . . . . . . . .
+        . . . . . . . . . . . . . . . . . . . . . . . . . . f f . . f . . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . f f . f f . . . . . . . . . . . . . . . . . . . . . . . . f f f f .
+        . f b b f b b f . . . . . . . . . . . . . . . . . . . . . f f b b b b f
+        . . f a 2 b b b f f f f . . . . . . . . . . . . . . . . f b b 2 2 4 f .
+        . . . f 2 2 2 b b b f b f f . . . . . . . . . . . f f f b 2 4 4 f f . .
+        . . . f 2 2 2 2 2 b b b b 7 f . . . . . . . . . f 7 b b 2 4 4 4 f . . .
+        . . . f 2 2 4 2 2 2 b b b f 7 f f . . . . . f f 7 f b b 4 4 4 4 f . . .
+        . . . f b b b b b b b b f f f b 7 f . . . f b b f f f b b b b 4 f . . .
+        . . f 2 2 2 2 2 2 b b b b f f b f . . . . . f f f b b 2 2 2 2 b b f . .
+        . . . f 4 4 4 4 b b 2 2 b f f 7 f . . . . . . f b b b 2 4 4 4 f b f . .
+        . . . . f 4 2 2 4 4 2 b b b b 6 f . . . . . f b b 2 4 2 b 4 f . f . . .
+        . . . . f 2 2 4 4 4 2 b 2 b b 7 f . . . . f 7 b 2 b 2 4 4 2 f . . . . .
+        . . . . f 2 4 4 4 2 b 2 2 2 2 b 6 f . . f b b b 2 4 b 4 4 4 f . . . . .
+        . . . . . f f f 4 b 4 4 4 4 2 b b 6 f f f 7 7 7 b 2 2 f f f . . . . . .
+        . . . . . . . f b 2 4 4 4 4 4 2 b b 7 b 7 6 a 7 7 b 2 f . . . . . . . .
+        . . . . . . . f b 4 f f f f 4 4 2 b b 6 6 6 4 a 6 6 7 f . . . . . . . .
+        . . . . . . . . f f . . . . f 7 b 7 6 6 a 5 4 f 7 a 1 f . . . . . . . .
+        . . . . . f . . . . . . . f 7 6 6 7 6 a 5 5 f . f 7 6 6 f . . . . . . .
+        . . . . f 7 f . . . . . f b 7 6 a a 6 5 4 2 f . f b 2 a f . . . . . . .
+        . . . f 7 6 f . . . . f b 7 6 1 2 b 6 a f f b f . f f f . . . . . . . .
+        . . . f 7 6 f . . . f b b b 7 5 f f b b b f f f . . . . . . . . . . . .
+        . . f b 7 6 f . . . f b b f b b f f f b b f . . . . . . . . . . . . . .
+        . . f b 7 f . . . . f 7 b b f f . . . f f . . . . . . . . . . . . . . .
+        . . f 7 f . . . . f b a f b f . . . . . . . . . . . . . . . . . . . . .
+        . . f 7 7 f . . . f 6 4 f f . . . . . . . . . . . . . . . . . . . . . .
+        . . . f b f f f f 7 a 4 f . . . . . . . . . . . . . . . . . . . . . . .
+        . . . f b b 7 7 7 6 5 f . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . f f b a a 4 f . . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . f f f f . . . . . . . . . . . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . f f f . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . f . f f f .
+        . f b b b f f f f f f . . . . . . . . . . . . . . . . . . . . . . . . . . . . . f f f b f b b b f
+        . . f a b b b b b b b f f . . . . . . . . . . . . . . . . . . . . . . . . . . f b b b b b a a f .
+        . . . f a a a a b b b b f f f f f . . . . . . . . . . . . . . . . . . . . . f f b b a a 4 4 f . .
+        . . . . f a a a a a b b b b f b 7 f . . . . . . . . . . . . . . . . . f . f b b a 4 4 4 f f . . .
+        . . . . . f a 4 a a a a b b b f b 7 f f . . . . . . . . . . . . . . f 7 f b b a 4 4 4 4 f . . . .
+        . . . . . f a 4 4 4 a 4 a b b b b f b 7 f . f . . . . . . . . . . f 7 f b b a a 4 4 4 4 f . . . .
+        . . . . . f a a a a a a a a b b b b f f 6 f b f . . . . . . f f f 7 f f b b a 4 4 4 4 4 f . . . .
+        . . f f f b b b b b b b b b b b f f f f b b b f . . . . . f b b b f f f f b b b b b 4 4 f . . . .
+        . f b b b b a a b b b b b b b f f f f f b b 6 f . . . . . . f f f f f b b b b a a b b b f . . . .
+        . f b a 4 a 4 4 4 4 4 a b b b b b b f f f 7 f . . . . . . . . f f b b f b a 4 4 4 4 a b b f . . .
+        . . f f f 4 4 4 4 4 a b b b a a b b f b b 6 f . . . . . . . . f f b b a b b a 4 4 4 f f f . . . .
+        . . . . . f 4 4 4 a a a 4 4 a a b f b b 7 1 f . . . . . . . f b b f b a a a b a 4 f . . . . . . .
+        . . . . . . f 4 b a 4 4 4 4 a b b b b b b 1 f . . . . . . f f b b b b b 4 4 4 a b f . . . . . . .
+        . . . . . . f b 4 4 4 4 4 4 b b a a a b b 6 f . . . . . f b 7 b a a a b 4 4 4 4 a f . . . . . . .
+        . . . . . . f b 4 f 4 4 4 b b a a a a a b 7 f f . . . . f b b b b 4 4 b b 4 f 4 4 f . . . . . . .
+        . . . . . . . f f f 4 4 a b 4 4 4 4 4 a a b 7 6 f . . . f 7 b 7 b b 4 4 a f . f f . . . . . . . .
+        . . . . . . . . . . f a b 4 4 4 4 4 4 4 a a b 7 6 f f f f 7 7 7 7 b b 4 a f . . . . . . . . . . .
+        . . . . . . . . . . f b a 4 4 4 4 4 4 4 4 a b f b 7 7 b 7 6 a 7 6 6 b b a b f . . . . . . . . . .
+        . . . . . . . . . . . f 4 4 f f f f f 4 4 a a b f 7 6 7 6 6 4 a a 6 6 7 f b f . . . . . . . . . .
+        . . . . . . . . . . f b f f . . . . . f f f b b 7 7 6 6 6 5 4 f 7 6 a 1 7 f . . . . . . . . . . .
+        . . . . . . . . . . . f . . . . . . . f 7 7 7 7 6 6 6 a 5 4 4 f f 7 6 a 1 f . . . . . . . . . . .
+        . . . . . . f . . . . . . . . . . . f 7 6 6 6 7 6 6 a 6 5 4 1 f . f 7 7 6 6 f . . . . . . . . . .
+        . . . . . f b f . . . . . . . . . f b 6 6 6 a a 6 6 5 4 4 a 6 f . f 7 a 7 6 5 f . . . . . . . . .
+        . . . . . f 7 7 f . . . . . . . f f 7 6 6 1 a a 6 6 a 4 f b b f . . f b f f f . . . . . . . . . .
+        . . . . f 7 7 1 f . . . . . . f b b 7 6 1 1 b f b 6 a f . f f f f . . f . . . . . . . . . . . . .
+        . . . . f 7 7 6 f . . . . . f b 7 f b 7 1 a f f f b b b f . . f f . . . . . . . . . . . . . . . .
+        . . . . f 7 6 6 f . . . . . f b 7 f f b b b f f f f f b b f . f b f . . . . . . . . . . . . . . .
+        . . . f b 7 6 6 f . . . . f b b a b f f f f . . . . f b b f . . f . . . . . . . . . . . . . . . .
+        . . . f b 7 b f . . . . f b b 7 a b b 7 f . . . . . . f f . . . . . . . . . . . . . . . . . . . .
+        . . . f b 6 f . . . . . . f b 6 4 b b b f . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . f 7 7 f . . . . . f f 7 a f f f f . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . f 7 7 f . . . . f b 7 6 4 f . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . f b 7 f . f f f b 6 a 4 f . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . f b 7 f 7 7 7 6 6 4 f . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . f a f b 7 6 6 6 6 4 4 f . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . f f b b b b b a f f . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        . . . . . . . f f f f f f . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+    `
+    ]
+
+
+    // creatures from the Undead Monsters, Golems and skeleton packs (art/undead_convert.py), drawn at 2x:
+    // pale lich, banshee, twin ghoul, gargoyle, gravewalker, gravecaller, bone guard, colossus, crawler
+    const UNDEAD: Image[] = [
+        img`
+            . . . . . . . . . . . . . . f . . . . . . .
+            . . . . . . . . . . f . . f e f f f . . . .
+            . . . . . . . . . f 4 f f f 2 5 5 e f f . .
+            . . . . . . . . . f 2 e 1 f 4 e 4 e f c f .
+            . . . . . . . . . f 4 5 5 5 5 5 4 f f 1 c f
+            . . . . . . . . . . f f 5 5 5 5 f . f 1 1 f
+            . . . . . . . . . . f 1 1 1 1 1 1 f c 1 c f
+            . . . . . . . . . . f 1 f f 1 1 f . f c f .
+            . . . . . . . . . . f 1 1 f 1 1 c f . f f .
+            . . . . . . . . . . . f f 1 f f c f f f c f
+            . . . . . . f f f f f f f f f f f f 1 f f .
+            . . . . . f f a 5 e f f f f d f . f f . . .
+            . . . . f d d e 4 a f f a a 4 f f f f f . .
+            . . . f d a a d f a a a a d f f d 5 f a f .
+            . . . f a a a d d d f d 4 d f d a 4 a a f .
+            . . f d a a f d d a 5 4 5 a f d a a 5 f . .
+            . f 4 5 5 5 f d d a 5 5 5 a f f f f f . . .
+            . f a d d a f d a a 5 5 5 a f . . . . . . .
+            . f f 1 1 f f d a a 5 5 5 a f . . . . . . .
+            . f f 1 f f f f f a 5 5 5 a d f . . . . . .
+            . f a f f f f a a a 5 5 5 a d f . . . . . .
+            . . f d f f d a a a 5 e 5 a d f . . . . . .
+            . . . f . f a a a a 5 e e 5 a f . . . . . .
+            . . . . f d d a a 5 e d d 5 a f . . . . . .
+            . . . . . f 4 d 5 e f f f e 4 d f . . . . .
+            . . . . . . f f f f . . . f f f . . . . . .
+        `,
+        img`
+            . . . . . . . . . . . . . . . . . . . . .
+            . . . . . . . . . f . . f . . . . . . . .
+            . . . . . f f f f 9 f f f f . f . . . . .
+            . . . f f 9 d f d 9 d 9 f 9 f d f . . . .
+            . . f d f f d d d d d d d d f d f . . . .
+            . . . f d d 9 d d d d d d d d f d f . . .
+            . . f f f f d d d d d 9 d d d d d f . . .
+            . f f 9 d d d d d 9 9 d d 9 9 d f . . . .
+            . f d d f 9 d d 9 6 6 9 6 9 9 d d f . . .
+            . . f f d d d 9 6 6 6 6 6 f 9 f 9 f . . .
+            . f d d d 9 9 d f f f 6 f f 9 9 d f . . .
+            . . f f 9 d f c c d 4 c c f 9 f f . . . .
+            . f d d f f 9 f 9 c 6 6 6 6 9 9 d f . . .
+            . . f 9 d 9 9 9 f c f f f d 9 f f . . . .
+            . . . f f f 9 9 9 f 6 f 6 d f 9 f . f . .
+            . . f f f f f f f c d c d f . f . f d f .
+            . f 6 f d f f f c 6 6 c c f f . . f c f .
+            . . f f 6 f c 1 1 6 6 c 6 f 1 f f 6 f d f
+            . . . f c c c f c 1 1 1 1 f c c 6 f . f .
+            . . . . f 6 c f f c 1 c f f f f f . . . .
+            . . . . . f f f f 1 1 1 f f c f . . . . .
+            . . . . . f 1 f c 1 1 1 f c 1 f . f f . .
+            . . . f . . f c 1 1 1 1 c f c f f 1 1 f .
+            . . f 1 f f 1 1 1 1 c 1 1 1 f f f f f . .
+            . f f f f f 1 1 1 1 1 1 1 f 1 1 1 f . . .
+            f c c f f 1 1 f f 1 1 1 f f f f f . . . .
+            . f f 1 1 f f f 6 f 1 1 f f c f f f . . .
+            . . . f f . f c f 1 f 1 f f f 1 1 c f . .
+            . . . . . f 1 f f 1 f f 1 f f f f f . . .
+            . . . . . f f f 1 f . . f 1 c f . . . . .
+            . . . . . . . f 1 f . . . f f . . . . . .
+            . . . . . . . . f . . . . . . . . . . . .
+        `,
+        img`
+            . . . . . . . . . . . . . . . f f f . . . . . . . .
+            . . . . . . . . f f f . . f f e e e f . . . . . . .
+            . . . . . . f f c d d f f e e e 4 4 4 f . . . . . .
+            . . . . . f c c c c c d e f a e e 4 e f . . . . . .
+            . . . . . f c c c c c c f a a a e e e f . . . . . .
+            . . . . . f c f c c c f f a f a a a a f . . . . . .
+            . . . . f c c f c c c f f a a a a a f . . . . . . .
+            . . . . f c f 5 5 c c d f a f f a a a f . . . . . .
+            . . . . . f c c c c c c a a 5 4 a a d f . . . . . .
+            . . . . . . f f c c d f f a a a a a a f . . . . . .
+            . . . . . f c c c f f f a a f a a d f . . . . . . .
+            . . . . f a c c c c c a a a a c c f . . . . . . . .
+            . . . f a a c c c c c c a a a f 8 f f f . f . f f .
+            . . . f a a a f c c c c a a a f f c c d f d f f e f
+            . . f a a a f c f d c c a a f 8 f c c 5 5 f f 8 f .
+            . . f a a d f f f c c c a a f 8 f f f f f 8 c f . .
+            . . f a d f . f c c c c c a f 5 f . . . f c f . . .
+            . f a a a f . . f c c c c c f 8 5 f f . f d f . . .
+            . f f d d f . . f c c c c c f f f 5 e f f d f . . .
+            . f c c 1 f . f c c c c c c f . . f 5 e f d f . . .
+            . f a a f d f f c c c c c c c f . . f 5 f f . . . .
+            . f a f f d f c c c c f f c c c f . . f . . . . . .
+            . . f f f d f c c c c f c c c c f . . . . . . . . .
+            . . . . f d f c c c c f f c c c d f . . . . . . . .
+            . . . . f f f c c c d f f c c c e f . . . . . . . .
+            . . . . . . f c c c f . . f c 5 e f . . . . . . . .
+            . . . . . . f c c d f . . . f 5 5 f . . . . . . . .
+            . . . . . . f c c c f . . . f 8 f . . . . . . . . .
+            . . . . . . f c c c f . . . f 5 f . . . . . . . . .
+            . . . . . . . f c f . . . . f 5 f . . . . . . . . .
+            . . . . . . . f f d f . . f c c 1 f . . . . . . . .
+            . . . . . . . f c c f . f f f 8 f e f . . . . . . .
+            . . . . . . . . f f . . . . . f . f . . . . . . . .
+        `,
+        img`
+            . . . . . . . . . . . . . . . . f f . . . . . . .
+            . . . . . . . . . . . . . f f f c c f . . . . . .
+            . . . . . . . . . . . . f c c 1 1 1 c f . . . . .
+            . . . . . . . . . . . f f c 1 1 1 1 1 c f . . f .
+            . . . . . . . . . f f c 1 c c 1 1 1 1 c f f f c f
+            . . . . . . . . f c f f c c f f c c f f f c c f .
+            . . f f f f . f c c c c f c f 4 f c d f f c f . .
+            . f c 1 c c f f 1 1 1 1 c f c 1 1 1 c c 1 c c f .
+            f c 1 1 1 c c c 1 1 f 1 1 1 c f f f c c 1 c c c f
+            . f c 1 1 c c 1 f f f f c c f c f c c 1 c c c 1 f
+            . f c c c 1 c 1 1 c c c c c f f c f f c c c c c f
+            . . f 1 c c c c c 1 1 1 c f f f f f c c c 1 1 c f
+            . . . f f f f c c c f f c c 1 1 f f f c 1 1 1 c f
+            . . . . . . . f f 1 c f f c 1 1 1 c f c c 1 f c f
+            . . . . . . f c c 1 c f f c c 1 c 1 f f c 1 f f .
+            . . . . . . f c 1 c c f . f f f c c f f c f . . .
+            . . . . . . . f c c f . . . f c f f . . f . . . .
+            . . . . . . . f c f . . . . f f . . . . . . . . .
+            . . . . . . f c 1 f . . . f c 1 f f . . . . . . .
+            . . . . . . . f f . . . . . f f . . . . . . . . .
+        `,
+        img`
+            . . . . . . f f f . . . . . . .
+            . . . . . f d d a f f . . . . .
+            . . . . f c c c d 1 a f . . . .
+            . . . f c c c c c c d f . . . .
+            . . f 1 1 1 c f c c c f . . . .
+            . . f c f 1 c f c c c f . . . .
+            . . f c f c f 5 c c f f . . . .
+            . . . f c f c c c c c f . . . .
+            . . . . f c f f f f f . . . . .
+            . . . . f a c c f f . . . . . .
+            . . . f a a d c c d f . . . . .
+            . . f c c c c c c c f . . . . .
+            . . f c c f c c c c f . . . . .
+            . . f c f f c c c f . . . . . .
+            . . f c d f f c c c f . . . . .
+            . f c c f . f f f f f . . . . .
+            . f c d f f d e 4 9 4 f . . . .
+            . f c d f f e e e e e e f . . .
+            . f c d f f e 4 e f e 4 d f . .
+            . f f f f e e 4 4 e e 4 d f . .
+            . f f . f e 4 4 f f e 4 4 f . .
+            . . f . f e 4 4 d f e 4 4 d f .
+            . . . . f e 4 4 f . f e 4 f . .
+            . . . . . f 4 4 f . f e 4 f . .
+            . . . . . f f 4 f . f e f f . .
+            . . . . . f 4 f . . f f 4 f . .
+            . . . . . f c f . . f e f d f .
+            . . . . . . f . . . . f . f . .
+        `,
+        img`
+            . . . . . . . . . . . . . . . . . . . . . . . . .
+            . . . . . . . . f f f f f . . . . . . . . . . . .
+            . . . . . . f f c c c c c f . . . . . . . f . . .
+            . . . . . f c c c c c f f c f . . . . f f d f . .
+            . . . . . f c c c c f 1 1 1 f . . . f e e e d f .
+            . . . . f c c c c f 1 1 1 1 f . . f e 4 4 4 4 d f
+            . . . . f c c c f 1 f f 1 f f . . f e c c c 4 4 f
+            . . . f c c c c f 1 f f 1 f f . . f e c c c 4 4 f
+            . . . f c c c c f f 1 1 1 1 f . . f f c c c e d f
+            . . . . f f f c c f f f f f f . f e f e d e f f .
+            . . . . . f c f c f f f f c f . f e f f f f . . .
+            . . . . . f f f f c c c f f . . f e f . . . . . .
+            . . . . . f f f f f f f f . . . f 4 f . . . . . .
+            . . . . f f f f f f c f f . . . f f . . . . . . .
+            . . . f 1 f f f f f c f f f . . f f . . . . . . .
+            . . . f c f f f f f c f f c f f e f . . . . . . .
+            . . . f c f . f f f f . f c f f e f . . . . . . .
+            . . f f f . f f f f f f . f f f f f . . . . . . .
+            . f c c f f c f f f f f f . f f 1 f . . . . . . .
+            . f c f f c f f f f f f f . f f f . . . . . . . .
+            . f 1 1 f c c f f 4 f c f . f f f . . . . . . . .
+            . f 1 f f c c c f f f c f . f e f . . . . . . . .
+            . . f f f c c c c c f c c f f e f . . . . . . . .
+            . . . . f c c c c c c c c f f e f . . . . . . . .
+            . . . f c c c c c c c c c f f f . . . . . . . . .
+            . . . f c c c c c c c c c f f f . . . . . . . . .
+            . . . f c c c c c c c c c f f f . . . . . . . . .
+            . . . f c c c c c c c c c f e f . . . . . . . . .
+            . . . f c c c c c c c c c f e f . . . . . . . . .
+            . . . f c f c f c c c c f f e f . . . . . . . . .
+            . . . f c c f 1 f c c c c f f f . . . . . . . . .
+            . . . . f f . f . f f f f . . . . . . . . . . . .
+        `,
+        img`
+            . . . . . . . . . . . . . f f . . . . . .
+            . . . . . . . . . . . . f d d f . . . . .
+            . . . . . . . . . . . f e e 4 d f . . . .
+            . . . . . . . . . . f e e 4 4 e f . . . .
+            . . . . . . . . . . f e d d 4 d d f . . .
+            . . . . . . . . . f e e 4 e 4 d e f . . .
+            . . . . . . . . . f e 4 d d 4 4 e d f . .
+            . . . . . . . . . f d d f f d c f d f . .
+            . . . . . . . . . f 4 4 f f 1 f f e f . .
+            . . . . . . . . . . f f 1 1 1 1 c f . . .
+            . . . . . . . . f f c f f f f f f . . . .
+            . . . . . . . f f c f f f f f . f f . . .
+            . . . . . . . f f c f f f c f f d e f . .
+            . . . . . . f f f f c f c c f f e e 4 f .
+            . . . . . f c f f f c e c f f e e e 4 e f
+            . . . . f 1 f . f f c 5 5 f f e f e d 4 f
+            . . . . f c f f c f c c c f f f f e d 4 f
+            . f f . f c f f f c c c f . f f f d d e f
+            f d d f 1 f . f f f f f f . f f f f d 4 f
+            . f e f 1 f f f c f e f f . f c f f d 4 f
+            . . f f 1 e d c c f c f f . f f f d d d f
+            . . . . f f e 4 d c c c f f f e f e e d f
+            . . . . . f c f e 4 d c f 1 f f e e d f .
+            . . . . . . f f f f e 4 f c f . f f f . .
+            . . . . . . f 1 1 c f c f f c f . . . . .
+            . . . . . . . f 1 1 f f f 1 f . . . . . .
+            . . . . . . . f f f f . f f . . . . . . .
+            . . . . . . . f f . . . f f f . . . . . .
+            . . . . . . . . . . . . . . . . . . . . .
+        `,
+        img`
+            . . . . . . . . f . . . . . . . . . . . .
+            . . . . . . . f 6 f . . . . . . . . . . .
+            . . . . . . . f 6 6 f . . . . f f . . . .
+            . . . . . . . f b 6 6 f . . f 7 6 f . . .
+            . . . . . . f f f f 6 6 f f b 6 6 f . . .
+            . . . . f f f f f f f f f f f 6 f . . . .
+            . . . . . f f f f 9 d c c c c c f . . . .
+            . . . . . f f f 9 9 6 d d d d c c f . . .
+            . f f f f f 9 f 9 f 7 6 d d d d c f . . .
+            f 6 6 6 f f 9 f 9 f 9 9 c c 9 d c f . . .
+            . f 6 6 6 f 9 f f f f 9 d d c d c f . . .
+            . f b 6 6 f 9 f f f f f f f c d c f . . .
+            . . f f f f d f 9 f f 6 9 d c 9 d f . . .
+            . . . f f f d f 9 f 9 f f d f 9 d c f f .
+            . . f f 9 f f f f 9 9 9 d f f f d 6 6 6 f
+            . . f f 9 9 f f f f f f f . f f 9 6 6 f .
+            . . f 9 6 f f f . f f f . . f f f c f . .
+            . f f 7 6 f f f . f f f f . f f d f c f .
+            . f f b 6 6 f 9 f f f 9 9 f f f f d c f .
+            . f f f f f f 9 f f f f 9 9 f f f 9 c f .
+            . . . . . . . f . . . . f f . . . f f . .
+        `,
+        img`
+            . . . . f f f f . . . . . . . . . . . . . . . . . . . . .
+            . . . f d c e e f . . . . . . . . . . . . . . . . . . . .
+            . . f d c c c c e f . . . . . . . . . . . . . . . . . . .
+            . . f e c c e c e d f . . . . . . . . . . . . . . . . . .
+            . . . f e f c e e f f f . . . . . . . . . . . . . . . . .
+            . . . f c e c e f f 9 9 f . . . . . . . . . . . . . . . .
+            . . . f c c e f f f 9 c 9 f . . . . . . . . . . . . . . .
+            . . . . f e f f f d d e e f f . . . . . . . . . . . . . .
+            . . . . f f f c e f f f e e d f . . . . . . . . . . . . .
+            . . . f 9 f d e c e f . f f c d f . . . . . f . . . . . .
+            . . f 9 f 9 e c e e f . f f c f . . . . . f 9 f . . . . .
+            . f d e c f c d f f f f d f e f . f . . f 9 c f . f . . .
+            . . f d f f 9 c d e e c 9 9 e d f 9 f . f 9 9 f f 9 f . .
+            . . f f f f f f e f c 9 f f f c f c 9 f 9 c c c c f . . .
+            . . f c d e f c e c d f f f e f e f 9 f c f 1 1 c f . . .
+            . . f c e f . f 9 f f f f d d f d f f 9 8 8 c c c 9 f f .
+            . . . f e d f f f f f f f f f f c f f 9 c c c c c 9 f 9 f
+            . . . f e f f f c 9 9 f f . . f f f c f 9 9 c c 9 f f f .
+            . f f f f f 9 f f f f f . . . f . . f f 9 f f 9 9 f . . .
+            . f f f f f f . . . . . . . . . . . . . f f f f f f . . .
+            . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+        `
+    ]
+
+    // ---- maps generated by art/gloom_maps.py (20 x 15 tiles each, run-length coded) ----
     const MAPS: Buffer[] = [
         hex`15031200020301000406060004060300020301000405030001070200040503000203040001020700010204000107020304000902050002030100010701020100010202000111030001020200010201070200020301000e020100030201030400010207000702010301000406090001020300020301000405030001070500010203000203030001020a0001020300020301000207010202070300030402000102030002030900030406001503`,
-        hex`15030401020304010303030101030101020307010202050105020203030101030302040101030101050201030401010301020801010301020703030202010203040102020201020302010202040102030101030201070102020101030602060102020201010202010103060203010203020105020101020303010203090101030202010102030601020307010102020104030d0104020103040102030501020302010402010312011503`,
-        hex`1504030803090208030402080309010803040108030602080209010802040108040902080204010803050308020904080209020803040508020403080204040802090204020902080404020802040209040802040309010803040209040803090108040405080409030406080204010803090308050401080209030802040108030902040a0804040308030401080309020802040208020405080204020804090204030802040208030904083304`,
-        hex`1512040a0212040b030a0212030a0112060a050b050a0107020a0112030a0207020a020b030a0306040a02120b0a0305020a020b0312010a030b020a0207060a030b0212020a030b040a0212050a020b0212030a010b030a0412020a030b020a02120107070a0212020a030b030a0212020a040b090a0207010a0212020a040b050a020b050a0312060a0207020a030b030a05120e0a0a12060a1012020a0912`,
-        hex`0912020c0a120100010d0100010d0100010d0100040c0100010d0100010d03000212020002010300040c0500020102120100010d0201010d0200040c0300040102120500010e070c010e01000301021202010300030c0111060c0300021203010200010c0107050c0107020c03000112120c0102140c021202010300010e070c010e0100010d0100010d021203010300080c0300010102120100010d0100010d0200010d0100010d0100010d0400030102120500030104000401020002120100010d0100010d010003010100010d0100010d0100040101001512`,
-        hex`1512030f0210030f010e030f0210040f0212010f0310080f0310030f0212030f010e030f0310030f010e040f0312060f0310070f0512020f010e060f010e050f0312120f0112040f0210020f010e0a0f0112030f0310060f010e060f0212120f0312030f010e030f0310020f010e030f0312070f0510060f0212010f03100a0f0310010f0212050f010e060f010e050f1512`,
+        hex`150304010203040103030301010301010203070102020501050202030301010303020401010301010502010304010103010208010103010207030302020102030401020202010203020101110102040102030101030201070102020101030602060102020201010202010103060203010203020105020101020303010203090101030202010102030601020307010102020104030d0104020103040102030501020302010402010312011503`,
+        hex`1504030803090208030402080309010803040108030602080209010802040108040902080204010803050308020904080209020803040508020403080204040802090204020902080404020802040209040802040309010803040209040803090108040405080409030406080204010803090308050401080209030802040108030902040a080404010801110108030401080309020802040208020405080204020804090204030802040208030904083304`,
+        hex`1512010a0111020a0212040b030a0212030a0112060a050b050a0107020a0112030a0207020a020b030a0306040a02120b0a0305020a020b0312010a030b020a0207060a030b0212020a030b040a0212050a020b0212030a010b030a0412020a030b020a02120107070a0212020a030b030a0212020a040b090a0207020a0112020a040b050a020b050a0312060a0207020a030b030a05120e0a0a12060a1012020a0912`,
+        hex`0912020c0a120100010d0100010d0100010d0100040c0100010d0100010d03000212020002010300040c0500020102120100010d0201010d0200040c0300040102120500010e070c010e01000301021202010300030c0111060c0300021203010200010c0107050c0107020c03000112120c0102140c021202010300010e070c010e0100010d0100010d021203010300080c0300010102120100010d0100010d0200010d0100010d0100010d0400030102120500030104000401020002120100010d010c010d010003010100010d0100010d0100040101000412010c1012`,
+        hex`1512030f0210030f010e030f0210040f0212010f0310080f0310030f0212030f010e030f0310030f010e040f0312060f0310070f0512020f010e060f010e050f0312010f0111100f0112040f0210020f010e0a0f0112030f0310060f010e060f0212120f0312030f010e030f0310020f010e030f0312070f0510060f0212010f03100a0f0310010f0212050f010e060f010e050f1512`,
+        hex`0312010c1112040c010e060c010e060c0212010c0111020c030b020c010d020c030b030c0212030c040b020c010d020c040b020c0212010e060c010e0312010e060c0412020c0312040c0312020b010c0312030b040c020b050c030b010c0212030b020c010e020c020b010c010e050c010b0212060c0612020c020b020c0212010c020d030c0112040f0112020c030b010c0212030c020b010c0112040f0112060c0212040b0a0c010e020c010e0212010e040c040b060c020b010c02120c0c010d050c1512`,
+        hex`1512030a0210030a0212030a0310020a0212010a0410030a0212020a04100107010a0212020a0310010a0107060a0310020a0312070a0212070a03120304040a0310050a030402120304020a0710030a03040212060a0210010e0210070a0212010a01110b0a01070310010a0112050a0210080a0210020a0212020a0310020a0107020a010e070a0212020a0210090a0210030a0312040a0410080a0512040a0310070a1712`,
     ]
-    const MNAME = ["ASHFALL", "WHISPERING WOODS", "SUNKEN MARSH", "BONE CRAG", "RUINED CHAPEL", "THE HOLLOW"]
+    // warps: map, x, y, to map, to x, to y
+    const WARP = hex`00130701010700130801010801000700120701000800120801130203010201130303010301130b02010b01130c02010c02000b01120b02000c01120c02130704010702130804010803000201120203000301120303090e040901030a0e040a0104000702120704000802120804090003090d040a00030a0d04130705010705000704110705000804110704030e06030106030004030d031309070109070009031209`
+    // the shrine in each area (x, y): you wake on the tile below it
+    const SHR = hex`08060306030a02010905020602020208`
+    // objectives (map, x, y), and per objective the tile to head for from each area
+    const GOAL = hex`000905041207060d0c07100a051007`
+    const ROUTE = hex`09050007000b00020007000703000009130713021307090e1207000703000009130713021307090e030e00070d0c000913071302000b1309090000070300100a130713021307090e1307100703000009`
+    const MNAME = ["ASHFALL", "WHISPERING WOODS", "SUNKEN MARSH", "BONE CRAG", "RUINED CHAPEL", "THE HOLLOW", "SUNKEN CRYPT", "CRYSTAL DEEPS"]
 
     const MW = 20
     const MH = 15
@@ -1133,35 +1861,54 @@ namespace Gloom {
     const WILD = hex`00010000000000000001000100000000010000`
     const T_SHRINE = 17
 
-    // ---- beasts ----
-    const SP_NAME = ["CINDRAKE", "MIREFANG", "BRAMBLEHART", "GLOOMWISP", "ROTBAT", "BRIARBAT", "FROSTDRAKE", "WRAITHEEL",
-        "ASHHOUND", "CINDERKNIGHT", "HOLLOW KNIGHT", "SORROWMOTH", "HOLLOW KING", "GRAVE GOBLIN", "BONEWALKER", "BOG SLIME",
-        "BOG MOTHER", "BONE TYRANT", "PYREWISP", "MOSSHOUND", "VOIDMOTH"]
-    // 12, 16, 17 are bosses (double health, can't be bound); 13-17 come from the asset bundle and are drawn at 2x
-    const EL_NAME = ["EMBER", "MIRE", "ROOT", "DUSK", "-"]
-    // element, base hp, atk, def, spd, moves x3
-    const SP = hex`00280d090b020003012c0b0b0a040005022e0a0c0906000703200c080d08090a03220b080e010e0a02260c0a0906010701320a0c06040b0c01240d090d05080100260e080c02010300340d0e050f020c03300f0e080d080c03240c090e09080a033c110f0a080d0a02220c080d01060e03280d0b0900080c012e0a0a06040b0a013e0e0d07050b0a033e100c0b080f0900220d080e02090302280d090c06010703260e090f08090a`
-    const MV_NAME = ["SCRATCH", "BITE", "EMBER BITE", "FLAME COIL", "TIDE FANG", "DROWN", "THORN WHIP", "ROOT DRAIN",
-        "SHADE", "HEX", "SOUL SIP", "MUD SLAM", "HARDEN", "CLEAVE", "SCREECH", "CRUSH"]
-    // element, power, effect (0 hit, 1 drain, 2 lower attack, 3 raise defence)
-    const MV = hex`04230000042d00000032000000460000013200000146000002320000022d01000337000003140200032d0100043c000004000300044600000400020004410000`
-    // wild beasts per map: 4 species + min level
-    const WILDS = hex`00000000000304050d0206070f030508090e12050b0e0d13080a14070b0b`
+    // ---- game data generated by art/gloom_data.py ----
+    const SP_NAME = [
+        "CINDRAKE", "MIREFANG", "BRAMBLEHART", "GLOOMWISP", "ROTBAT", "BRIARBAT", "FROSTDRAKE", "WRAITHEEL",
+        "ASHHOUND", "CINDERKNIGHT", "HOLLOW KNIGHT", "SORROWMOTH", "HOLLOW KING", "GRAVE GOBLIN", "BONEWALKER",
+        "BOG SLIME", "BOG MOTHER", "BONE TYRANT", "PYREWISP", "MOSSHOUND", "VOIDMOTH", "CINDRAGON", "MIREJAW",
+        "THORNSTAG", "WRAITHWISP", "HELLHOUND", "GOBLIN RAIDER", "BONE KNIGHT", "BOG OOZE", "GOBLIN KING",
+        "DUNGEON LORD", "EMBERLING", "FLAREWING", "SOLPHOENIX", "TIDELING", "TIDEDRAKE", "LEVIATHAN", "SILVERPUP",
+        "SILVERFANG", "MOONFANG", "GRAVEWALKER", "PLAGUE GHOUL", "BANSHEE", "WAILING QUEEN", "GARGOYLE", "STONEWING",
+        "TWIN GHOUL", "BONE GUARD", "BONE WARDEN", "CRAWLER", "GRAVECALLER", "EMBER GOLEM", "PALE LICH", "COLOSSUS"]
+    const N_SP = 54
+    const N_TAME = 47
+    const EL_NAME = [
+        "EMBER", "MIRE", "WILD", "DUSK", "-"]
+    // per species: element, hp, atk, def, spd, moves x3
+    const SP = hex`00280d090b020003012c0b0b0a040005022e0a0c0906000703200c080d08090a03220b080e010e0a022a0d0a0c06010701320a0c06040b0c01240d090d05080100260e080c02010300340d0e050f020c03300f0e080d080c03240c090e09080a033c110f0a080d1b02220c080d01060e03280d0b09000819012e0a0a06040b1a013e0e0d07050b1a033e100c0b080f1900220d080e02090302280d090c060107032c0f0a0f0809170034100b0c031c0201380e0d0b051c04023a0d0f0a061c07032a0f090e08170a0032110a0d031c02022c0f0a0e061c180334100e09190d0c013c0c0d07050b1a0240100d0c1c18060346120e0b1b090d002a0d0a0c1002110034100b0e101118003e130d0f111218012e0c0c0a011304013a0e0e0b041305014611100c04051402280d090e00151d02320f0b1015161d023c120c12161715032c0d0a08000a010338100c091c0a0903240e080f09080e032e110a1017090a022e0d0e0a0f010c023a0f110b0f1c0c03360f0b081c010a032c0c0f080d0c1903380f12090d190c031e0c080f01190e0332110b0c1b090a003c0e11060f030c0348120f0b1b090a01501013070f050c`
+    // per species: base sprite, two colour swaps, scale code, boss
+    const SRC = hex`0000000000000001000000000000020000000000000300000000000004000000000000040b090d080100000406030700000500000000000006000000000000070d030a0400000700000000000008000000000000090000000000010a0000000002000b0000000002000c0000000002000d0000000002010e000000000201030a040b030000060c0804060000080c0b0d0f010000040205040100010607070b0100020e0308090100030a0b05020100060e03040201000f000000000200100000000002001100000000020012000000000301130000000003011400000000000015000000000000150205040101001800000000000019000000000000190406050101001600000000000017000000000000170c010b0a01001e0000000002001e0c08040304001b0000000002001b060a090b04001d0000000002001d010c0c0d04001c000000000200200000000002002004020c010400220000000002001f000000000200210605070402001a00000000020121000000000401`
+    // per species: evolves into (255 = none), at level
+    const EVO = hex`150e160e170e180d050cff00ff00ff00190eff00ff00140fff001a0c1b0e1c0cff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00200a2112ff00230a2412ff00260a2712ff00290eff002b0fff002d0eff00ff00300eff00ff00ff00ff00ff00ff00`
+    const MV_NAME = [
+        "SCRATCH", "BITE", "EMBER BITE", "FLAME COIL", "TIDE FANG", "DROWN", "THORN WHIP", "ROOT DRAIN", "SHADE",
+        "HEX", "SOUL SIP", "MUD SLAM", "HARDEN", "CLEAVE", "SCREECH", "CRUSH", "PECK", "FLAME WING", "SOLAR FLARE",
+        "BUBBLE", "TIDAL CRASH", "SILVER BITE", "MOON FANG", "LUNAR HOWL", "WAR CRY", "BONE RATTLE", "SLIME SURGE",
+        "DARK BOLT", "REND", "LICK WOUNDS"]
+    // per move: element, power, effect, accuracy
+    const MV = hex`04230064042d005f0032045f004604550132005f014605550232055f022d01640337005f03140264032d0164013c085a040003640446005a040002640441005a042807640041045f005f045001280864015f0550022d07640241055f035a025504000964033c055a0137065f0350005a0450085504000664`
+    // per area: six wild species, lowest level
+    const WILDS = hex`0000000000000103040d0001020306070f0301050608090e12000d060b0e1a131c18090a141b1916170d282a2f312e320a2c33061207080a`
+    const STARTERS = [31, 34, 37]
 
     const NAMES = ["WREN", "ELDER ODO", "VESPER", "MORWEN", "GRISK", "HOLLOW KING"]
     const COL = [15, 10, 1, 15]
-    // npcs: map, x, y, sprite, script
-    const NPC = [0, 9, 5, 0, 0, 2, 5, 4, 2, 1, 3, 14, 5, 3, 2, 4, 10, 5, 4, 3, 4, 18, 7, 1, 4, 5, 16, 7, 5, 5, 2, 15, 9, 6, 6, 3, 9, 12, 7, 7]
-    // warps: map, x, y, to map, to x, to y
-    const WARP = [0, 19, 7, 1, 1, 7, 0, 19, 8, 1, 1, 8, 1, 0, 7, 0, 18, 7, 1, 0, 8, 0, 18, 8,
-        1, 19, 2, 3, 1, 2, 1, 19, 3, 3, 1, 3, 1, 19, 11, 2, 1, 11, 1, 19, 12, 2, 1, 12,
-        2, 0, 11, 1, 18, 11, 2, 0, 12, 1, 18, 12, 2, 19, 7, 4, 1, 7, 2, 19, 8, 4, 1, 8,
-        3, 0, 2, 1, 18, 2, 3, 0, 3, 1, 18, 3, 3, 9, 14, 4, 9, 1, 3, 10, 14, 4, 10, 1,
-        4, 0, 7, 2, 18, 7, 4, 0, 8, 2, 18, 8, 4, 9, 0, 3, 9, 13, 4, 10, 0, 3, 10, 13,
-        4, 19, 7, 5, 1, 7, 5, 0, 7, 4, 17, 7, 5, 0, 8, 4, 17, 7]
+    // npcs: map, x, y, sprite, script. Sprites 0-4 are people; 5+ are bosses (BOSS_SP)
+    const NPC = [0, 9, 5, 0, 0, 2, 5, 4, 2, 1, 3, 14, 5, 3, 2, 4, 10, 5, 4, 3, 4, 18, 7, 1, 4, 5, 16, 7, 5, 5,
+        2, 15, 9, 6, 6, 3, 9, 12, 7, 7, 0, 11, 6, 4, 8, 1, 16, 6, 8, 9, 5, 4, 12, 9, 10, 6, 13, 12, 10, 11, 7, 16, 10, 11, 12]
+    const N_NPC = 13
+    // hollow king, bog mother, bone tyrant, goblin king, dungeon lord, pale lich, colossus
+    const BOSS_SP = hex`0c10111d1e3435`
+    // the bag: tonic, ether, lantern, great lantern, revive, smoke
+    const IT_NAME = ["TONIC", "ETHER", "LANTERN", "GREAT LANTERN", "REVIVE", "SMOKE"]
+    const IT_INFO = ["WREN + BEAST +30 HP", "WREN +12 MP", "BIND A BROKEN BEAST", "BIND, BETTER ODDS", "WAKE A FALLEN BEAST", "ESCAPE A WILD FIGHT"]
+    const PRICE = hex`0f14193c280f`
+    const SHOP_A = hex`00010205`               // Tallow's stall in Ashfall
+    const SHOP_B = hex`000102030405`           // the chapel peddler
     // flags
     const F_START = 1
-    const F_FORK = 2
+    const F_SEAL1 = 2               // the crypt seal
+    const F_SEAL2 = 1024            // the deeps seal
     const F_MORWEN = 4
     const F_GRISK = 8
     const F_CHARM = 16
@@ -1170,10 +1917,12 @@ namespace Gloom {
     const F_SPARED = 128
     const F_KING = 256
     const F_TAMEDKING = 512
-    const F_CHAPEL = 1024
     const F_TOOKLAMP = 2048
     const F_BOGM = 4096
     const F_TYRANT = 8192
+    const F_GKING = 16384
+    const F_DLORD = 32768
+    const SAVE_VER = 77
 
     // ---- state ----
     let map = 0
@@ -1185,11 +1934,14 @@ namespace Gloom {
     let fy = 5
     let steps = 0
     let flags = 0
-    let lanterns = 0
-    let tonics = 0
-    let dex = 0                     // bit per species ever bound
+    let gold = 0
+    let bag: number[] = [0, 0, 0, 0, 0, 0]
+    let wHp = 0                     // Wren fights beside the lead beast
+    let wMp = 0
+    let dexA = 0                    // bit per species ever bound (0-29, 30+)
+    let dexB = 0
     let homeMap = 0                 // where you wake after a defeat
-    let mode = 0                    // 0 walk, 1 battle, 2 party, 3 choice, 4 ending, 5 encounter flash
+    let mode = 0                    // 0 walk, 1 battle, 2 party, 3 choice, 6 shop
     let banner = 0
     let pSp: number[] = []
     let pLv: number[] = []
@@ -1206,26 +1958,32 @@ namespace Gloom {
     let chO: string[] = []
     let chSel = 0
     let chId = 0
+    // shop
+    let shop: Buffer = null
+    let shopSel = 0
+    let shopName = ""
 
     let cur: Buffer = null
-    let SPR: Image[] = []
-    function boss(sp: number): boolean { return sp == 12 || sp == 16 || sp == 17 }
-    function big(sp: number): number { return sp >= 13 && sp <= 17 ? 2 : 1 }
-    // draw a beast standing on (cx, bottom), at 2x for the small bundle creatures
-    function drawBeast(t: Image, im: Image, cx: number, by: number, s: number) {
-        const w = im.width * s
-        const h = im.height * s
-        t.blit(cx - (w >> 1), by - h, w, h, im, 0, 0, im.width, im.height, true, false)
-    }
-    // every species: a base picture and up to two colour swaps (new beasts dyed from old ones)
-    const SRC = hex`00000000000100000000020000000003000000000400000000040b090d08000406030705000000000600000000070d030a040700000000080000000009000000000a000000000b000000000c000000000d000000000e00000000030a040b03060c080406080c0b0d0f`
-    function buildSprites() {
-        const base = MON.concat([KING]).concat(BUNDLE)
-        for (let i = 0; i < 21; i++) {
-            let m = base[SRC[i * 5]]
-            if (SRC[i * 5 + 1]) { m = m.clone(); m.replace(SRC[i * 5 + 1], SRC[i * 5 + 2]); m.replace(SRC[i * 5 + 3], SRC[i * 5 + 4]) }
-            SPR.push(m)
+    let BASE: Image[] = []
+    let SPRC: Image[] = []
+    const SCL = [1, 1.25, 2, 1.5, 2.5]
+    function boss(sp: number): boolean { return SRC[sp * 7 + 6] == 1 }
+    function scl(sp: number): number { return SCL[SRC[sp * 7 + 5]] }
+    // a species' picture: its base sprite with up to two colour swaps, built on first use
+    function spr(sp: number): Image {
+        if (!SPRC[sp]) {
+            const o = sp * 7
+            let m = BASE[SRC[o]]
+            if (SRC[o + 1]) { m = m.clone(); m.replace(SRC[o + 1], SRC[o + 2]); if (SRC[o + 3]) m.replace(SRC[o + 3], SRC[o + 4]) }
+            SPRC[sp] = m
         }
+        return SPRC[sp]
+    }
+    // draw a picture standing on (cx, bottom) at scale s
+    function drawBeast(t: Image, im: Image, cx: number, by: number, s: number) {
+        const w = Math.round(im.width * s)
+        const h = Math.round(im.height * s)
+        t.blit(cx - (w >> 1), by - h, w, h, im, 0, 0, im.width, im.height, true, false)
     }
     function tile(x: number, y: number): number {
         if (x < 0 || y < 0 || x >= MW || y >= MH) return 18
@@ -1236,12 +1994,45 @@ namespace Gloom {
     function stat(sp: number, k: number, lv: number): number { return Math.idiv(SP[sp * 8 + 1 + k] * (lv + 8), 16) }
     function need(lv: number): number { return lv * 10 }
     function say(lines: string[], done: () => void) { OS.story(lines, NAMES, PORT, COL, done, null) }
+    function wLv(): number { let m = 1; for (const l of pLv) m = Math.max(m, l); return m }
+    function wMax(): number { return 30 + wLv() * 5 }
+    function mMax(): number { return 10 + wLv() * 2 }
+    function nMoves(lv: number): number { return lv >= 7 ? 3 : 2 }
 
+    function bound(sp: number): boolean { return sp < 30 ? (dexA & (1 << sp)) != 0 : (dexB & (1 << (sp - 30))) != 0 }
     function addBeast(sp: number, lv: number, hp: number) {
         pSp.push(sp); pLv.push(lv); pHp.push(hp); pXp.push(0)
-        if (!boss(sp)) dex |= 1 << sp
+        if (!boss(sp)) { if (sp < 30) dexA |= 1 << sp; else dexB |= 1 << (sp - 30) }
     }
-    function healAll() { for (let i = 0; i < pSp.length; i++) pHp[i] = maxHp(pSp[i], pLv[i]) }
+    function healAll() { for (let i = 0; i < pSp.length; i++) pHp[i] = maxHp(pSp[i], pLv[i]); wHp = wMax(); wMp = mMax() }
+    function countDex(): number { let n = 0; for (let i = 0; i < N_SP; i++) if (bound(i)) n++; return n }
+    // evolve beast i if it is due: returns the line to announce it ("" if nothing happens)
+    function evolve(i: number): string {
+        const sp = pSp[i]
+        const into = EVO[sp * 2]
+        if (into == 255 || pLv[i] < EVO[sp * 2 + 1]) return ""
+        const old = maxHp(sp, pLv[i])
+        pSp[i] = into
+        pHp[i] = Math.max(1, pHp[i] + maxHp(into, pLv[i]) - old)
+        if (into < 30) dexA |= 1 << into; else dexB |= 1 << (into - 30)
+        return SP_NAME[sp] + " EVOLVED INTO " + SP_NAME[into] + "!"
+    }
+    function evolveAll(): string[] {
+        const out: string[] = []
+        for (let i = 0; i < pSp.length; i++) { const e = evolve(i); if (e) out.push("0:" + e) }
+        return out
+    }
+
+    const SEALS = "2:TWO SEALS HOLD HIS GATE: A LICH IN THE CRYPT BELOW US, A COLOSSUS IN THE DEEPS EAST OF THE CRAG."
+    const GOAL_TXT = ["TALK TO ELDER ODO", "REACH THE RUINED CHAPEL", "BREAK THE CRYPT SEAL", "BREAK THE DEEPS SEAL", "FACE THE HOLLOW KING", "THE VALE IS FREE"]
+    // the current objective: an index into GOAL / GOAL_TXT (5 = none left)
+    function goal(): number {
+        if (!has(F_START)) return 0
+        if (!has(F_VESPER)) return 1
+        if (!has(F_SEAL1)) return 2
+        if (!has(F_SEAL2)) return 3
+        return has(F_KING) ? 5 : 4
+    }
 
     // ================= choices =================
     function choose(q: string, opts: string[], id: number) {
@@ -1250,35 +2041,39 @@ namespace Gloom {
     function chosen(id: number, k: number) {
         mode = 0
         if (id == 0) {                                   // first beast
-            addBeast(k, 5, maxHp(k, 5))
+            addBeast(STARTERS[k], 5, maxHp(STARTERS[k], 5))
             flags |= F_START
-            lanterns = 5; tonics = 3
-            say(["1:TAKE FIVE LANTERNS AND THREE TONICS. WEAKEN A HOLLOWED BEAST, THEN RAISE THE LANTERN.",
-                "1:THE HOLLOW LIES PAST THE RUINED CHAPEL. GO EAST."], null)
+            bag = [3, 2, 5, 0, 0, 1]
+            gold = 40
+            healAll()
+            say(["1:" + SP_NAME[STARTERS[k]] + " IT IS. TAKE HER BLADE AND SCEPTER TOO, AND FIGHT BESIDE IT.",
+                "1:THE HOLLOWED WEAR A SHADOW THAT TURNS STEEL. BURN IT OFF WITH LIGHT, WEAKEN THE BEAST, THEN RAISE A LANTERN.",
+                "1:STRIKES BUILD FOCUS FOR YOUR SKILLS. WHEN ONE GATHERS DARKNESS, GUARD OR SEAL IT.",
+                "1:TALLOW SELLS TONICS AND LANTERNS BY THE WELL. THE HOLLOW LIES PAST THE RUINED CHAPEL. GO EAST."], null)
         } else if (id == 1) {                            // Morwen
             flags |= F_MORWEN
-            if (k == 0) { flags |= F_CHARM; lanterns += 3; say(["3:YOUR LANTERNS WILL BURN BRIGHTER. THE DARK LETS GO MORE EASILY NOW."], null) }
-            else { pLv[0] += 2; healAll(); say(["3:" + SP_NAME[pSp[0]] + " DRANK THE MOONWATER. IT IS STRONGER NOW."], null) }
+            if (k == 0) { flags |= F_CHARM; bag[2] += 3; say(["3:YOUR LANTERNS WILL BURN BRIGHTER. THE DARK LETS GO MORE EASILY NOW."], null) }
+            else { pLv[0] += 2; healAll(); say(["3:" + SP_NAME[pSp[0]] + " DRANK THE MOONWATER. IT IS STRONGER NOW."].concat(evolveAll()), null) }
         } else if (id == 2) {                            // Grisk
             flags |= F_GRISK
             if (k == 0) { flags |= F_SIGIL; say(["4:THE EMBER SIGIL. ALL YOUR BEASTS WILL BITE HARDER."], null) }
-            else { tonics += 5; say(["4:FIVE TONICS. DON'T WASTE THEM ON SCRATCHES."], null) }
+            else { bag[0] += 4; bag[1] += 3; say(["4:FOUR TONICS, THREE ETHERS. DON'T WASTE THEM ON SCRATCHES."], null) }
         } else if (id == 3) {                            // Vesper's fate
             if (k == 0) {
-                flags |= F_SPARED; lanterns += 4
-                say(["2:YOU LET ME GO? TAKE MY LANTERNS. WHEN YOU FACE HIM, I'LL BE THERE."], null)
+                flags |= F_SPARED; bag[2] += 4
+                say(["2:YOU LET ME GO? TAKE MY LANTERNS. WHEN YOU FACE HIM, I'LL BE THERE.", SEALS], null)
             } else {
                 flags |= F_TOOKLAMP; for (let i = 0; i < pLv.length; i++) pLv[i]++
                 healAll()
-                say(["0:THEIR STRENGTH IS MINE NOW. GO HOME, VESPER."], null)
+                say(["0:THEIR STRENGTH IS MINE NOW. GO HOME, VESPER.", SEALS].concat(evolveAll()), null)
             }
         } else if (id == 4) {                            // the Hollow King
             flags |= F_KING
             const spared = has(F_SPARED)
             if (k == 0) {
                 flags |= F_TAMEDKING
+                if (pSp.length >= 6) { pSp.pop(); pLv.pop(); pHp.pop(); pXp.pop() }
                 addBeast(12, 16, maxHp(12, 16))
-                if (pSp.length > 4) { pSp.removeAt(0); pLv.removeAt(0); pHp.removeAt(0); pXp.removeAt(0) }
                 ending("THE LANTERN KING", spared ?
                     ["5:THE LIGHT... I REMEMBER. I WAS A GUARDIAN ONCE.",
                         "2:HE'S FREE, WREN. EVERY HOLLOWED BEAST IN THE VALE IS FREE."] :
@@ -1294,13 +2089,13 @@ namespace Gloom {
 
     function ending(title: string, lines: string[]) {
         say(lines, function () {
-            OS.submitScore(12, countDex() * 100 + pLv[0])
+            OS.submitScore(12, countDex() * 100 + wLv())
             music.powerUp.play()
             OS.toast("THE END: " + title)
+            healAll()
             enterMap(0, 8, 7)
         })
     }
-    function countDex(): number { let n = 0; for (let i = 0; i < 21; i++) if (dex & (1 << i)) n++; return n }
 
     // ================= scripts =================
     function npcVisible(i: number): boolean {
@@ -1309,18 +2104,30 @@ namespace Gloom {
         if (s == 5) return !has(F_KING)
         if (s == 6) return !has(F_BOGM)
         if (s == 7) return !has(F_TYRANT)
+        if (s == 9) return !has(F_GKING)
+        if (s == 10) return !has(F_DLORD)
+        if (s == 11) return !has(F_SEAL1)
+        if (s == 12) return !has(F_SEAL2)
         return true
     }
     function npcAt(x: number, y: number): number {
-        for (let i = 0; i < 8; i++)
+        for (let i = 0; i < N_NPC; i++)
             if (NPC[i * 5] == map && NPC[i * 5 + 1] == x && NPC[i * 5 + 2] == y && npcVisible(i)) return i
         return -1
     }
+    function openShop(list: Buffer, name: string) { shop = list; shopSel = 0; shopName = name; mode = 6 }
     function script(s: number) {
         if (s == 0) {
-            say([!has(F_START) ? "1:WREN, CHOOSE YOUR BEAST." :
-                (has(F_VESPER) ? "1:THE CHAPEL IS CLEAR? THEN ONLY THE HOLLOW REMAINS. THE KING WAITS AT ITS HEART." :
-                    "1:THE WOODS SPLIT IN TWO. MORWEN THE WITCH LIVES IN THE MARSH, GRISK THE HERMIT ON THE CRAG. BOTH ROADS END AT THE CHAPEL.")], null)
+            if (!has(F_START)) {
+                say(["1:WREN, CHOOSE ONE. EACH HAS SLEPT IN MY CELLAR SINCE THE SHADOW CAME."],
+                    function () { choose("CHOOSE YOUR BEAST", ["EMBERLING", "TIDELING", "SILVERPUP"], 0) })
+                return
+            }
+            const g = goal()
+            say([g == 1 ? "1:THE WOODS FORK: MORWEN IN THE MARSH, GRISK ON THE CRAG. BOTH ROADS REACH THE CHAPEL." :
+                (g < 4 ? "1:TWO SEALS HOLD HIS GATE: IN THE CRYPT UNDER THE CHAPEL, AND THE DEEPS EAST OF THE CRAG." :
+                    "1:THE GATE IS OPEN. END THIS, WREN."),
+                "1:THE GOLD MARK BY YOUR FEET POINTS THE WAY."], null)
         } else if (s == 1) {
             if (has(F_MORWEN)) { healAll(); say(["3:REST, CHILD. YOUR BEASTS ARE MENDED."], null); return }
             say(["3:A WARDEN'S CHILD. I CAN BLESS YOUR LANTERNS, OR YOUR BEAST. CHOOSE."],
@@ -1328,24 +2135,26 @@ namespace Gloom {
         } else if (s == 2) {
             if (has(F_GRISK)) { healAll(); say(["4:SIT BY THE FIRE. YOUR BEASTS ARE RESTED."], null); return }
             say(["4:HAH. ANOTHER FOOL WITH A LANTERN. I WAS A WARDEN ONCE. PICK A GIFT."],
-                function () { choose("GRISK'S GIFT", ["THE EMBER SIGIL", "FIVE TONICS"], 2) })
-        } else if (s == 3) {
-            healAll(); homeMap = 4
-            say(["0:THE SHRINE MENDS MY BEASTS. I'LL WAKE HERE IF I FALL."], function () { OS.save(true) })
-        } else if (s == 4) {
+                function () { choose("GRISK'S GIFT", ["THE EMBER SIGIL", "TONICS AND ETHERS"], 2) })
+        } else if (s == 3) openShop(SHOP_B, "PEDDLER'S CART")
+        else if (s == 8) openShop(SHOP_A, "TALLOW'S STALL")
+        else if (s == 4) {
             say(["2:I'M VESPER. MY BEASTS KEEP THE KING'S DARK. IT MAKES THEM STRONGER.",
                 "0:IT'S EATING THEM ALIVE.",
                 "2:THEN TAKE THE GATE FROM ME."],
-                function () { battle([4, 10], [9, 10], 1) })
+                function () { battle([4, 10, 26], [9, 10, 11], 1) })
         } else if (s == 5) {
             const lines = ["5:A LITTLE LIGHT, COME TO DIE IN MY DARK. EVERY BEAST YOU BOUND WAS MINE FIRST."]
             if (has(F_SPARED)) lines.push("2:NOT THIS TIME! WREN, I'LL HOLD HIS SHADOWS BACK. GO!")
-            say(lines, function () { battle([12], [has(F_SPARED) ? 14 : 16], 2) })
-        } else if (s == 6) {
-            say(["0:THE BOG HEAVES. A HILL OF HOLLOWED SLIME RISES ACROSS THE PATH: THE BOG MOTHER."], function () { battle([16], [9], 3) })
-        } else {
-            say(["0:BONES RATTLE IN THE ASH. A CROWNED SKELETON CLAWS ITS WAY OUT: THE BONE TYRANT."], function () { battle([17], [10], 3) })
-        }
+            if (has(F_DLORD)) lines.push("0:WITHOUT HIS JAILER, HIS DARK IS THINNER.")
+            say(lines, function () { battle([12], [(has(F_SPARED) ? 14 : 16) - (has(F_DLORD) ? 1 : 0)], 2) })
+        } else if (s == 6) say(["0:THE BOG HEAVES. A HILL OF SLIME RISES: THE BOG MOTHER."], function () { battle([16], [9], 3) })
+        else if (s == 7) say(["0:BONES RATTLE. A CROWNED SKELETON CLAWS OUT: THE BONE TYRANT."], function () { battle([17], [10], 3) })
+        else if (s == 9) say(["0:THE GOBLINS HAVE CROWNED A KING IN THE DARK. HE BARS THE OLD TRAIL."], function () { battle([29], [8], 3) })
+        else if (s == 10) say(["0:A LORD OF CHAINS GUARDS THE HOLLOW'S VAULT. THE KING'S JAILER."], function () { battle([30], [13], 3) })
+        else if (s == 11) say(["0:A PALE LICH SITS ON THE FIRST SEAL. ITS BOOK WHISPERS MY MOTHER'S NAME.",
+            "5:SHE SEALED ME ONCE. MY SERVANT WILL NOT LET YOU UNDO IT."], function () { battle([52], [13], 3) })
+        else say(["0:THE CRYSTALS RISE: A COLOSSUS, THE SECOND SEAL GLOWING IN ITS CHEST."], function () { battle([53], [13], 3) })
     }
 
     // ================= overworld =================
@@ -1363,25 +2172,34 @@ namespace Gloom {
     }
     function arrive() {
         for (let i = 0; i < WARP.length; i += 6)
-            if (WARP[i] == map && WARP[i + 1] == px && WARP[i + 2] == py) { enterMap(WARP[i + 3], WARP[i + 4], WARP[i + 5]); return }
+            if (WARP[i] == map && WARP[i + 1] == px && WARP[i + 2] == py) {
+                if (WARP[i + 3] == 5 && !(has(F_SEAL1) && has(F_SEAL2))) {      // the King's gate stays shut
+                    px = fx = px - 1
+                    say([has(F_VESPER) ? "0:THE GATE WON'T MOVE. BOTH SEALS MUST BREAK FIRST." :
+                        "0:A SEALED GATE. SOMEONE HERE MUST KNOW MORE."], null)
+                    return
+                }
+                enterMap(WARP[i + 3], WARP[i + 4], WARP[i + 5]); return
+            }
         steps++
         if (WILD[tile(px, py)] && steps > 3 && Math.random() < 0.13) {
             steps = 0
-            const w = map * 5
-            battle([WILDS[w + randint(0, 3)]], [WILDS[w + 4] + randint(0, 3)], 0)
+            const w = map * 7
+            battle([WILDS[w + randint(0, 5)]], [WILDS[w + 6] + randint(0, 3)], 0)
         }
+    }
+    // shrines heal, save, and mark where you wake
+    function shrine() {
+        healAll(); homeMap = map
+        music.baDing.play()
+        say(["0:THE SHRINE MENDS US ALL. I'LL WAKE HERE IF I FALL."], function () { OS.save(true) })
     }
     function interact() {
         const dx = face == 2 ? -1 : (face == 3 ? 1 : 0)
         const dy = face == 0 ? 1 : (face == 1 ? -1 : 0)
         const n = npcAt(px + dx, py + dy)
         if (n >= 0) { script(NPC[n * 5 + 4]); return }
-        const t = tile(px + dx, py + dy)
-        if (t == T_SHRINE) {
-            healAll(); homeMap = map
-            music.baDing.play()
-            say(["0:THE SHRINE MENDS MY BEASTS. I'LL WAKE HERE IF I FALL."], function () { OS.save(true) })
-        }
+        if (tile(px + dx, py + dy) == T_SHRINE) shrine()
     }
     function updateWalk(dt: number) {
         if (mvT < 1) {
@@ -1410,50 +2228,85 @@ namespace Gloom {
     let eDefM = 1
     let pAtkM = 1
     let pDefM = 1
-    let ctx = 0                     // 0 wild, 1 Vesper, 2 the King, 3 a route boss
+    let ctx = 0                     // 0 wild, 1 Vesper, 2 the King, 3 a boss on the road
     let result = 0                  // 1 won, 2 lost, 3 fled, 4 tamed
-    let phase = 0                   // 0 messages, 1 menu, 2 moves, 3 swap
+    let phase = 0                   // 0 messages, 1 Wren's menu, 2 the beast's moves, 3 swap, 4 skill/magic/item list
     let forced = false
     let sel = 0
-    let dEH = 0
-    let dPH = 0
-    let shakeE = 0
-    let shakeP = 0
+    let top = 0                     // first row shown in a scrolling list
+    let cat = 0                     // list in phase 4: 1 skill, 2 magic, 3 item
+    let wCode = 0                   // Wren's action: cat * 8 + entry (0 = fight)
+    let eSh = 0                     // shadow layers: halve physical hits, block taming
+    let eCharge = false             // gathering darkness: a burst next turn
+    let eAct = 0                    // the foe's planned move: 0-2 a move slot, 3 gather darkness, 4 burst
+    let eOnW = false                // ... and whether it aims at Wren
+    let eSt = 0                     // status: 0 none, 1 burning, 2 bound
+    let eStT = 0
+    let pSt = 0
+    let pStT = 0
+    let guard = false
+    let rally = 0
+    let focus = 0
+    let rounds = 0
+    let pDown = false
     let eGone = false
     let ePure = false
     let eImg: Image = null
     let eGlow: Image = null
     let pImg: Image = null
     let bg: Image = null
+    // message queue: text, the health each bar shows meanwhile, and what to animate
     const qT: string[] = []
-    const qE: number[] = []
-    const qP: number[] = []
-    const qA: number[] = []
-    let qOn = false
+    const qN: number[] = []         // eHp, beast hp, wHp, action, element per message
     let typeN = 0
+    let curMsg = ""
+    let dE = 0
+    let dP = 0
+    let dW = 0
+    let dEH = 0
+    let dPH = 0
+    // animation: who lunges (0 Wren, 1 beast, 2 foe), the effect and where
+    let lunA = -1
+    let lunT = 0
+    let fxK = -1
+    let fxT = 0
+    let fxX = 0                     // where an effect lands: -1 foe, -2 beast, -3 Wren, -4 the party
+    let EX = 122                    // where the foe and the lead beast stand (set each frame from their widths)
+    let BX = 76
+    let fxY = 0
+    let shakeE = 0
+    let shakeP = 0
+    let shakeW = 0
+    let pose = 0
+    let poseT = 0
+    let evoT = 0
+    let shown = 0                   // the species on screen (it changes only when the evolution is shown)
 
-    function push(s: string, a: number) { qT.push(s); qE.push(eHp); qP.push(pHp[0]); qA.push(a) }
+    function push(s: string, a: number, el: number) { qT.push(s); qN.push(eHp); qN.push(pHp[0]); qN.push(wHp); qN.push(a); qN.push(el) }
+    function say1(s: string) { push(s, 0, 0) }
     function eName(): string { return (ctx == 1 ? "FOE " : (ePure ? "" : "HOLLOWED ")) + SP_NAME[eSp] }
+    function lead(): string { return SP_NAME[pSp[0]] }
 
     function setEnemy() {
         eSp = eTeam[eI]; eLv = eLvs[eI]
         eMax = maxHp(eSp, eLv) * (boss(eSp) ? 2 : 1); eHp = eMax; dEH = eMax
-        eAtkM = 1; eDefM = 1; eGone = false; ePure = false
-        eImg = SPR[eSp].clone()
+        eAtkM = 1; eDefM = 1; eGone = false; ePure = false; eCharge = false; eSt = 0
+        eSh = boss(eSp) ? 2 : 1
+        eImg = spr(eSp).clone()
+        eImg.flipX()
         eImg.replace(5, 2)                                // hollowed: the eyes burn red
         eGlow = eImg.clone()
         for (let c = 1; c < 16; c++) eGlow.replace(c, 10)
     }
-    function setLead() { pImg = SPR[pSp[0]].clone(); pImg.flipX(); pAtkM = 1; pDefM = 1; dPH = pHp[0] }
+    function setLead() { shown = pSp[0]; pImg = spr(shown); pAtkM = 1; pDefM = 1; dPH = pHp[0]; rally = 0; pSt = 0; pDown = pHp[0] <= 0 }
 
     function battle(sps: number[], lvs: number[], c: number) {
-        eTeam = sps; eLvs = lvs; eI = 0; ctx = c; result = 0
+        eTeam = sps; eLvs = lvs; eI = 0; ctx = c; result = 0; rounds = 0; focus = 0; guard = false
         // the first beast still standing leads
         for (let i = 0; i < pSp.length; i++) if (pHp[i] > 0) { swapTo(i); break }
-        setEnemy(); setLead()
+        setEnemy(); setLead(); planFoe()
         buildBg()
-        push(c == 1 ? "VESPER SENDS OUT " + SP_NAME[eSp] + "!" : (c >= 2 ? "THE " + SP_NAME[eSp] + " ATTACKS!" : "A " + eName() + " LUNGES FROM THE DARK!"), 6)
-        qOn = false
+        say1(c == 1 ? "VESPER SENDS OUT " + SP_NAME[eSp] + "!" : (c >= 2 ? "THE " + SP_NAME[eSp] + " ATTACKS!" : "A " + eName() + " LUNGES FROM THE DARK!"))
         mode = 1; phase = 0; nextMsg()
         music.zapped.play()
     }
@@ -1467,110 +2320,248 @@ namespace Gloom {
         const tel = SP[target * 8]
         if (mel == 3 && tel == 3) return 1.5
         if (mel > 2 || tel > 2) return 1
-        if ((mel + 2) % 3 == tel) return 1.5            // ember>root, root>mire, mire>ember
+        if ((mel + 2) % 3 == tel) return 1.5            // ember>wild, wild>mire, mire>ember
         if ((tel + 2) % 3 == mel) return 0.67
         return 1
     }
-    function attack(mine: boolean, mv: number) {
+    // damage from Wren: halved by the foe's shadow unless it pierces
+    function hitFoe(base: number, pierce: boolean): number {
+        const d = Math.max(1, Math.floor(base * (has(F_SIGIL) ? 1.2 : 1) / (eSh > 0 && !pierce ? 2 : 1) * (0.85 + Math.random() * 0.3) / eDefM))
+        eHp = Math.max(0, eHp - d)
+        return d
+    }
+    // a beast's move. mine: our lead attacks the foe; otherwise the foe attacks our lead, or Wren (onW)
+    function attack(mine: boolean, mv: number, onW: boolean) {
         const asp = mine ? pSp[0] : eSp
-        const dsp = mine ? eSp : pSp[0]
         const alv = mine ? pLv[0] : eLv
-        const fxk = MV[mv * 4 + 2]
-        const pw = MV[mv * 4 + 1]
-        let m = (mine ? SP_NAME[asp] : eName()) + " USES " + MV_NAME[mv] + "!"
-        let d = 0
-        if (fxk == 3) { if (mine) pDefM = Math.min(2, pDefM * 1.3); else eDefM = Math.min(2, eDefM * 1.3); m += " ITS HIDE HARDENS." }
-        else if (Math.random() < 0.06) m += " IT MISSES!"
-        else {
-            if (pw) {
-                const e = eff(MV[mv * 4], dsp)
-                d = Math.max(1, Math.floor(pw * stat(asp, 1, alv) * (mine ? pAtkM * (has(F_SIGIL) ? 1.2 : 1) : eAtkM)
-                    / (stat(dsp, 2, mine ? eLv : pLv[0]) * (mine ? eDefM : pDefM)) * (alv + 10) / 120 * e * (0.85 + Math.random() * 0.15)))
-                if (mine) eHp = Math.max(0, eHp - d); else pHp[0] = Math.max(0, pHp[0] - d)
-                if (e != 1) m += e > 1 ? " A CRUSHING BLOW!" : " IT BARELY HURTS."
-            }
-            if (fxk == 1) {
-                d = Math.max(1, d >> 1)
-                if (mine) pHp[0] = Math.min(maxHp(pSp[0], pLv[0]), pHp[0] + d); else eHp = Math.min(eMax, eHp + d)
-                m += " IT DRINKS " + d + " LIFE."
-            } else if (fxk == 2) {
-                if (mine) eAtkM = Math.max(0.5, eAtkM * 0.75); else pAtkM = Math.max(0.5, pAtkM * 0.75)
-                m += " ITS FOE WEAKENS."
+        const o = mv * 4
+        const el = MV[o]
+        const pw = MV[o + 1]
+        const fk = MV[o + 2]
+        let m = (mine ? lead() : eName()) + " USES " + MV_NAME[mv] + (onW ? " ON WREN!" : "!")
+        let anim = mine ? 1 : (onW ? 10 : 2)
+        if (Math.random() * 100 >= MV[o + 3]) { push(m + " IT MISSES!", anim, el); return }
+        if (pw) {
+            const e = onW ? 1 : eff(el, mine ? eSp : pSp[0])
+            const def = onW ? 5 + wLv() : stat(mine ? eSp : pSp[0], 2, mine ? eLv : pLv[0]) * (mine ? eDefM : pDefM)
+            const crit = Math.random() < 0.06
+            const d = Math.max(1, Math.floor(pw * stat(asp, 1, alv) * (mine ? pAtkM * (has(F_SIGIL) ? 1.2 : 1) * (rally > 0 ? 1.5 : 1) / (eSh > 0 ? 2 : 1) : eAtkM * (guard ? 0.5 : 1))
+                / def * (alv + 10) / 120 * e * (crit ? 1.5 : 1) * (0.85 + Math.random() * 0.15)))
+            if (mine) eHp = Math.max(0, eHp - d)
+            else if (onW) wHp = Math.max(0, wHp - d)
+            else pHp[0] = Math.max(0, pHp[0] - d)
+            if (crit) m += " A CRITICAL HIT!"
+            if (e != 1) m += e > 1 ? " IT'S DEVASTATING!" : " IT BARELY HURTS."
+            else if (mine && eSh > 0) m += " THE SHADOW DULLS IT."
+            if (fk == 1) {
+                const h = Math.max(1, d >> 1)
+                if (mine) pHp[0] = Math.min(maxHp(pSp[0], pLv[0]), pHp[0] + h); else eHp = Math.min(eMax, eHp + h)
+                m += " IT DRINKS " + h + " LIFE."
             }
         }
-        push(m, pw ? (mine ? 1 : 2) : 0)
+        if (fk == 2) { if (mine) eAtkM = Math.max(0.5, eAtkM * 0.75); else pAtkM = Math.max(0.5, pAtkM * 0.75); m += " ITS FOE WEAKENS." }
+        else if (fk == 3) { if (mine) pDefM = Math.min(2, pDefM * 1.3); else eDefM = Math.min(2, eDefM * 1.3); m += " ITS HIDE HARDENS." }
+        else if (fk == 8) { if (mine) eDefM = Math.max(0.6, eDefM * 0.8); else pDefM = Math.max(0.6, pDefM * 0.8); m += " ITS FOE'S GUARD CRACKS." }
+        else if (fk == 9) { if (mine) pAtkM = Math.min(2, pAtkM * 1.3); else eAtkM = Math.min(2, eAtkM * 1.3); m += " ITS FURY RISES." }
+        else if (fk == 6) {
+            if (mine) pHp[0] = Math.min(maxHp(pSp[0], pLv[0]), pHp[0] + (maxHp(pSp[0], pLv[0]) * 3 >> 3))
+            else eHp = Math.min(eMax, eHp + (eMax >> 2))
+            m += " ITS WOUNDS CLOSE."
+            anim = 14
+        } else if ((fk == 4 || fk == 5) && Math.random() < 0.3 && !onW) {
+            if (mine && eSt == 0) { eSt = fk - 3; eStT = 3; m += fk == 4 ? " IT CATCHES FIRE!" : " IT IS BOUND!" }
+            else if (!mine && pSt == 0) { pSt = fk - 3; pStT = 3; m += fk == 4 ? " " + lead() + " CATCHES FIRE!" : " " + lead() + " IS BOUND!" }
+        }
+        push(m, anim, el)
     }
-    function nMoves(lv: number): number { return lv >= 7 ? 3 : 2 }
-    function enemyTurn() { attack(false, SP[eSp * 8 + 5 + randint(0, nMoves(eLv) - 1)]) }
+    function planFoe() {
+        eAct = eCharge ? 4 : (eSh > 0 && Math.random() < (boss(eSp) ? 0.28 : 0.16) ? 3 : randint(0, nMoves(eLv) - 1))
+        eOnW = Math.random() < 0.45
+    }
+    function enemyTurn() {
+        rounds++
+        if (eSt == 2 && Math.random() < 0.4) { push(SP_NAME[eSp] + " STRAINS AGAINST ITS BONDS.", 0, 0) }
+        else if (eAct == 4 && eCharge) {                   // the burst it gathered last turn
+            eCharge = false
+            const d = Math.max(2, Math.floor((8 + eLv * 2) * eAtkM * (boss(eSp) ? 1.5 : 1) * (guard ? 0.3 : 1)))
+            wHp = Math.max(0, wHp - d)
+            if (pHp[0] > 0) pHp[0] = Math.max(0, pHp[0] - d)
+            push("THE DARK BURSTS OUT OF " + SP_NAME[eSp] + "! " + (guard ? "THE GUARD HOLDS." : "IT HITS EVERYONE FOR " + d + "!"), 15, 3)
+        } else if (eAct == 3) {
+            eCharge = true
+            push(SP_NAME[eSp] + " GATHERS DARKNESS... GUARD OR SEAL!", 8, 3)
+        } else attack(false, SP[eSp * 8 + 5 + Math.min(eAct, nMoves(eLv) - 1)], pHp[0] <= 0 || eOnW)
+        // end of the round: burns, bonds, guard and rally wear off, bosses grow their shadow back
+        if (eSt == 1 && eHp > 0) { const b = Math.max(1, Math.idiv(eMax, 12)); eHp = Math.max(0, eHp - b); push(SP_NAME[eSp] + " BURNS FOR " + b + ".", 18, 0) }
+        if (pSt == 1 && pHp[0] > 0) { const b = Math.max(1, Math.idiv(maxHp(pSp[0], pLv[0]), 12)); pHp[0] = Math.max(0, pHp[0] - b); push(lead() + " BURNS FOR " + b + ".", 19, 0) }
+        if (eSt && --eStT <= 0) eSt = 0
+        if (pSt && --pStT <= 0) pSt = 0
+        if (boss(eSp) && eSh == 0 && rounds % 4 == 0) { eSh = 1; push("THE SHADOW CREEPS BACK OVER " + SP_NAME[eSp] + ".", 13, 3) }
+        guard = false
+        if (rally > 0) rally--
+        planFoe()
+    }
+    function grow(i: number, xp: number) {
+        pXp[i] += xp
+        while (pXp[i] >= need(pLv[i])) {
+            pXp[i] -= need(pLv[i])
+            const old = maxHp(pSp[i], pLv[i])
+            pLv[i]++
+            if (pHp[i] > 0) pHp[i] += maxHp(pSp[i], pLv[i]) - old
+            if (i == 0) {
+                say1(lead() + " GROWS TO LV " + pLv[0] + "!")
+                if (pLv[0] == 7) say1(lead() + " LEARNS " + MV_NAME[SP[pSp[0] * 8 + 7]] + "!")
+            }
+        }
+    }
     function checkFaint(): boolean {
         if (eHp <= 0) {
             const gain = eLv * (ctx ? 12 : 8)
-            pXp[0] += gain
-            push(eName() + " COLLAPSES. +" + gain + " XP", 4)
-            while (pXp[0] >= need(pLv[0])) {
-                pXp[0] -= need(pLv[0])
-                const old = maxHp(pSp[0], pLv[0])
-                pLv[0]++
-                pHp[0] += maxHp(pSp[0], pLv[0]) - old
-                push(SP_NAME[pSp[0]] + " GROWS TO LV " + pLv[0] + "!", 0)
-                if (pLv[0] == 7) push(SP_NAME[pSp[0]] + " LEARNS " + MV_NAME[SP[pSp[0] * 8 + 7]] + "!", 0)
+            const g = ctx == 0 ? 4 + eLv * 2 : (boss(eSp) ? 120 + eLv * 5 : 40)
+            gold += g
+            push(eName() + " COLLAPSES. +" + gain + " XP, +" + g + " GOLD", 4, 0)
+            // the lead learns most; the rest of the party a third
+            for (let i = 0; i < pSp.length; i++) if (pHp[i] > 0) grow(i, i == 0 ? gain : Math.idiv(gain, 3))
+            if (pHp[0] > 0 && EVO[pSp[0] * 2] != 255 && pLv[0] >= EVO[pSp[0] * 2 + 1]) {
+                push("WHAT? " + lead() + " IS EVOLVING!", 16, 0)
+                push(evolve(0), 17, 0)
             }
+            for (let i = 1; i < pSp.length; i++) { const e = evolve(i); if (e) say1(e) }
             if (eI + 1 < eTeam.length) {
                 eI++
-                push("VESPER SENDS OUT " + SP_NAME[eTeam[eI]] + "!", 7)
+                push("VESPER SENDS OUT " + SP_NAME[eTeam[eI]] + "!", 7, 0)
             } else result = 1
             return true
         }
-        if (pHp[0] <= 0) {
-            push(SP_NAME[pSp[0]] + " FALLS...", 5)
-            let alive = false
-            for (let i = 1; i < pSp.length; i++) if (pHp[i] > 0) alive = true
-            if (alive) forced = true
-            else { result = 2; push("THE LANTERN GUTTERS OUT...", 0) }
+        if (wHp <= 0) {
+            say1("WREN FALLS. THE LANTERN GUTTERS OUT...")
+            result = 2
+            return true
+        }
+        if (pHp[0] <= 0 && !pDown) {
+            pDown = true
+            push(lead() + " FALLS...", 5, 0)
+            for (let i = 1; i < pSp.length; i++) if (pHp[i] > 0) forced = true
+            if (!forced) say1("WREN FIGHTS ON ALONE!")
             return true
         }
         return false
     }
-    // act: 0 fight (arg = move), 1 tame, 2 tonic, 3 swap (arg = slot), 4 run
-    function turn(act: number, arg: number) {
-        qOn = true
-        if (act == 0) {
-            const mv = SP[pSp[0] * 8 + 5 + arg]
-            const first = stat(pSp[0], 3, pLv[0]) >= stat(eSp, 3, eLv)
-            if (first) { attack(true, mv); if (checkFaint()) return; enemyTurn(); checkFaint() }
-            else { enemyTurn(); if (checkFaint()) return; attack(true, mv); checkFaint() }
-            return
-        }
-        if (act == 1) {
-            if (lanterns <= 0) { push("NO LANTERNS LEFT.", 0); return }
-            if (pSp.length >= 4) { push("YOU CAN ONLY BIND FOUR BEASTS.", 0); return }
-            lanterns--
-            push("YOU RAISE THE SOUL LANTERN...", 8)
-            let ch = (1 - eHp / eMax) * 0.75 + 0.12 + (has(F_CHARM) ? 0.2 : 0) - (eLv > pLv[0] + 3 ? 0.15 : 0)
-            if (Math.random() < ch) {
-                ePure = true
-                push("THE DARK BURNS OUT OF " + SP_NAME[eSp] + "!", 3)
-                push(SP_NAME[eSp] + " IS BOUND TO YOU.", 0)
-                addBeast(eSp, eLv, Math.max(1, eHp))
-                result = 4
-                return
+
+    // Wren's options. COST: focus for GUARD CLEAVE RALLY, MP for LIGHT MEND SEAL
+    const COST = hex`010201040506`
+    const W_MENU = ["FIGHT", "SKILL", "MAGIC", "ITEM", "SWAP", "RUN"]
+    const W_HELP = ["+1F", "SKILL", "SPELL", "BAG", "SWAP", "FLEE"]
+    const W_LIST = ["GUARD", "CLEAVE", "RALLY", "LIGHT", "MEND", "SEAL"]
+    const W_INFO = ["HALVES DAMAGE TAKEN", "CUTS THROUGH SHADOW", "BEAST HITS X1.5",
+        "BREAKS ONE SHADOW", "HEALS WREN + BEAST", "STOPS A DARK BURST"]
+    function fainted(): number { for (let i = 0; i < pSp.length; i++) if (pHp[i] <= 0) return i; return -1 }
+    // why an action can't be done (null if it can)
+    function canDo(code: number): string {
+        const c = code >> 3, k = code & 7
+        if (c == 1) {
+            if (focus < COST[k]) return "NOT ENOUGH FOCUS. STRIKE WITH THE BLADE FIRST."
+            if (k == 2 && pHp[0] <= 0) return "NO BEAST TO RALLY."
+        } else if (c == 2) {
+            if (wMp < COST[3 + k]) return "NOT ENOUGH MP. DRINK AN ETHER."
+            if (k == 2 && !eCharge) return "NOTHING TO SEAL YET."
+        } else if (c == 3) {
+            if (bag[k] <= 0) return "NONE LEFT."
+            if (k == 2 || k == 3) {
+                if (ctx) return "IT CAN'T BE BOUND."
+                if (eSh > 0) return "THE SHADOW REPELS THE LANTERN. USE LIGHT FIRST."
+                if (pSp.length >= 6) return "YOU CAN ONLY BIND SIX BEASTS."
             }
-            push(SP_NAME[eSp] + " TEARS FREE OF THE LIGHT!", 0)
-        } else if (act == 2) {
-            if (tonics <= 0) { push("NO TONICS LEFT.", 0); return }
-            tonics--
-            pHp[0] = Math.min(maxHp(pSp[0], pLv[0]), pHp[0] + 40)
-            push(SP_NAME[pSp[0]] + " DRINKS A TONIC.", 0)
-        } else if (act == 3) {
-            const out = SP_NAME[pSp[0]]
+            if (k == 4 && fainted() < 0) return "NO BEAST HAS FALLEN."
+            if (k == 5 && ctx) return "THERE IS NO RUNNING FROM THIS."
+        }
+        return null
+    }
+    function wrenAct(code: number) {
+        const c = code >> 3, k = code & 7
+        const lv = wLv()
+        if (c == 0) {
+            focus = Math.min(3, focus + 1)
+            push("WREN SLASHES FOR " + hitFoe(3 + lv, false) + "!" + (eSh > 0 ? " THE SHADOW DULLS IT." : ""), 11, 4)
+        } else if (c == 1) {
+            focus -= COST[k]
+            if (k == 0) { guard = true; push("WREN STANDS GUARD. THE PARTY BRACES.", 20, 4) }
+            else if (k == 1) push("CLEAVE! THE BLADE BITES THROUGH THE SHADOW FOR " + hitFoe(8 + lv * 2, true) + "!", 11, 4)
+            else { rally = 3; push("WREN RALLIES " + lead() + ". ITS BLOWS GROW FIERCE!", 14, 4) }
+        } else if (c == 2) {
+            wMp -= COST[3 + k]
+            if (k == 0) {
+                const d = hitFoe(3 + lv, true)
+                eSh = Math.max(0, eSh - 1)
+                push("LIGHT SEARS " + SP_NAME[eSp] + " FOR " + d + "!" + (eSh ? " THE SHADOW THINS." : " ITS SHADOW SHATTERS!"), 12, 5)
+            } else if (k == 1) {
+                wHp = Math.min(wMax(), wHp + 10 + lv * 2)
+                if (pHp[0] > 0) pHp[0] = Math.min(maxHp(pSp[0], pLv[0]), pHp[0] + 10 + lv * 2)
+                push("MEND. SOFT LIGHT CLOSES THE WOUNDS.", 14, 5)
+            } else {
+                eCharge = false; eAtkM = Math.max(0.5, eAtkM * 0.8); eAct = 0
+                push("SEAL! THE GATHERED DARK SNUFFS OUT.", 12, 5)
+            }
+        } else {
+            bag[k]--
+            if (k == 0) {
+                wHp = Math.min(wMax(), wHp + 30)
+                if (pHp[0] > 0) pHp[0] = Math.min(maxHp(pSp[0], pLv[0]), pHp[0] + 30)
+                push("A TONIC FOR WREN AND " + lead() + ". +30 HP.", 14, 0)
+            } else if (k == 1) {
+                wMp = Math.min(mMax(), wMp + 12)
+                push("THE ETHER BURNS COLD. +12 MP.", 14, 5)
+            } else if (k == 4) {
+                const f = fainted()
+                pHp[f] = maxHp(pSp[f], pLv[f]) >> 1
+                if (f == 0) { pDown = false; forced = false }
+                push(SP_NAME[pSp[f]] + " WAKES!", f == 0 ? 9 : 14, 0)
+            } else if (k == 5) {
+                push("SMOKE BILLOWS. YOU SLIP AWAY.", 0, 0)
+                result = 3
+            } else {
+                push("YOU RAISE THE " + IT_NAME[k] + "...", 8, 5)
+                // the weaker the beast, the better the odds; a bound beast struggles less
+                const f = eHp / eMax
+                const ch = (1 - f) * (1 - f) * 0.85 + 0.04 + (k == 3 ? 0.22 : 0) + (has(F_CHARM) ? 0.1 : 0) + (eSt == 2 ? 0.1 : 0)
+                    - (eLv > pLv[0] + 3 ? 0.15 : 0)
+                if (Math.random() < ch) {
+                    push("THE LIGHT TAKES HOLD!", 3, 5)
+                    say1(SP_NAME[eSp] + " IS BOUND TO YOU.")
+                    addBeast(eSp, eLv, Math.max(1, eHp))
+                    result = 4
+                } else say1(SP_NAME[eSp] + (f > 0.5 ? " TEARS FREE. WEAKEN IT MORE!" : " TEARS FREE OF THE LIGHT!"))
+            }
+        }
+    }
+    // a full round: Wren, the lead beast (mv < 0: none) and the foe; a quick move or a faster foe changes the order
+    function round(mv: number) {
+        const quick = mv >= 0 && MV[mv * 4 + 2] == 7
+        const foeFirst = !quick && mv >= 0 && stat(eSp, 4, eLv) > stat(pSp[0], 4, pLv[0]) + 2
+        if (quick && pHp[0] > 0) { attack(true, mv, false); if (checkFaint()) return; mv = -1 }
+        wrenAct(wCode)
+        if (result || checkFaint()) return
+        if (foeFirst) { enemyTurn(); if (checkFaint() || result) return }
+        if (mv >= 0 && pHp[0] > 0) {
+            if (pSt == 2 && Math.random() < 0.4) say1(lead() + " IS BOUND AND CAN'T MOVE!")
+            else attack(true, mv, false)
+            if (checkFaint()) return
+        }
+        if (!foeFirst) { enemyTurn(); checkFaint() }
+    }
+    // swap or run: the whole round
+    function turn(act: number, arg: number) {
+        if (act == 3) {
+            const out = lead()
             swapTo(arg)
             setLead()
             dPH = 0
-            push((forced ? "" : out + ", COME BACK! ") + "GO, " + SP_NAME[pSp[0]] + "!", 9)
+            push((forced ? "" : out + ", COME BACK! ") + "GO, " + lead() + "!", 9, 0)
             if (forced) { forced = false; return }
         } else {
-            if (Math.random() < 0.75) { push("YOU SLIP AWAY INTO THE FOG.", 0); result = 3; return }
-            push("THE DARK WON'T LET YOU GO!", 0)
+            if (ctx) { say1("THERE IS NO RUNNING FROM THIS."); return }
+            if (Math.random() < 0.7) { say1("YOU SLIP INTO THE FOG."); result = 3; return }
+            say1("THE DARK WON'T LET YOU GO!")
         }
         enemyTurn()
         checkFaint()
@@ -1579,10 +2570,12 @@ namespace Gloom {
     function endBattle() {
         mode = 0
         if (result == 2) {
-            // wake at the last shrine, healed
+            // wake at the last shrine you prayed at, healed; the foe stays where it was
+            const lost = gold >> 2
+            gold -= lost
             healAll()
-            enterMap(homeMap, homeMap == 4 ? 9 : 8, homeMap == 4 ? 6 : 7)
-            say(["0:...I WAKE BY THE SHRINE. THE LIGHT CARRIED US BACK."], null)
+            enterMap(homeMap, SHR[homeMap * 2], SHR[homeMap * 2 + 1] + 1)
+            say(["0:...I WAKE BY THE SHRINE. THE LIGHT CARRIED US BACK." + (lost ? " " + lost + " GOLD IS GONE." : "")], null)
             return
         }
         if (ctx == 1 && result == 1) {
@@ -1590,9 +2583,17 @@ namespace Gloom {
             say(["2:HOW? THE DARK MADE THEM STRONGER... FINE. TAKE MY LANTERN. OR LET ME GO."],
                 function () { choose("VESPER'S FATE", ["SPARE HER", "TAKE HER LANTERN"], 3) })
         } else if (ctx == 3 && result == 1) {
-            flags |= eTeam[0] == 16 ? F_BOGM : F_TYRANT
-            lanterns += 3; tonics += 2
-            say(["0:THE DARK LEAVES IT AND IT CRUMBLES. THREE LANTERNS AND TWO TONICS LIE IN WHAT REMAINS."], null)
+            const sp = eTeam[0]
+            flags |= sp == 16 ? F_BOGM : (sp == 17 ? F_TYRANT : (sp == 29 ? F_GKING : (sp == 30 ? F_DLORD : (sp == 52 ? F_SEAL1 : F_SEAL2))))
+            if (sp > 50) {
+                say(["0:THE SEAL SHATTERS." + (has(F_SEAL1) && has(F_SEAL2) ? " BOTH ARE BROKEN. THE KING'S GATE IS OPEN!" : " ONE MORE HOLDS THE GATE."),
+                    "0:TONICS, ETHERS AND A REVIVE LIE IN THE DUST."], function () { bag[0] += 2; bag[1] += 2; bag[4]++ })
+                return
+            }
+            bag[0] += 2; bag[1] += 2
+            if (sp >= 29) bag[3] += 1
+            if (sp == 30) bag[4] += 2
+            say(["0:IT CRUMBLES. TONICS AND ETHERS" + (sp >= 29 ? ", AND A GREAT LANTERN," : "") + " LIE IN WHAT REMAINS."], null)
         } else if (ctx == 2 && result == 1) {
             say(["5:...THE LIGHT. IT BURNS. FINISH IT, LITTLE WARDEN.",
                 "0:I COULD BIND HIM. OR I COULD END HIM FOREVER."],
@@ -1600,6 +2601,15 @@ namespace Gloom {
         }
     }
 
+    function pick(code: number) {
+        const no = canDo(code)
+        if (no) { say1(no); phase = 0; nextMsg(); return }
+        wCode = code
+        // the beast picks its move next, unless this action ends the fight or it can't fight
+        if (pHp[0] > 0 && code != 26 && code != 27 && code != 29) { phase = 2; sel = 0; top = 0 }
+        else { round(-1); phase = 0; nextMsg() }
+    }
+    function listLen(): number { return phase == 2 ? nMoves(pLv[0]) : (phase == 3 ? pSp.length : (cat == 3 ? 6 : 3)) }
     function battleKey(k: number) {
         // k: 0 A, 1 B, 2 up, 3 down, 4 left, 5 right
         if (phase == 0) {
@@ -1609,80 +2619,86 @@ namespace Gloom {
             return
         }
         if (phase == 1) {
-            if (k == 2 || k == 3) sel = (sel + (k == 2 ? 4 : 1)) % 5
-            else if (k == 4 || k == 5) sel = sel < 3 ? Math.min(4, sel + 3) : sel - 3
+            if (k == 2 || k == 3) sel = (sel & 1) + ((sel >> 1) + (k == 2 ? 2 : 1)) % 3 * 2
+            else if (k == 4 || k == 5) sel ^= 1
             else if (k == 0) {
-                if (sel == 0) { phase = 2; sel = 0 }
-                else if (sel == 3) { phase = 3; sel = 0 }
-                else if ((sel == 1 || sel == 4) && ctx) { push(sel == 1 ? "IT CAN'T BE BOUND." : "THERE IS NO RUNNING FROM THIS.", 0); phase = 0; nextMsg() }
-                else { turn(sel == 1 ? 1 : (sel == 2 ? 2 : 4), 0); phase = 0; nextMsg() }
+                if (sel == 0) pick(0)
+                else if (sel < 4) { cat = sel; phase = 4; sel = 0; top = 0 }
+                else if (sel == 4) { phase = 3; sel = 0; top = 0 }
+                else { turn(4, 0); phase = 0; nextMsg() }
             }
             OS.blip(700, 15)
             return
         }
-        if (phase == 2 || phase == 3) {
-            const n = phase == 2 ? nMoves(pLv[0]) : pSp.length
-            if (k == 2) sel = (sel + n - 1) % n
-            else if (k == 3) sel = (sel + 1) % n
-            else if (k == 1 && !forced) { phase = 1; sel = 0 }
-            else if (k == 0) {
-                if (phase == 3 && (sel == 0 || pHp[sel] <= 0)) { OS.blip(150, 40); return }
-                turn(phase == 2 ? 0 : 3, sel)
-                phase = 0
-                nextMsg()
-            }
-            OS.blip(700, 15)
+        const n = listLen()
+        if (k == 2) sel = (sel + n - 1) % n
+        else if (k == 3) sel = (sel + 1) % n
+        else if (k == 1 && !forced) { sel = phase == 3 ? 4 : (phase == 4 ? cat : 0); phase = 1 }
+        else if (k == 0) {
+            if (phase == 4) { pick(cat * 8 + sel); OS.blip(700, 15); return }
+            if (phase == 3 && (sel == 0 || pHp[sel] <= 0)) { OS.blip(150, 40); return }
+            if (phase == 2) round(SP[pSp[0] * 8 + 5 + sel]); else turn(3, sel)
+            phase = 0
+            nextMsg()
         }
+        if (sel < top) top = sel
+        if (sel > top + 2) top = sel - 2
+        OS.blip(700, 15)
     }
     function nextMsg() {
         if (qT.length == 0) {
             if (result) { endBattle(); return }
-            if (forced) { phase = 3; sel = 1; return }
+            if (forced) { phase = 3; sel = 1; top = 0; return }
             phase = 1; sel = 0
             return
         }
-        const a = qA[0]
+        const a = qN[3]
+        const el = qN[4]
         typeN = 0
-        if (a == 1) { shakeE = 0.4; OS.blip(180, 50) }
-        else if (a == 2) { shakeP = 0.4; OS.blip(140, 50) }
-        else if (a == 3) { eImg = SPR[eSp]; ePure = true; music.powerUp.play() }
+        // who lunges, and what shows where it lands
+        if (a == 1 || a == 11) { lunA = a == 1 ? 1 : 0; lunT = 0.35; fxK = el; fxT = 0.5; fxX = -1; shakeE = 0.4; pose = a == 11 ? 1 : 0; poseT = 0.4; OS.blip(180, 50) }
+        else if (a == 2 || a == 10) { lunA = 2; lunT = 0.35; fxK = el; fxT = 0.5; fxX = a == 2 ? -2 : -3; if (a == 2) shakeP = 0.4; else shakeW = 0.4; OS.blip(140, 50) }
+        else if (a == 12) { pose = 2; poseT = 0.6; fxK = 5; fxT = 0.6; fxX = -1; shakeE = 0.4; OS.blip(1200, 60) }
+        else if (a == 14) { fxK = 6; fxT = 0.7; fxX = -4; OS.blip(900, 40) }
+        else if (a == 15) { lunA = 2; lunT = 0.5; fxK = 3; fxT = 0.6; fxX = -4; shakeW = 0.6; shakeP = 0.6; music.thump.play() }
+        else if (a == 20) { fxK = 7; fxT = 0.8; fxX = -4 }
+        else if (a == 18) { fxK = 0; fxT = 0.4; fxX = -1 }
+        else if (a == 19) { fxK = 0; fxT = 0.4; fxX = -2 }
+        else if (a == 3) { eImg = spr(eSp).clone(); eImg.flipX(); ePure = true; music.powerUp.play() }
         else if (a == 4) eGone = true
-        else if (a == 7) { setEnemy(); dEH = eMax }
+        else if (a == 7) { setEnemy(); planFoe(); dEH = eMax }
         else if (a == 8) { shakeE = 1.2; music.baDing.play() }
         else if (a == 9) dPH = pHp[0]
+        else if (a == 16) { evoT = 2; music.magicWand.play() }
+        else if (a == 17) { setLead(); evoT = 0; music.powerUp.play() }
+        if (a == 12 && eSh == 0) ePure = true
+        if (a == 13) ePure = false
         curMsg = qT[0]
-        dE = qE[0]
-        dP = qP[0]
-        if (a == 7) dE = eMax
-        qT.removeAt(0); qE.removeAt(0); qP.removeAt(0); qA.removeAt(0)
+        dE = a == 7 ? eMax : qN[0]
+        dP = qN[1]
+        dW = qN[2]
+        qT.removeAt(0)
+        for (let i = 0; i < 5; i++) qN.removeAt(0)
         phase = 0
     }
-    let curMsg = ""
-    let dE = 0
-    let dP = 0
 
-    // ---- battle backdrop, painted once per fight ----
+    // ---- battle backdrop, painted once per fight: sky, the place's skyline, open ground ----
     function buildBg() {
-        bg = image.create(160, 88)
-        const sky = [11, 9, 7, 3, 11, 11][map]
+        bg = image.create(160, 80)
+        const sky = hex`0b0907030b0b0d07`[map]
         bg.fill(15)
-        bg.fillRect(0, 20, 160, 34, sky)
-        for (let y = 16; y < 58; y += 1) if (y < 22 || y > 50) for (let x = (y & 1); x < 160; x += 2) bg.setPixel(x, y, y < 30 ? sky : 13)
-        for (let i = 0; i < 26; i++) bg.setPixel(randint(0, 159), randint(0, 28), i % 5 ? 1 : 5)
-        bg.fillCircle(132, 14, 8, map == 5 ? 10 : 1); bg.fillCircle(128, 12, 7, 15)
-        bg.fillRect(0, 56, 160, 32, map == 2 ? 7 : (map == 5 ? 11 : 13))
-        // the place's silhouettes: pines, reeds, crags, graves, crystals
+        for (let y = 12; y < 40; y++) for (let x = (y & 1); x < 160; x += 2) if (y > 14 + (x * 13 & 7)) bg.setPixel(x, y, sky)
+        for (let i = 0; i < 22; i++) bg.setPixel(randint(0, 159), randint(0, 16), i % 5 ? 1 : 5)
+        bg.fillCircle(132, 12, 7, map == 5 ? 10 : 1); bg.fillCircle(128, 10, 6, 15)
+        // the place's skyline on the horizon: pines, crags, graves, crystals
         for (let x = -6; x < 166; x += 14) {
-            const h = 14 + (x * 7 & 15)
-            if (map == 2) { bg.fillRect(x + 3, 58 - h, 1, h, 9); bg.fillRect(x + 3, 56 - h, 2, 4, 14) }
-            else if (map == 4) bg.fillRect(x + 4, 54 - (h >> 1), 6, 6 + (h >> 1), 12)
-            else bg.fillTriangle(x - (map == 3 ? 6 : 0), 58, x + 6, 58 - h * 2, x + (map == 3 ? 20 : 12), 58, map == 5 ? 10 : 15)
+            const h = 8 + (x * 7 & 15)
+            if (map == 4 || map == 6) bg.fillRect(x + 4, 40 - (h >> 1), 6, 2 + (h >> 1), 12)
+            else bg.fillTriangle(x - (map == 3 ? 6 : 0), 40, x + 6, 40 - h * 2, x + (map == 3 ? 20 : 12), 40, hex`0f0f090f000a0d0a`[map])
         }
-        if (map == 4) { bg.fillRect(60, 10, 40, 48, 15); bg.fillTriangle(56, 12, 80, -10, 104, 12, 15); bg.fillRect(76, 26, 8, 14, 5) }
-        for (let i = 0; i < 40; i++) bg.setPixel(randint(0, 159), randint(58, 87), map == 2 ? 6 : 15)
-        // stone rings the beasts stand on
-        for (let k = 0; k < 2; k++)
-            for (let r = 0; r < 6; r++) bg.drawLine((k ? 14 : 94) + r * 2, (k ? 80 : 46) + r, (k ? 62 : 142) - r * 2, (k ? 80 : 46) + r, r < 2 ? 12 : 15)
+        // open ground that everyone stands on: bands widening toward you
+        bg.fillRect(0, 40, 160, 40, hex`0d09070d0d0b0d0b`[map])
+        for (let y = 42, g = 2; y < 80; y += g, g++) for (let x = (y & 1); x < 160; x += 2) bg.setPixel(x, y, 15)
     }
 
     // ================= drawing =================
@@ -1699,80 +2715,151 @@ namespace Gloom {
         return out
     }
     function bar(t: Image, x: number, y: number, w: number, v: number, m: number) {
-        const f = Math.max(0, Math.min(1, v / m))
-        t.fillRect(x, y, w, 3, 15)
-        t.fillRect(x, y, Math.ceil(w * f), 3, f > 0.5 ? 8 : (f > 0.2 ? 5 : 2))
+        OS.bar(t, x, y - 1, w, 5, v / m, v * 2 > m ? 8 : (v * 5 > m ? 5 : 2), 15, 13)
     }
-    function panel(t: Image, x: number, y: number, w: number, h: number) {
-        t.fillRect(x, y, w, h, 15)
-        t.drawRect(x, y, w, h, 11)
-        t.drawRect(x + 1, y + 1, w - 2, h - 2, 13)
+    function panel(t: Image, x: number, y: number, w: number, h: number) { OS.panel(t, x, y, w, h, 15, 11, 13) }
+    // a name plate floating over a fighter: name, level, health (and a thin second bar)
+    // pips: shadow layers, shown as violet marks before the level
+    function plate(t: Image, cx: number, y: number, name: string, nc: number, lv: number, v: number, m: number, pips: number) {
+        const w = Math.max(50, (name.length + ("" + lv).length) * 6 + 12 + pips * 6)
+        const x = Math.max(1, Math.min(159 - w, cx - (w >> 1)))
+        panel(t, x, y, w, 17)
+        t.print(name, x + 3, y + 3, nc, image.font5)
+        if (lv > 0) t.print("" + lv, x + w - 3 - ("" + lv).length * 6, y + 3, 5, image.font5)
+        for (let i = 0; i < pips; i++) t.fillRect(x + w - 10 - ("" + lv).length * 6 - i * 6, y + 3, 4, 5, 10)
+        bar(t, x + 3, y + 11, w - 6, v, m)
+    }
+    // the effect where a blow lands: fire, water, claws, darkness, plain slash, light, healing, guard
+    function drawFx(t: Image) {
+        const p = 1 - fxT / 0.6
+        const x = fxX == -1 ? EX : (fxX == -2 ? BX : (fxX == -3 ? 30 : 52))
+        const y = fxX == -1 ? 44 : 64
+        if (fxK == 0) for (let i = 0; i < 6; i++) t.fillCircle(x + randint(-10, 10), y + 8 - Math.floor(p * 18) + randint(-4, 4), randint(1, 3), i & 1 ? 4 : 5)
+        else if (fxK == 1) { t.drawCircle(x, y, 4 + Math.floor(p * 14), 6); t.drawCircle(x, y, 2 + Math.floor(p * 8), 1) }
+        else if (fxK == 2) for (let i = 0; i < 3; i++) t.drawLine(x - 10 + i * 6, y - 10, x - 4 + i * 6, y + 10, i == 1 ? 1 : 8)
+        else if (fxK == 3) { t.fillCircle(x, y, 3 + Math.floor(p * 10), 11); t.drawCircle(x, y, 5 + Math.floor(p * 12), 10) }
+        else if (fxK == 4) { t.drawLine(x - 12, y - 12, x + 12, y + 12, 1); t.drawLine(x - 11, y - 12, x + 13, y + 12, 12) }
+        else if (fxK == 5) for (let i = 0; i < 8; i++) t.drawLine(x, y, x + Math.floor(Math.cos(i * 0.785) * (6 + p * 14)), y + Math.floor(Math.sin(i * 0.785) * (6 + p * 14)), i & 1 ? 5 : 1)
+        else if (fxK == 6) for (let i = 0; i < 8; i++) t.setPixel(x - 30 + i * 9, y - Math.floor(p * 30) - (i & 3) * 4, i & 1 ? 6 : 1)
+        else if (fxK == 7) t.drawRect(10, 36, 88, 44, 6)
     }
 
     function drawBattle(t: Image, dt: number) {
         t.drawImage(bg, 0, 0)
-        t.fillRect(0, 88, 160, 32, 15)
         // health drains toward the value the current message carries
         dEH += (dE - dEH) * Math.min(1, dt * 6)
         dPH += (dP - dPH) * Math.min(1, dt * 6)
         if (shakeE > 0) shakeE -= dt
         if (shakeP > 0) shakeP -= dt
+        if (shakeW > 0) shakeW -= dt
+        if (lunT > 0) lunT -= dt
+        if (fxT > 0) fxT -= dt
+        if (evoT > 0) evoT -= dt
+        if (poseT > 0) { poseT -= dt; if (poseT <= 0) pose = 0 }
+        // a lunge: out toward the target and back
+        const lo = lunT > 0 ? Math.floor(Math.sin((0.35 - lunT) / 0.35 * 3.14) * 14) : 0
+        // the foe, standing back on the field, its plate over its head
+        const es = scl(eSp)
+        const eh = Math.round(eImg.height * es)
+        // the beast stands right of Wren, the foe right of the beast, both kept on screen
+        const bw = Math.round(pImg.width * scl(shown)) >> 1
+        const ew = Math.round(eImg.width * es) >> 1
+        BX = Math.max(76, 42 + bw)
+        EX = Math.min(158 - ew, Math.max(122, BX + bw + ew + 4))
         if (!eGone) {
-            const ex = 118 + (shakeE > 0 ? randint(-2, 2) : 0)
-            const s = big(eSp)
+            const ex = EX + (shakeE > 0 ? randint(-2, 2) : 0) - (lunA == 2 ? lo : 0)
+            t.fillRect(EX - 16, 59, 32, 3, 15)
             if (!ePure) {                                   // the Hollow's aura
                 const o = Math.floor(animT * 4) % 2 + 1
-                drawBeast(t, eGlow, ex - o, 46, s); drawBeast(t, eGlow, ex + o, 46, s); drawBeast(t, eGlow, ex, 46 - o, s)
+                for (let k = -1; k < 2; k++) drawBeast(t, eGlow, ex + k * o, 60 - (k ? 0 : o), es)
             }
-            if (!(shakeE > 0 && Math.floor(shakeE * 20) % 2 == 0 && shakeE < 0.5)) drawBeast(t, eImg, ex, 46, s)
+            if (!(shakeE > 0 && Math.floor(shakeE * 20) % 2 == 0 && shakeE < 0.5)) drawBeast(t, eImg, ex, 60, es)
+            if (eCharge) for (let i = 0; i < 8; i++) t.setPixel(ex + randint(-16, 16), 60 - randint(0, eh), 10)
+            const py0 = Math.max(1, 60 - eh - 20)
+            const sx = py0 > 1 ? EX : 70
+            plate(t, sx, py0, (ePure ? "" : "!") + SP_NAME[eSp], ePure ? 1 : 10, eLv, dEH, eMax, eSh)
+            if (eSt) t.print(eSt == 1 ? "BURN" : "BOUND", sx - 12, py0 + 18, eSt == 1 ? 4 : 8, image.font5)
         }
-        if (dP > 0 || dPH > 1) drawBeast(t, pImg, 38 + (shakeP > 0 ? randint(-2, 2) : 0), 80, big(pSp[0]))
-        // name plates
-        panel(t, 2, 2, 88, 20)
-        t.print((ePure ? "" : "!") + SP_NAME[eSp], 5, 5, ePure ? 1 : 10, image.font5)
-        t.print("L" + eLv, 70, 13, 5, image.font5)
-        bar(t, 5, 14, 62, dEH, eMax)
-        panel(t, 84, 62, 74, 24)
-        t.print(SP_NAME[pSp[0]], 87, 65, 1, image.font5)
-        t.print("L" + pLv[0], 138, 78, 5, image.font5)
-        const mh = maxHp(pSp[0], pLv[0])
-        bar(t, 87, 73, 66, dPH, mh)
-        t.print(Math.round(dPH) + "/" + mh, 87, 78, 12, image.font5)
-        t.fillRect(124, 80, Math.floor(30 * pXp[0] / need(pLv[0])), 1, 6)
-        // the panel below
-        panel(t, 0, 88, 160, 32)
+        // the party in front: Wren and the lead beast
+        t.fillRect(10, 77, 88, 3, 15)
+        if (dP > 0 || dPH > 1) {
+            const bx = BX + (shakeP > 0 ? randint(-2, 2) : 0) + (lunA == 1 ? lo : 0)
+            if (evoT > 0 && Math.floor(evoT * 8) % 2 == 0) {     // evolving: a white silhouette flickers
+                const wh = pImg.clone()
+                for (let c = 2; c < 16; c++) wh.replace(c, 1)
+                drawBeast(t, wh, bx, 78, scl(shown))
+            } else drawBeast(t, pImg, bx, 78, scl(shown))
+        }
+        const wi = WREN[pose]
+        drawBeast(t, wi, 16 + wi.width + (shakeW > 0 ? randint(-2, 2) : 0) + (lunA == 0 ? lo : 0), 78, 2)
+        if (fxT > 0) drawFx(t)
+        // the command panel: a status strip, then messages or menus
+        panel(t, 0, 80, 160, 40)
+        t.print("WREN", 4, 83, 6, image.font5)
+        bar(t, 30, 84, 40, dW, wMax())
+        t.fillRect(31, 88, Math.ceil(38 * wMp / mMax()), 1, 6)
+        for (let i = 0; i < focus; i++) t.fillRect(4 + i * 6, 89, 5, 2, 5)
+        if (pHp[0] > 0 || dPH > 1) {
+            t.print(SP_NAME[shown].substr(0, 9), 74, 83, pSt == 1 ? 4 : (pSt == 2 ? 8 : 1), image.font5)
+            bar(t, 130, 84, 27, dPH, maxHp(pSp[0], pLv[0]))
+            t.fillRect(131, 88, Math.floor(25 * pXp[0] / need(pLv[0])), 1, 12)
+        }
+        t.drawLine(2, 91, 157, 91, 13)
         if (phase == 0) {
             typeN += dt * 60
             const rows = wrap(curMsg, 25)
             let left = Math.floor(typeN)
             for (let i = 0; i < rows.length && i < 3; i++) {
-                t.print(left >= rows[i].length ? rows[i] : rows[i].substr(0, Math.max(0, left)), 5, 92 + i * 8, 1, image.font5)
+                t.print(left >= rows[i].length ? rows[i] : rows[i].substr(0, Math.max(0, left)), 5, 94 + i * 8, 1, image.font5)
                 left -= rows[i].length
             }
-        } else if (phase == 1) {
-            const o = ["FIGHT", "TAME (" + lanterns + ")", "TONIC (" + tonics + ")", "SWAP", "RUN"]
-            for (let i = 0; i < 5; i++) {
-                const x = i < 3 ? 12 : 92
-                const y = 92 + (i < 3 ? i : i - 3) * 9
-                const off = (i == 1 || i == 4) && ctx
-                t.print(o[i], x, y, i == sel ? 5 : (off ? 13 : 1), image.font5)
+            return
+        }
+        if (phase == 1) {
+            for (let i = 0; i < 6; i++) {
+                const x = 12 + (i & 1) * 44
+                const y = 94 + (i >> 1) * 8
+                t.print(W_MENU[i], x, y, i == sel ? 5 : (i == 5 && ctx ? 13 : 1), image.font5)
                 if (i == sel) t.print(">", x - 7, y, 5, image.font5)
             }
-        } else if (phase == 2) {
-            const n = nMoves(pLv[0])
-            for (let i = 0; i < n; i++) {
-                const mv = SP[pSp[0] * 8 + 5 + i]
-                const y = 92 + i * 9
-                t.print((i == sel ? ">" : " ") + MV_NAME[mv], 5, y, i == sel ? 5 : 1, image.font5)
-                t.print(EL_NAME[MV[mv * 4]] + " " + (MV[mv * 4 + 1] > 0 ? "" + MV[mv * 4 + 1] : "-"), 100, y, 12, image.font5)
-            }
-        } else {
-            for (let i = 0; i < pSp.length; i++) {
-                const y = 91 + i * 7
-                t.print((i == sel ? ">" : " ") + SP_NAME[pSp[i]] + " L" + pLv[i], 5, y, i == 0 ? 13 : (pHp[i] <= 0 ? 2 : (i == sel ? 5 : 1)), image.font5)
-                bar(t, 110, y + 1, 44, pHp[i], maxHp(pSp[i], pLv[i]))
-            }
+            t.drawLine(96, 93, 96, 117, 13)
+            const nm = eAct < 3 ? MV_NAME[SP[eSp * 8 + 5 + Math.min(eAct, nMoves(eLv) - 1)]] : (eAct == 3 ? "GATHER" : "DARK BURST")
+            t.print("NEXT>" + (eAct == 4 ? "ALL" : (eAct == 3 ? "" : (eOnW || pHp[0] <= 0 ? "WREN" : "BEAST"))), 100, 94, eAct > 2 ? 2 : 12, image.font5)
+            t.print(nm.substr(0, 10), 100, 102, eAct > 2 ? 10 : 1, image.font5)
+            t.print("MP" + wMp + " " + W_HELP[sel], 100, 110, 6, image.font5)
+            return
         }
+        // lists: moves, the party, or a skill / magic / item list, three rows at a time
+        const n = listLen()
+        let info = ""
+        for (let r = 0; r < 3 && top + r < n; r++) {
+            const i = top + r
+            const y = 93 + r * 7
+            let s = "", right = "", c = 1
+            if (phase == 2) {
+                const mv = SP[pSp[0] * 8 + 5 + i]
+                s = MV_NAME[mv]
+                right = EL_NAME[MV[mv * 4]] + " " + (MV[mv * 4 + 1] > 0 ? MV[mv * 4 + 1] : "-")
+                const e = eff(MV[mv * 4], eSp)
+                if (e != 1) c = e > 1 ? 8 : 2
+                if (i == sel) info = c == 8 ? "STRONG HERE!" : (c == 2 ? "WEAK HERE" : "PICK " + lead() + "'S MOVE")
+            } else if (phase == 3) {
+                s = SP_NAME[pSp[i]] + " L" + pLv[i]
+                c = i == 0 ? 13 : (pHp[i] <= 0 ? 2 : 1)
+                right = pHp[i] + "/" + maxHp(pSp[i], pLv[i])
+                if (i == sel) info = i == 0 ? "ALREADY FIGHTING" : (pHp[i] <= 0 ? "FALLEN" : "SEND IN " + SP_NAME[pSp[i]])
+            } else {
+                const code = cat * 8 + i
+                s = cat == 3 ? IT_NAME[i] : W_LIST[(cat - 1) * 3 + i]
+                right = cat == 3 ? "X" + bag[i] : (cat == 1 ? COST[i] + "F" : COST[3 + i] + "MP")
+                c = canDo(code) ? 13 : 1
+                if (i == sel) info = cat == 3 ? IT_INFO[i] : W_INFO[(cat - 1) * 3 + i]
+            }
+            t.print((i == sel ? ">" : " ") + s, 4, y, i == sel ? 5 : c, image.font5)
+            t.print(right, 156 - right.length * 6, y, phase == 2 && c != 1 ? c : 12, image.font5)
+        }
+        if (n > 3 && top + 3 < n) t.print("V", 150, 114, 12, image.font5)
+        t.print(info, 4, 114, 6, image.font5)
     }
 
     function drawWorld(t: Image) {
@@ -1786,12 +2873,12 @@ namespace Gloom {
         for (let ty = ty0; ty <= ty0 + 8 && ty < MH; ty++)
             for (let tx = tx0; tx <= tx0 + 10 && tx < MW; tx++)
                 t.drawImage(TILE[m[ty * MW + tx]], tx * 16 - cx, ty * 16 - cy)
-        for (let i = 0; i < 8; i++) {
+        for (let i = 0; i < N_NPC; i++) {
             if (NPC[i * 5] != map || !npcVisible(i)) continue
             const sx = NPC[i * 5 + 1] * 16 - cx
             const sy = NPC[i * 5 + 2] * 16 - cy
             const s = NPC[i * 5 + 3]
-            if (s >= 5) drawBeast(t, SPR[s == 5 ? 12 : s + 10], sx + 8, sy + 16 + Math.floor(Math.sin(animT * 2) * 2), 1)
+            if (s >= 5) { const b = spr(BOSS_SP[s - 5]); const im = b.clone(); im.flipX(); drawBeast(t, im, sx + 8, sy + 16 + Math.floor(Math.sin(animT * 2) * 2), 1) }
             else t.drawTransparentImage(NPCS[s], sx, sy)
         }
         // Wren, with the lantern's swing
@@ -1799,36 +2886,72 @@ namespace Gloom {
         const im = face == 2 ? (step ? heroL5 : heroL4) : HERO[face == 0 ? 0 : (face == 1 ? 1 : 2 + step)]
         t.drawTransparentImage(im, Math.floor(wx) - cx, Math.floor(wy) - cy - 2 - (face < 2 ? step : 0))
         if (map > 0) t.drawTransparentImage(vig, 0, 0)
+        const g = goal()
+        if (g < 5) {
+            const o = (g * 8 + map) * 2
+            const dx = ROUTE[o] * 16 - wx
+            const dy = ROUTE[o + 1] * 16 - wy
+            const d = Math.sqrt(dx * dx + dy * dy)
+            if (d > 20 && Math.floor(animT * 3) % 3) {
+                const mx = Math.floor(wx) - cx + 8 + Math.floor(dx / d * 13)
+                const my = Math.floor(wy) - cy + 8 + Math.floor(dy / d * 13)
+                t.fillCircle(mx, my, 2, 5)
+                t.drawLine(mx, my, mx + Math.floor(dx / d * 5), my + Math.floor(dy / d * 5), 5)
+            }
+        }
         if (banner > 0) {
             const n = MNAME[map]
-            panel(t, 80 - n.length * 3 - 6, 6, n.length * 6 + 12, 13)
+            const q = GOAL_TXT[g]
+            const w = Math.max(n.length, q.length) * 6 + 12
+            panel(t, 80 - (w >> 1), 6, w, 21)
             t.print(n, 80 - n.length * 3, 10, 5, image.font5)
+            t.print(q, 80 - q.length * 3, 18, 6, image.font5)
         }
     }
 
     function drawParty(t: Image) {
         t.fill(15)
         panel(t, 0, 0, 160, 120)
-        t.print("BEASTS", 6, 5, 5, image.font5)
+        t.print(GOAL_TXT[goal()], 5, 4, 6, image.font5)
         for (let i = 0; i < pSp.length; i++) {
-            const y = 15 + i * 16
-            if (i == partySel) t.fillRect(3, y - 2, 74, 15, 11)
-            t.print(SP_NAME[pSp[i]], 6, y, pHp[i] > 0 ? 1 : 2, image.font5)
-            t.print("L" + pLv[i], 62, y, 5, image.font5)
-            bar(t, 6, y + 8, 68, pHp[i], maxHp(pSp[i], pLv[i]))
+            const y = 13 + i * 13
+            if (i == partySel) t.fillRect(2, y - 2, 78, 12, 11)
+            t.print(SP_NAME[pSp[i]].substr(0, 9), 5, y, pHp[i] > 0 ? 1 : 2, image.font5)
+            t.print("" + pLv[i], 76 - ("" + pLv[i]).length * 6, y, 5, image.font5)
+            bar(t, 5, y + 7, 70, pHp[i], maxHp(pSp[i], pLv[i]))
         }
         const s = pSp[partySel]
         const lv = pLv[partySel]
-        drawBeast(t, SPR[s], 120, 46, big(s))
-        t.print(EL_NAME[SP[s * 8]] + " XP " + pXp[partySel] + "/" + need(lv), 86, 52, 6, image.font5)
-        for (let k = 0; k < nMoves(lv); k++) t.print(MV_NAME[SP[s * 8 + 5 + k]], 86, 62 + k * 8, 1, image.font5)
-        t.drawLine(4, 104, 155, 104, 13)
-        t.print("LANTERNS " + lanterns + "  TONICS " + tonics, 6, 107, 5, image.font5)
-        t.print("BOUND " + countDex() + "/18", 6, 113, 6, image.font5)
+        drawBeast(t, spr(s), 120, 40, Math.min(scl(s), 30 / spr(s).height))
+        t.print(SP_NAME[s], 120 - SP_NAME[s].length * 3, 42, 1, image.font5)
+        t.print(EL_NAME[SP[s * 8]] + " XP " + pXp[partySel] + "/" + need(lv), 84, 51, 6, image.font5)
+        for (let k = 0; k < nMoves(lv); k++) t.print(MV_NAME[SP[s * 8 + 5 + k]], 84, 59 + k * 7, 1, image.font5)
+        if (EVO[s * 2] != 255) t.print("EVOLVES L" + EVO[s * 2 + 1], 84, 81, 12, image.font5)
+        t.drawLine(3, 92, 156, 92, 13)
+        t.print("WREN " + wHp + "/" + wMax() + " MP " + wMp + "  GOLD " + gold, 5, 95, 6, image.font5)
+        t.print("TONIC " + bag[0] + " ETHER " + bag[1] + " LANTERN " + bag[2], 5, 103, 5, image.font5)
+        t.print("GREAT " + bag[3] + " REVIVE " + bag[4] + " SMOKE " + bag[5], 5, 111, 5, image.font5)
+        t.print(countDex() + "/" + N_TAME, 155 - (countDex() + "/" + N_TAME).length * 6, 4, 12, image.font5)
     }
 
     function drawChoice(t: Image) {
         drawWorld(t)
+        if (chId == 0) {                                  // the starters, side by side
+            panel(t, 4, 16, 152, 92)
+            t.print(chQ, 80 - chQ.length * 3, 21, 5, image.font5)
+            for (let i = 0; i < 3; i++) {
+                const sp = STARTERS[i]
+                const x = 30 + i * 50
+                if (i == chSel) t.fillRect(x - 23, 30, 46, 72, 11)
+                drawBeast(t, spr(sp), x, 70, 1 + (i == chSel ? 0.25 * (Math.floor(animT * 3) % 2) : 0))
+                t.print(EL_NAME[SP[sp * 8]], x - EL_NAME[SP[sp * 8]].length * 3, 76, hex`040608`[i], image.font5)
+            }
+            const nm = SP_NAME[STARTERS[chSel]]
+            t.print(nm, 80 - nm.length * 4, 86, 5, image.font8)
+            const d = ["A PHOENIX CHICK", "A YOUNG DRAGON", "A SILVER WOLF PUP"][chSel]
+            t.print(d, 80 - d.length * 3, 98, 12, image.font5)
+            return
+        }
         panel(t, 10, 50, 140, 20 + chO.length * 10)
         t.print(chQ, 80 - chQ.length * 3, 55, 5, image.font5)
         for (let i = 0; i < chO.length; i++) {
@@ -1836,6 +2959,23 @@ namespace Gloom {
             if (i == chSel) t.fillRect(14, y - 2, 132, 9, 11)
             t.print(chO[i], 22, y, i == chSel ? 5 : 1, image.font5)
         }
+    }
+
+    function drawShop(t: Image) {
+        drawWorld(t)
+        panel(t, 6, 10, 148, 100)
+        t.print(shopName, 10, 14, 5, image.font5)
+        t.print(gold + "G", 150 - (gold + "G").length * 6, 14, 5, image.font5)
+        for (let i = 0; i < shop.length; i++) {
+            const k = shop[i]
+            const y = 26 + i * 10
+            if (i == shopSel) t.fillRect(8, y - 2, 144, 9, 11)
+            t.print(IT_NAME[k], 12, y, i == shopSel ? 5 : 1, image.font5)
+            t.print("X" + bag[k], 100, y, 12, image.font5)
+            t.print(PRICE[k] + "G", 150 - (PRICE[k] + "G").length * 6, y, gold >= PRICE[k] ? 8 : 2, image.font5)
+        }
+        t.print(IT_INFO[shop[shopSel]], 10, 92, 6, image.font5)
+        t.print("A BUY   B LEAVE", 10, 101, 12, image.font5)
     }
 
     // ================= loop =================
@@ -1850,13 +2990,11 @@ namespace Gloom {
     }
 
     function render(t: Image) {
-        const dt = 1 / 30
-        if (mode == 1) drawBattle(t, dt)
+        if (mode == 1) drawBattle(t, 1 / 30)
         else if (mode == 2) drawParty(t)
         else if (mode == 3) drawChoice(t)
-        else {
-            drawWorld(t)
-        }
+        else if (mode == 6) drawShop(t)
+        else drawWorld(t)
     }
 
     function onKey(k: number) {
@@ -1876,10 +3014,19 @@ namespace Gloom {
             return
         }
         if (mode == 3) {
-            if (k == 2) chSel = (chSel + chO.length - 1) % chO.length
-            else if (k == 3) chSel = (chSel + 1) % chO.length
+            if (k == 2 || k == 4) chSel = (chSel + chO.length - 1) % chO.length
+            else if (k == 3 || k == 5) chSel = (chSel + 1) % chO.length
             else if (k == 0) { music.baDing.play(); chosen(chId, chSel) }
             return
+        }
+        if (mode == 6) {
+            if (k == 2) shopSel = (shopSel + shop.length - 1) % shop.length
+            else if (k == 3) shopSel = (shopSel + 1) % shop.length
+            else if (k == 0) {
+                const it = shop[shopSel]
+                if (gold >= PRICE[it] && bag[it] < 99) { gold -= PRICE[it]; bag[it]++; OS.blip(1300, 40) }
+                else OS.blip(150, 60)
+            } else if (k == 1) mode = 0
         }
     }
 
@@ -1892,31 +3039,48 @@ namespace Gloom {
             }
     }
 
+    // saves: [version, map, x, y, flags, gold, dexA, dexB, homeMap, wHp, wMp, bag x6, n, (species, lv, hp, xp) x n]
+    function load(st: number[]) {
+        let o = 0
+        if (st[0] == SAVE_VER) {
+            map = st[1]; px = st[2]; py = st[3]; flags = st[4]; gold = st[5]; dexA = st[6]; dexB = st[7]; homeMap = st[8]
+            wHp = st[9]; wMp = st[10]
+            for (let i = 0; i < 6; i++) bag[i] = st[11 + i]
+            o = 17
+        } else {                                          // an older save: [map, x, y, flags, lanterns, tonics, dex, homeMap, ...]
+            map = st[0]; px = st[1]; py = st[2]; flags = st[3]; bag[2] = st[4]; bag[0] = st[5]; dexA = st[6]; homeMap = st[7]
+            gold = 50
+            o = 8
+        }
+        for (let i = 0; i < st[o]; i++) addBeast(st[o + 1 + i * 4], st[o + 2 + i * 4], st[o + 3 + i * 4])
+        for (let i = 0; i < st[o]; i++) pXp[i] = st[o + 4 + i * 4]
+        if (st[0] != SAVE_VER) healAll()
+        enterMap(map, px, py)
+    }
+
     export function start() {
         OS.palette(PAL)
         scene.setBackgroundColor(15)
-        buildSprites()
+        BASE = MON.concat([KING]).concat(BUNDLE).concat(REFS).concat(UNDEAD)
         heroL4 = HERO[2].clone(); heroL4.flipX()
         heroL5 = HERO[3].clone(); heroL5.flipX()
         buildVignette()
         const st = OS.loadState()
-        if (st && st.length >= 9) {
-            map = st[0]; px = st[1]; py = st[2]; flags = st[3]; lanterns = st[4]; tonics = st[5]; dex = st[6]; homeMap = st[7]
-            for (let i = 0; i < st[8]; i++) { pSp.push(st[9 + i * 4]); pLv.push(st[10 + i * 4]); pHp.push(st[11 + i * 4]); pXp.push(st[12 + i * 4]) }
-            enterMap(map, px, py)
-        } else {
+        if (st && st.length >= 9) load(st)
+        else {
             enterMap(0, 5, 5)
             say(["1:WREN, WAKE UP. THE CHAPEL BELL RANG THREE TIMES IN THE NIGHT.",
-                "1:THE HOLLOW KING HAS WOKEN. HIS SHADOW IS TURNING EVERY BEAST IN THE VALE INTO A HOLLOWED MONSTER.",
+                "1:THE HOLLOW KING HAS WOKEN. HIS SHADOW TURNS THE VALE'S BEASTS INTO HOLLOWED MONSTERS.",
                 "0:THE OLD STORIES ARE TRUE, THEN.",
-                "1:YOUR MOTHER WAS A WARDEN. HER SOUL LANTERN CAN BURN THE DARK OUT OF A BEAST AND BIND IT TO YOU.",
-                "1:I KEPT THREE YOUNG ONES SAFE FROM THE SHADOW. CHOOSE ONE."],
-                function () { choose("CHOOSE YOUR BEAST", ["CINDRAKE  EMBER", "MIREFANG  MIRE", "BRAMBLEHART  ROOT"], 0) })
+                "1:YOUR MOTHER WAS A WARDEN. HER SOUL LANTERN BURNS THE DARK OUT OF A BEAST AND BINDS IT TO YOU.",
+                "1:I KEPT THREE YOUNG ONES SAFE IN MY CELLAR: A PHOENIX, A DRAGON AND A WOLF. CHOOSE ONE."],
+                function () { choose("CHOOSE YOUR BEAST", ["EMBERLING", "TIDELING", "SILVERPUP"], 0) })
         }
         OS.onSave(function () {
             if (mode != 0 || !has(F_START)) return null
             OS.saveLabel = MNAME[map]
-            const a = [map, px, py, flags, lanterns, tonics, dex, homeMap, pSp.length]
+            const a = [SAVE_VER, map, px, py, flags, gold, dexA, dexB, homeMap, wHp, wMp].concat(bag)
+            a.push(pSp.length)
             for (let i = 0; i < pSp.length; i++) { a.push(pSp[i]); a.push(pLv[i]); a.push(pHp[i]); a.push(pXp[i]) }
             return a
         })
@@ -1934,5 +3098,5 @@ namespace Gloom {
     export function icon(): Image { return ICON }
 
     OS.register(12, "GLOOMBOUND", "Dark monster-taming RPG", "RPG", start, icon,
-        "D-PAD=WALK;A=TALK / SHRINE;B=BEASTS;GRASS=HOLLOWED;LOW HP=EASIER TAME;TAME=1 LANTERN;SHRINE=HEAL + SAVE;EMBER>ROOT>MIRE>EMBER;DUSK=HURTS DUSK;LV 7=THIRD MOVE;CHOICES=4 ENDINGS")
+        "D-PAD=WALK;A=TALK + SHOP;B=BEASTS + BAG;FIGHT=SLASH +1 FOCUS;SKILL=SPEND FOCUS;MAGIC=SPEND MP;LIGHT=BREAKS SHADOW;SHADOW=HALF DAMAGE;DARKNESS=GUARD OR SEAL;TAME=WEAK + LANTERN;WREN FALLS=YOU LOSE;EVOLVE=BY LEVEL;EMBER>WILD>MIRE;DUSK=HURTS DUSK;SHRINE=HEAL + SAVE;CHOICES=4 ENDINGS")
 }

@@ -1,4 +1,4 @@
-# How Cytron-Retro (BIT-OS 6) works
+# How Cytron-Retro (BIT-OS 7) works
 
 ## Overview
 
@@ -26,7 +26,7 @@ starts, so a crash always lands back on the home screen.
 
 ## A cartridge file
 
-`tools/build_volumes.py` concatenates `src/00_os.ts`, four game modules, and two closing lines:
+`tools/build_volumes.py` concatenates `src/00_os.ts`, the cartridge's game modules, and two closing lines:
 
 ```ts
 OS.volume("VOLUME 1: ACTION")   // name shown on the boot screen and the home bar
@@ -46,8 +46,10 @@ OS.register(id, "NAME", "short description", "TAG", start, icon,
   never changes when games move between cartridges.
 - `start()` builds the game's assets and registers its `game.onUpdate` / `scene.createRenderable` handlers.
 - `icon()` draws the home-screen card art.
-- The move list is shown on the title screen and in the game menu. Keep keys to 8 characters
-  and actions to 14 so they fit.
+- The move list is shown on the title screen and in the game menu. Each row prints its action at
+  x = max(60, 19 + 6 × key length), so a long key pushes its own action right instead of
+  running into it. Keep keys to 8 characters and the action short enough to end before
+  x = 146 (14 characters after a short key, fewer after a long one), or it runs into the scroll bar.
 
 The home screen shows the games in registration order. Removing a namespace removes the game.
 
@@ -111,8 +113,17 @@ OS.story([
   box never shows through.
 - Text wraps at 19 characters a row, four rows a page; a longer line continues on the next page
   by itself. The text types out; **A** completes the line or moves on, **B** skips the scene.
+- **MENU during a scene opens the game menu**, not the home screen: the dialogue box registers
+  MENU on its own pushed scene. RESUME returns to the line that was showing.
+- A scene with its own palette (`pal`) swaps it in while it is open and puts the game's palette
+  back afterwards; the menu restores whichever palette was showing when it opened.
 - The scene code is only compiled into a cartridge if one of its games calls `story()`: the hook
   is installed on first use.
+
+### Title screen
+
+On a game's title screen, **B** and **MENU** both go back: from the move list to the title
+menu, and from the title menu to the home screen.
 
 ### Home screen and battery
 

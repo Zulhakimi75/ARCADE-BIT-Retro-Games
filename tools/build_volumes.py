@@ -4,7 +4,7 @@
     python3 tools/build_volumes.py            # all three volumes
     python3 tools/build_volumes.py 2          # just volume 2
 
-Each volume = src/00_os.ts + four game modules + src/99_boot.ts.
+Each volume = src/00_os.ts + its game modules + src/99_boot.ts.
 Output: bit_os_volume1.ts ... bit_os_volume3.ts in the repository root.
 """
 import os, sys
@@ -22,7 +22,6 @@ VOLUMES = [
     ("bit_os_volume2.ts", "VOLUME 2: ARCADE", [
         ("07_gloom.ts",   "GLOOMBOUND   dark monster-taming RPG"),
         ("09_iron.ts",    "IRON STORM   run-and-gun"),
-        ("12_dash.ts",    "DASH RUSH    high-speed runner"),
         ("08_fist.ts",    "FIST CLASH   1-on-1 fighter"),
     ]),
     ("bit_os_volume3.ts", "VOLUME 3: RPG", [

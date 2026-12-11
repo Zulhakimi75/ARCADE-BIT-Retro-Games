@@ -38,6 +38,8 @@ Cytron-Retro cartridge replaces it; to get MicroCode back, flash it again from C
 3. Copy the downloaded `.hex` onto the micro:bit's USB drive (or pair with WebUSB and download directly).
 4. Switch the ARCADE:BIT on. The Cytron boot screen appears, then the home screen.
 
+The full walkthrough, with troubleshooting, is in **[FLASHING.md](FLASHING.md)**.
+
 ## Buttons used by the games
 
 | Button | Used for |
@@ -49,7 +51,7 @@ Cytron-Retro cartridge replaces it; to get MicroCode back, flash it again from C
 | A + B held 0.6 s | opens the game menu too, in games that don't use hold-B |
 | B on the home screen | battery type: alkaline / rechargeable |
 
-## Flash budget: three cartridges of four games
+## Flash budget: three cartridges
 
 Measured from real micro:bit V2 (N3) builds:
 
@@ -65,13 +67,14 @@ The free space below is what remains after that reserve: what you can still add.
 
 | Cartridge | Games | Free flash |
 |---|---|---|
-| `bit_os_volume1.ts` · ACTION | Hellbit, Dead Night, Nitro Run, Block Drop | **384 bytes** |
-| `bit_os_volume2.ts` · ARCADE | Gloombound, Iron Storm, Dash Rush, Fist Clash | **288 bytes** |
-| `bit_os_volume3.ts` · RPG | Pip's Quest, Night Hunter, Crystal Saga, Maze Munch | **240 bytes** |
+| `bit_os_volume1.ts` · ACTION | Hellbit, Dead Night, Nitro Run, Block Drop | **240 bytes** |
+| `bit_os_volume2.ts` · ARCADE | Gloombound, Iron Storm, Fist Clash | **64 bytes** |
+| `bit_os_volume3.ts` · RPG | Pip's Quest, Night Hunter, Crystal Saga, Maze Munch | **64 bytes** |
 
 All three are full: anything new has to save its own space first. As a guide, one line of game logic costs about 80 bytes once compiled,
 while art stored as `img` literals costs half a byte per pixel. Iron Storm and Nitro Run swapped
-cartridges in version 5 so that the story games fit.
+cartridges in version 5 so that the story games fit, and in version 7 Dash Rush left volume 2
+so that Gloombound could grow to about half a cartridge.
 
 ## RAM
 

@@ -296,10 +296,9 @@ namespace Iron {
             const top = 6 + (k * 7) % 9
             midImg.drawLine(x, 44, x + 2, top, 11)
             midImg.drawLine(x + 1, 44, x + 3, top, 11)
-            for (let f = 0; f < 5; f++) {
-                const a = -2.6 + f * 1.05
-                midImg.drawLine(x + 3, top, x + 3 + Math.floor(Math.cos(a) * 9), top + Math.floor(Math.sin(a) * 5) + 3, 8)
-                midImg.drawLine(x + 3, top + 1, x + 3 + Math.floor(Math.cos(a) * 8), top + Math.floor(Math.sin(a) * 5) + 4, 9)
+            for (let f = -2; f < 3; f++) {               // a crown of five fronds, drooping at the ends
+                midImg.drawLine(x + 3, top, x + 3 + f * 4, top + f * f - 2, 8)
+                midImg.drawLine(x + 3, top + 1, x + 3 + f * 4, top + f * f - 1, 9)
             }
         }
         const pm = cmap(6, 7, 2)
@@ -1027,5 +1026,5 @@ c c c c d d d d c c c c c c c c c c c c c c c c
     }
 
     OS.register(8, "IRON STORM", "Run-and-gun commando", "SHOOTER", start, icon,
-        "LEFT/RT=RUN;B=JUMP;DOWN+B=DROP THROUGH;A=SHOOT (HOLD);UP=AIM UP;UP+SIDE=AIM DIAGONAL;DOWN=GO PRONE;AIR+DOWN=SHOOT DOWN;PODS=WEAPON DROPS;M=MACHINE GUN;S=SPREAD SHOT;L=PIERCING LASER;SAME GUN AGAIN=POWER UP;GOAL=BLAST THE CORE")
+        "LEFT/RT=RUN;B=JUMP;DOWN+B=DROP THROUGH;A=SHOOT (HOLD);UP=AIM UP;UP+SIDE=AIM DIAGONAL;DOWN=GO PRONE;AIR+DOWN=SHOOT DOWN;PODS=WEAPON DROPS;M=MACHINE GUN;S=SPREAD SHOT;L=PIERCING LASER;SAME GUN=POWERS UP;GOAL=BLAST THE CORE")
 }

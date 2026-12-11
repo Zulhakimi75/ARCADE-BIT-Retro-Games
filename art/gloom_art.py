@@ -1,7 +1,7 @@
 import sys, os, math, random
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools'))
 from art import C, hexpal, sheet
-PAL = "000000f0eadcc8283c6a1428f08c28f8d86058d0d01c5a646a9a3a2a4a2a9a5ad04a24688a8a9a3c3c507a5030120c18"
+PAL = "000000f0eadcc8283c6a1428f08c28f8d86058d0d02c54b86a9a3a2a4a2a9a5ad04a24688a8a9a3c3c507a5030120c18"
 BN, BL, DR, EM, GD, SP, DT, MS, DG, VI, DV, GR, SL, BR, K = range(1, 16)
 pal = hexpal(PAL)
 R = random.Random(7)
