@@ -1,4 +1,4 @@
-import sys; import os; sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools')); sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sys; sys.path.insert(0,'/home/claude/v4/tools')
 from art import C, hexpal, sheet
 K, W, R, PK, O, Y, T, G, BL, CY, PU, GR, DP, SK, BR = 15, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14
 

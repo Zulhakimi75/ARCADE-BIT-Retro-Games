@@ -16,8 +16,9 @@ ChromeOS computer. It takes about five minutes the first time.
 
 1. Open the repository on GitHub and click the cartridge you want:
    - [`bit_os_volume1.ts`](../bit_os_volume1.ts) · ACTION: Hellbit, Dead Night, Nitro Run, Block Drop
-   - [`bit_os_volume2.ts`](../bit_os_volume2.ts) · ARCADE: Gloombound, Iron Storm, Fist Clash
+   - [`bit_os_volume2.ts`](../bit_os_volume2.ts) · ARCADE: Iron Storm, Dash Rush, Fist Clash
    - [`bit_os_volume3.ts`](../bit_os_volume3.ts) · RPG: Pip's Quest, Night Hunter, Crystal Saga, Maze Munch
+   - [`bit_os_volume4.ts`](../bit_os_volume4.ts) · HALLOWED BOUND: a standalone cartridge, the whole RPG on its own
 2. Click the **Copy raw file** button (the two-squares icon at the top right of the file view).
    The whole file is now on your clipboard. Don't select the text by hand: the files are long
    and a missed line breaks the build.

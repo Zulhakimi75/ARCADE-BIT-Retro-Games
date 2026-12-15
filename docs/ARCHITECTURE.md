@@ -94,7 +94,7 @@ and a **seed** for generated maps, so the map is regenerated identically instead
 ### Story scenes
 
 `OS.story()` shows a dialogue box with the speaker's portrait over the frozen game (24 × 24, or smaller:
-the face is centred in its frame, and Gloombound and Iron Storm use 20 × 20 to save flash):
+the face is centred in its frame, and Hallowed Bound and Iron Storm use 20 × 20 to save flash):
 
 ```ts
 OS.story([

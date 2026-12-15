@@ -5,8 +5,8 @@
 //  Paste into arcade.makecode.com -> JavaScript tab -> Download
 //
 //  VOLUME 2: ARCADE
-//   GLOOMBOUND   dark monster-taming RPG
 //   IRON STORM   run-and-gun
+//   DASH RUSH    high-speed runner
 //   FIST CLASH   1-on-1 fighter
 //
 //  HOW IT WORKS
@@ -202,8 +202,14 @@ namespace OS {
     let loaded: number[] = null
     export let saveLabel = ""
 
+    // three save slots per game: slot 0 keeps the old key, so older saves still load
+    let slot = 0
+    function sk(p: string, id: number, n: number): string { return p + id + (n ? "s" + n : "") }
     export function onSave(f: () => number[]) { saveHook = f }
-    export function hasSave(id: number): boolean { return settings.exists("sv" + id) }
+    export function hasSave(id: number): boolean {
+        for (let n = 0; n < 3; n++) if (settings.exists(sk("sv", id, n))) return true
+        return false
+    }
     // the saved state when the player chose CONTINUE, otherwise null (only returned once)
     export function loadState(): number[] {
         const l = loaded
@@ -216,15 +222,15 @@ namespace OS {
         const a = saveHook()
         if (!a) { if (!quiet) toast("CAN'T SAVE HERE"); return false }
         const id = games[curGame].id
-        settings.writeNumberArray("sv" + id, a)
-        settings.writeString("sl" + id, saveLabel)
+        settings.writeNumberArray(sk("sv", id, slot), a)
+        settings.writeString(sk("sl", id, slot), saveLabel)
         toast(quiet ? "AUTOSAVED" : "GAME SAVED")
         return true
     }
     export function clearSave() {
         const id = games[curGame].id
-        settings.remove("sv" + id)
-        settings.remove("sl" + id)
+        settings.remove(sk("sv", id, slot))
+        settings.remove(sk("sl", id, slot))
     }
 
     // ---------- story dialogue (shared by the story games) ----------
@@ -283,20 +289,19 @@ namespace OS {
         tkWho = ln.charCodeAt(0) - 48
         let txt = ln.substr(2)
         // greedy word wrap, 19 characters a row beside the face
+        // (the box holds four rows; whatever is left, even a short last row, goes on a new page)
         tkRows = []
-        while (txt.length > 19) {
-            if (tkRows.length == 4) {                  // too long for the box: continue on a new page
-                tkLines.insertAt(tkI + 1, ln.substr(0, 2) + txt)
-                txt = ""
-                break
+        while (txt.length > 0) {
+            if (tkRows.length == 4) { tkLines.insertAt(tkI + 1, ln.substr(0, 2) + txt); break }
+            let cut = txt.length
+            if (cut > 19) {
+                cut = 19
+                while (cut > 0 && txt.charAt(cut) != " ") cut--
+                if (cut == 0) cut = 19
             }
-            let cut = 19
-            while (cut > 0 && txt.charAt(cut) != " ") cut--
-            if (cut == 0) cut = 19
             tkRows.push(txt.substr(0, cut))
-            txt = txt.substr(cut + 1)
+            txt = txt.substr(txt.charAt(cut) == " " ? cut + 1 : cut)
         }
-        if (txt.length > 0) tkRows.push(txt)
         tkN = 0
     }
 
@@ -312,7 +317,7 @@ namespace OS {
     }
 
     export function talk(lines: string[], names: string[], faces: Image[], col: number[], done: () => void) {
-        tkLines = lines; tkNames = names; tkFaces = faces; tkCol = col; tkDone = done
+        tkLines = lines.slice(); tkNames = names; tkFaces = faces; tkCol = col; tkDone = done
         tkI = 0
         tkLoad()
         tkBg = screen.clone()
@@ -389,7 +394,7 @@ namespace OS {
         panel(t, 8, 8, 144, 104, 15, 8, 12)
         t.fillRect(9, 9, 142, 14, 8)
         shadow(t, "MOVE LIST", 12, 12, 1, 12, image.font8)
-        t.print(name, 148 - name.length * 6, 13, 9, image.font5)
+        if (name.length < 11) t.print(name, 148 - name.length * 6, 13, 9, image.font5)    // only when it clears the title
         const rows = 8
         for (let i = 0; i < rows; i++) {
             const k = i + mvScroll
@@ -430,7 +435,6 @@ namespace OS {
     // game, and the frozen frame is shown dimmed grey behind it.
     let exitHeld = 0
     let exitLast = 0
-    let hintLeft = 4
     let menuOn = false
     let menuBg: Image = null
     let curGame = 0
@@ -456,7 +460,7 @@ namespace OS {
         mItems.push("EXIT TO BIT-OS")
     }
 
-    function closeMenu() {
+    export function closeMenu() {
         if (!menuOn) return
         menuOn = false
         menuBg = null
@@ -554,7 +558,6 @@ namespace OS {
             const now = control.millis()
             const dt = Math.max(0, Math.min(0.1, (now - exitLast) / 1000))
             exitLast = now
-            if (hintLeft > 0) hintLeft -= dt
             readBattery(false)
             if (!battWarned && battPct >= 0 && battPct <= 10) {
                 battWarned = true                      // once per game: time to save
@@ -566,7 +569,7 @@ namespace OS {
             } else exitHeld = 0
         })
         controller.menu.onEvent(ControllerButtonEvent.Pressed, openMenu)
-        // first seconds of every game: where the menu is; then banners
+        // banners (autosaved, low battery) along the top
         scene.createRenderable(1000, function (t: Image, c: scene.Camera) {
             if (menuOn) return
             if (toastT > control.millis()) {
@@ -574,10 +577,6 @@ namespace OS {
                 t.fillRect(0, 10, 160, 1, 1)
                 center(t, toastMsg, 2, 1, image.font5)
             }
-            if (hintLeft <= 0) return
-            if (hintLeft < 0.5 && Math.floor(hintLeft * 10) % 2 == 0) return
-            t.fillRect(0, 111, 160, 9, 15)
-            center(t, "MENU: PAUSE, MOVES, SAVE", 113, 1, image.font5)
         })
     }
 
@@ -588,14 +587,26 @@ namespace OS {
     let tIcon: Image = null
     let tHas = false
     let tLabel = ""
+    let tAsk = false                // asking before a new game overwrites a used slot
+    // left / right on NEW GAME or CONTINUE: the save slot
+    function slotTap() {
+        if (tView == 1 || tSel > 1) return
+        slot = (slot + (controller.right.isPressed() ? 1 : 2)) % 3; tAsk = false; readSlot(); blip(880, 20)
+    }
+    function readSlot() {
+        const id = games[curGame].id
+        tHas = settings.exists(sk("sv", id, slot))
+        tLabel = tHas && settings.exists(sk("sl", id, slot)) ? settings.readString(sk("sl", id, slot)) : ""
+    }
 
     function startGame(cont: boolean) {
         const g = games[curGame]
         loaded = null
         if (cont) {
-            const a = settings.readNumberArray("sv" + g.id)
+            const a = settings.readNumberArray(sk("sv", g.id, slot))
             if (a && a.length > 0) loaded = a
         }
+        settings.writeNumber("ls" + g.id, slot)
         tIcon = null
         game.popScene()
         installExit()
@@ -606,6 +617,7 @@ namespace OS {
         if (tView == 1) return
         const it = tItems[tSel]
         if (it == "CONTINUE" && !tHas) { blip(220, 60); return }
+        if (it == "NEW GAME" && tHas && !tAsk) { tAsk = true; blip(330, 60); return }
         music.powerUp.play()
         if (it == "NEW GAME") startGame(false)
         else if (it == "CONTINUE") startGame(true)
@@ -616,8 +628,9 @@ namespace OS {
     function title() {
         const g = games[curGame]
         loadMoves(g)
-        tHas = hasSave(g.id)
-        tLabel = tHas && settings.exists("sl" + g.id) ? settings.readString("sl" + g.id) : ""
+        slot = settings.exists("ls" + g.id) ? settings.readNumber("ls" + g.id) : 0
+        tAsk = false
+        readSlot()
         tItems = ["NEW GAME", "CONTINUE", "MOVE LIST", "BIT-OS HOME"]
         tSel = tHas ? 1 : 0
         tIcon = g.icon().doubled()
@@ -626,13 +639,15 @@ namespace OS {
         game.pushScene()
         scene.setBackgroundColor(15)
         controller.up.onEvent(ControllerButtonEvent.Pressed, function () {
-            if (tView == 1) scrollMoves(-1); else { tSel = (tSel + 3) % 4; blip(660, 20) }
+            if (tView == 1) scrollMoves(-1); else { tSel = (tSel + 3) % 4; tAsk = false; blip(660, 20) }
         })
         controller.down.onEvent(ControllerButtonEvent.Pressed, function () {
-            if (tView == 1) scrollMoves(1); else { tSel = (tSel + 1) % 4; blip(660, 20) }
+            if (tView == 1) scrollMoves(1); else { tSel = (tSel + 1) % 4; tAsk = false; blip(660, 20) }
         })
+        controller.left.onEvent(ControllerButtonEvent.Pressed, slotTap)
+        controller.right.onEvent(ControllerButtonEvent.Pressed, slotTap)
         controller.A.onEvent(ControllerButtonEvent.Pressed, titlePick)
-        const back = function () { if (tView == 1) tView = 0; else toMenu() }
+        const back = function () { if (tView == 1) tView = 0; else if (tAsk) tAsk = false; else toMenu() }
         controller.B.onEvent(ControllerButtonEvent.Pressed, back)
         controller.menu.onEvent(ControllerButtonEvent.Pressed, back)
         scene.createRenderable(0, function (t: Image, c: scene.Camera) {
@@ -665,8 +680,8 @@ namespace OS {
             t.fillRect(0, 96, 160, 1, 8)
             t.print("BEST " + hs, 6, 101, 5, image.font5)
             t.print(g.tag, 154 - g.tag.length * 6, 101, 11, image.font5)
-            t.print(tHas ? "SAVE: " + tLabel : "NO SAVED GAME", 6, 111, tHas ? 7 : 12, image.font5)
-            if (Math.floor(ms / 400) % 2 == 0) t.print("A OK", 130, 111, 1, image.font5)
+            t.print(tAsk ? "OVERWRITE? A:YES B:NO" : "<" + (slot + 1) + "> " + (tHas ? tLabel.substr(0, 14) : "EMPTY"), 6, 111, tAsk ? 2 : (tHas ? 7 : 12), image.font5)
+            if (!tAsk && Math.floor(ms / 400) % 2 == 0) t.print("A OK", 130, 111, 1, image.font5)
         })
     }
 
@@ -885,7 +900,6 @@ namespace OS {
             shadow(s, "BIT-OS", 4, 3, 1, 12, image.font5)
             s.print(volShort, 46, 3, 5, image.font5)
             const n = games.length
-            drawBattery(s)
 
             // carousel: selected game in the middle, neighbours at the sides
             const sh = Math.floor(slide * 44)
@@ -940,3108 +954,6 @@ namespace OS {
             }
         })
     }
-}
-// ============================================================
-//  GAME 7: GLOOMBOUND - dark monster-taming RPG
-//   The Hollow King has woken and his shadow is turning the beasts of
-//   the vale into HOLLOWED monsters (violet aura, red eyes). Wren, a
-//   warden's child, carries a soul lantern that can burn the dark out
-//   of a weakened beast and bind it as a companion.
-//
-//   OVERWORLD  D-pad walk, A talk / shrine / shop, B beasts and bag.
-//              Grass, reeds, bone fields and crystals hide wild Hollowed.
-//              Every area has a shrine (heal, save, where you wake if
-//              you fall). Tallow's stall in Ashfall and the chapel
-//              peddler sell tonics, ethers, lanterns, revives, smoke.
-//   BATTLE     Wren fights beside the lead beast. Each round: Wren's
-//              FIGHT (+1 focus) / SKILL (guard, cleave, rally: focus) /
-//              MAGIC (light, mend, seal: MP) / ITEM / SWAP / RUN, then
-//              the beast's move (it lunges, with an element effect),
-//              then the foe. Hollowed foes wear a shadow (half damage,
-//              no taming) that LIGHT breaks; they gather darkness for a
-//              burst you GUARD or SEAL. Burn and bind, crits, accuracy.
-//              Taming: shadow broken, lantern, the lower its HP the
-//              better. Beasts evolve by level; three starter lines
-//              (phoenix, dragon, wolf). EMBER > WILD > MIRE > EMBER.
-//   ROUTE      Beat Vesper at the chapel, break the two seals (the Pale
-//              Lich in the Sunken Crypt, the Colossus in the Crystal
-//              Deeps), then the King's gate opens. A gold mark by Wren
-//              always points to the next exit or the objective.
-//   CHOICES    Your first beast; Morwen's or Grisk's blessing (or
-//              both); spare Vesper or take her lantern; tame or destroy
-//              the Hollow King. Four endings. Optional bosses: the
-//              Goblin King (woods) and the Dungeon Lord (the Hollow).
-//
-//  Tech: 20x15 maps of 16x16 tiles (one byte per tile), grid walking
-//  with tweening, a pre-built vignette for the dark places, battle
-//  backdrops painted once per fight, messages queued with the HP
-//  values they should show so bars drain in step with the text.
-// ============================================================
-namespace Gloom {
-    const PAL = hex`000000f0eadcc8283c6a1428f08c28f8d86058d0d02c54b86a9a3a2a4a2a9a5ad04a24688a8a9a3c3c507a5030120c18`
-    // 1 bone | 2 blood | 3 dark red | 4 ember | 5 gold | 6 spirit | 7 deep teal | 8 moss
-    // 9 dark green | 10 violet | 11 dark violet | 12 grey | 13 slate | 14 brown | 15 black
-
-    // ---- art generated by art/gloom_art.py ----
-    const TILE: Image[] = [
-    img`
-        9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
-        9 9 8 9 9 9 8 9 9 9 9 8 8 8 9 9
-        9 9 9 9 9 9 9 f 9 f 9 9 9 8 9 9
-        9 9 8 8 8 9 9 9 9 9 9 8 9 9 9 9
-        9 8 9 8 9 9 9 9 9 9 8 9 9 9 9 9
-        9 9 9 9 9 9 9 f 9 8 9 9 9 9 9 9
-        9 9 9 8 9 9 9 9 9 9 9 9 9 9 9 9
-        9 8 9 8 9 9 9 9 9 9 9 9 9 9 9 9
-        9 9 9 9 9 9 9 9 9 9 9 8 9 9 9 9
-        9 9 9 9 9 9 9 9 9 9 9 8 9 9 9 9
-        9 9 9 9 9 9 9 9 9 9 9 9 9 8 9 9
-        9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
-        9 8 9 9 9 9 8 9 9 9 9 9 9 9 9 9
-        9 9 8 9 9 9 8 9 9 8 9 9 9 9 9 9
-        9 9 9 9 9 9 9 9 9 9 f 9 9 9 8 9
-        9 9 9 9 9 9 8 9 9 f 9 9 9 9 9 9
-    `,
-    img`
-        f f f f f f f f f f f f f f f f
-        f f 8 f f f 8 f f f 8 f f f 8 f
-        f f 9 f f f 9 f f f 9 f f f 9 f
-        f f 9 f f f 9 f f f 9 f f f 9 f
-        f 9 9 f f 9 9 f f 9 9 f f 9 9 f
-        f 9 f 9 f 9 f f f 9 f 9 f 9 f f
-        f 9 f 9 f 9 f f f 9 f 9 f 9 f 9
-        f 9 f 9 f 9 f 9 f 9 f 9 f 9 f 9
-        b f f 9 f 8 f 9 f f f 9 f 8 b 8
-        f f f 9 f 8 f 9 f f f 9 b 8 f 8
-        f f 9 9 f 8 f 9 f 8 b 9 9 8 f 8
-        f 8 9 8 9 8 9 9 b 8 f 8 9 8 9 8
-        9 8 9 8 9 8 b 8 9 8 9 8 9 8 9 8
-        9 8 9 8 b 8 9 8 9 8 9 8 9 8 9 8
-        9 8 b 8 9 8 9 8 9 8 9 8 9 8 9 8
-        9 8 9 8 9 8 9 8 9 8 9 8 9 8 9 8
-    `,
-    img`
-        e e e e e e e e e e e d e e e e
-        e e d e e e e e e e e e e d e 3
-        e e d e e e e e e e e e e e e 3
-        e e e e e 3 e e e e e e e e e e
-        e e e e e e e e e e e e e e e e
-        e e e e e e e e e e e e e e e e
-        e e e e e e e e e e e e e e e e
-        e e e e 3 e e e e e e e e e e e
-        e e e e e e e e e e e e 3 e e e
-        e e e e e e 3 e e e e e e e e e
-        e e d e e d e e e e e e e e e e
-        e e e e e e e e e e d e e e d e
-        e e e e e e e e e d e c 3 e e e
-        e e e d c e e e c e e e e e e e
-        e e e e e 3 e e e d e e e e e d
-        e e e e d e e e d e e e e e e e
-    `,
-    img`
-        9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
-        9 9 9 9 9 9 9 9 9 9 f f 9 9 9 9
-        9 9 9 9 8 8 8 8 9 9 9 f f 9 9 9
-        9 9 9 8 8 8 8 8 8 9 9 9 f f 9 9
-        9 9 9 f 8 f 8 8 8 9 9 f 9 f f 9
-        9 9 9 8 f 8 8 8 8 9 9 9 f f f 9
-        9 9 9 8 8 8 8 8 8 9 9 9 9 f f 9
-        9 9 9 9 8 8 8 8 9 9 9 9 9 f f 9
-        9 f 9 9 9 9 9 9 9 9 9 9 f f f 9
-        9 f f 9 9 9 9 9 9 9 9 f f f f 9
-        9 9 f f 9 9 9 9 9 9 f f f f 9 9
-        9 9 9 f f f f f f f f f f 9 9 9
-        9 9 9 9 f f f e e f f f 9 9 9 9
-        9 9 9 9 9 9 9 e f 9 9 9 9 9 9 9
-        9 9 9 9 9 9 9 e e 9 9 9 9 9 9 9
-        9 9 9 9 9 9 9 e e 9 9 9 9 9 9 9
-    `,
-    img`
-        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
-        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
-        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
-        7 7 7 6 6 6 7 7 7 6 6 6 7 7 7 6
-        f 7 7 7 7 7 7 7 7 7 f 7 7 7 7 7
-        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
-        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
-        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
-        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
-        7 6 6 6 7 7 7 6 f 6 7 7 7 6 6 6
-        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
-        7 7 7 7 7 7 7 7 7 7 7 7 7 f 7 7
-        7 7 7 7 7 7 7 7 7 7 7 7 f 7 7 7
-        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
-        7 f 6 6 6 7 7 7 6 6 6 7 7 7 6 6
-        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
-    `,
-    img`
-        f f f f f f f f f f f f f f f f
-        f e e e e e e e f e e e e e e e
-        f e e e e e e e f e e e e e e e
-        f e e e e e e e f e e e e e e e
-        f f f f f f f f f f f f f f f f
-        e e e e f f f f f f f e f e e e
-        e e e e f f 5 5 4 5 f e f e e e
-        e e e e f f 5 5 4 5 f e f e e e
-        f f f f f f 4 4 4 4 f f f f f f
-        f e e e e f 5 5 4 5 f e e e e e
-        f e e e e f f f f f f e e e e e
-        f e e e e e e e f e e e e e e e
-        f f f f f f f f f f f f f f f f
-        e e e e f e e e e e e e f e e e
-        e e e e f e e e e e e e f e e e
-        e e e e f e e e e e e e f e e e
-    `,
-    img`
-        f f f f f f f f f f f f f f f f
-        2 3 3 3 3 3 2 3 3 3 3 3 2 3 3 3
-        3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3
-        f f f f f f f f f f f f f f f f
-        3 3 3 2 3 3 3 3 3 2 3 3 3 3 3 2
-        3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3
-        f f f f f f f f f f f f f f f f
-        2 3 3 3 3 3 2 3 3 3 3 3 2 3 3 3
-        3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3
-        f f f f f f f f f f f f f f f f
-        3 3 3 2 3 3 3 3 3 2 3 3 3 3 3 2
-        3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3
-        f f f f f f f f f f f f f f f f
-        2 3 3 3 3 3 2 3 3 3 3 3 2 3 3 3
-        3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3
-        f f f f f f f f f f f f f f f f
-    `,
-    img`
-        9 9 9 8 9 9 9 9 9 9 9 8 9 9 9 9
-        9 9 9 9 9 9 9 9 9 9 8 9 8 9 9 9
-        9 9 9 9 9 9 8 9 9 8 9 9 9 9 9 9
-        9 9 9 8 8 d d d d d d 9 9 9 9 9
-        9 9 9 f c c c c d d d d f 9 9 9
-        9 9 f c c c c c c d d d d f 9 8
-        8 9 d c c c c c c d d d d d 9 9
-        9 f d d c c c f d d d d d d f 9
-        9 f d d d d d d d d d d d d f 9
-        f f d d d d d d d d d d d d f 9
-        9 f f d d d d d d d d d d f f 9
-        9 9 f f d d d d d d f d f f 9 9
-        9 9 f f f d d d d d d f f f 9 9
-        9 9 9 f f f f f f f f f f 9 9 9
-        9 9 9 9 9 f f f f f f 9 9 9 9 8
-        9 9 9 8 9 9 9 9 9 9 9 8 9 9 9 8
-    `,
-    img`
-        9 7 7 7 7 f 9 7 7 7 7 7 7 7 7 9
-        7 7 7 f 7 7 7 7 7 7 7 7 7 7 7 7
-        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
-        7 7 9 7 7 7 7 7 7 7 7 7 7 7 7 7
-        9 7 7 9 f 9 7 7 7 7 7 7 7 f 9 7
-        7 7 9 7 f 7 7 7 7 7 7 7 7 7 7 9
-        7 7 7 7 7 7 7 7 9 7 9 7 9 9 7 9
-        7 7 9 9 7 7 7 7 7 9 7 7 7 7 7 7
-        7 7 7 7 7 7 7 7 7 7 f 7 7 7 7 7
-        7 7 7 7 7 7 7 f 7 7 7 7 f 7 7 7
-        7 7 7 7 7 7 7 f 7 7 7 7 f 9 7 7
-        7 f 7 7 7 7 7 7 7 7 7 9 7 7 7 9
-        7 7 9 7 7 7 7 7 7 7 7 7 7 7 9 7
-        7 7 7 7 7 7 7 7 7 7 7 7 7 7 f 7
-        f 7 7 7 7 7 7 7 7 7 7 9 7 7 7 7
-        7 7 7 7 f 7 7 7 9 7 7 7 7 7 7 7
-    `,
-    img`
-        7 7 7 7 7 7 7 7 7 7 7 9 7 7 f 7
-        7 7 7 9 7 7 7 7 9 7 7 7 7 7 7 7
-        9 7 7 f 7 7 7 7 7 f 9 7 7 9 7 7
-        7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
-        7 7 7 9 7 e 7 7 f 7 7 9 f 7 7 7
-        7 f e 7 7 e 7 9 7 7 7 7 7 7 e 9
-        7 7 e 7 7 e 7 9 7 7 7 e 7 7 e 7
-        7 7 e f 7 8 7 7 e 7 7 e 7 7 e 7
-        7 7 8 7 7 8 9 9 e 7 7 e 7 f 8 7
-        7 7 8 7 7 8 9 f e 7 7 8 f 7 8 7
-        7 7 8 7 8 8 7 f 8 7 7 8 f 7 8 7
-        7 8 7 7 8 7 9 7 8 7 8 8 7 8 7 7
-        7 8 7 9 8 7 7 8 7 7 8 7 7 8 7 7
-        7 8 7 7 8 7 7 8 7 7 8 7 7 8 7 7
-        7 8 7 9 8 7 9 8 7 7 8 7 7 8 7 7
-        7 8 7 7 8 7 7 8 7 7 8 7 7 8 9 7
-    `,
-    img`
-        f d d d d d d d c d d f d d d d
-        d d d d c d d d f d d d d d d d
-        d d d d d d d d d d d d d c d d
-        d d d d d d d c d d d d d d d d
-        d d d d d d d d d d d d d d d d
-        d c d d d d d d d d d d d d d d
-        d d d d d d d d d 3 d d d d d d
-        d d c d d d d d d d d d d d d d
-        d d c d d f d d d d d d d c d d
-        d d d d d d c d d d d d d d d d
-        c d d d d d d d d d d d d d d c
-        d d d d d d d d d d d d d d d d
-        d d d d d d d d d d d d d d d 3
-        d d d 3 d d d d d d d d d d d d
-        d d d c d d d f d f d d d d d d
-        d d d d d d f d d d d d d d d d
-    `,
-    img`
-        d d d d d d d d d d d d d d c d
-        d d d d d c d c d c d d d d d d
-        f d d d d d d d f d d d f d d d
-        d d d d d d d d d d 1 1 1 1 d d
-        d c d d d d c d d d 1 1 1 1 d d
-        d d d d d d d d d d 1 f 1 f c d
-        d d d d d d d d d f 1 1 1 1 d d
-        d d d d d d f d d c d d 1 d d d
-        d d d d d c d d d 1 d d d d d f
-        3 d d d d d d d 1 1 1 d d d d d
-        f d d d d d 1 1 1 d c d d d d d
-        d c d 1 c 1 d c c d c d c c d d
-        d c 1 1 c d d c d d c d d c d d
-        c c 1 c c d c c c c c d c c d c
-        c d d c d d c d d c d d c d d c
-        c d d c d d c d d c d d c d d c
-    `,
-    img`
-        f f f f c f f f f f f f f f f f
-        b d d d d d d d d d d d d d b d
-        f d d d d d d c d d d d d d d d
-        f d d d d d d d d d d d d d d d
-        f d c d d d d d d c d d d d d c
-        f d d d d d d d d d d d d d d d
-        f d d d d d d d d d d d d d d d
-        f d d d d d d d d c d d d d d d
-        f f f f f f f f f f f f f f f f
-        d d d d d d d d f d d d d d d d
-        d d d d d d d d f d d d c d d d
-        d d d d b d d d f d d d d d d d
-        d d d b d d d d f d d d d d d d
-        d c d d d d d d f d d d d d d d
-        d d d d d d d d f d d d d d d d
-        d d d d d d d d f d d d d d d d
-    `,
-    img`
-        9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
-        9 9 9 9 9 9 f f f f 9 9 9 9 9 9
-        9 9 8 9 f f c c c c f f 8 9 f 9
-        9 9 9 8 f c c c c c c f 9 9 8 9
-        9 9 8 8 f c c c c c c f 9 9 9 9
-        9 9 9 9 f c c c d c c f 9 9 9 9
-        9 8 9 9 f c c c d c c f f 9 9 9
-        8 9 9 9 f c d d d d d f 9 9 9 9
-        9 9 9 9 f c c c d c c f 9 9 f 8
-        f 9 9 9 f c c c d c c f 9 9 9 8
-        9 9 9 9 f c c c d c c f 9 9 9 9
-        9 9 9 9 f c c c c c c f 9 9 9 9
-        9 9 9 9 f c c c c c c f 9 9 9 9
-        9 9 9 e e e e e e e e e e 9 9 9
-        8 9 9 e e e e e e e e e e 9 8 9
-        8 8 f 9 9 9 8 9 9 9 9 9 9 9 8 9
-    `,
-    img`
-        f f f f f 1 1 c c c c f f f f f
-        f d d d f 1 1 c c c c f d d d d
-        f d d d f 1 1 c c c c f d d d d
-        f d d d f 1 1 c d c c f d d d d
-        f d c d f 1 1 c d d c f d d d d
-        c d d d f 1 1 c c d c f d d d d
-        f d d d f 1 1 c c d c f d d d d
-        f d d d f 1 1 c c d d f d d d d
-        f f f f f 1 1 c c c d f f f f f
-        d d d d f 1 1 c c c c f d d d d
-        d d d d f 1 1 c c c c f d d d d
-        d d d c f 1 1 c c c c f d b d d
-        d d d d f 1 1 c c c c f d d b c
-        d d d d d d d d d d d d d d d d
-        d d d d d d d d d d d d d d d d
-        b d d d d d d d d d d d d d d d
-    `,
-    img`
-        f f f f f f f f f f f f f f f f
-        f f f f f f f f b f f f f f f f
-        f f f f f f d f f f f f b f f f
-        f f f f f f f f b f f f f f f f
-        f d b b f f f f f f f f f f d f
-        f f f b b b f f f f f f f f f f
-        f f f b f b b f f f b f f f f f
-        f f f f b f f f f f f f f f f f
-        f f f f f f f f f f f f f f f f
-        b b f f f f f f f f f f f b b f
-        b f f b f f f f f f f b b b f f
-        f f f f f f f f b f b b f f f f
-        b f b f f f f f f f b f f f f f
-        f d f f f f f f b f f b f f f f
-        f f f f f f f f f f f f f f f f
-        f f f f f f f f f d f f f f f f
-    `,
-    img`
-        f f f f f f f f f f f f f f f f
-        f f f f f f f f f f f f f f f f
-        f f f f f f f b f f f f f f f f
-        f f f f f f f f f f f a b f f f
-        f f b b f f f f f f b 1 f f f f
-        f f f b b b f f f f b a f f f f
-        f f b f b 1 b f b f b a f f f f
-        f f f f a a f f f f b a b f f b
-        f f f f a a f f b b b a b f f f
-        f f f f a a a f f b b a b b b f
-        f f b f a a a f d b b a b b b f
-        f f f f a a a b f b b a b f f f
-        f f f a a a a f f b b a b f f f
-        d f f a a a a a b b b a b b b f
-        f f f a a a a a b b b a b b f f
-        f d f f f b f f f b f f f f f f
-    `,
-    img`
-        f f f f f f f f f f f f f f f f
-        f d d d d d d d d d d d d d d d
-        b d d d d d d d d d d d d d d d
-        f f f f f f f f f f f f f f f d
-        c d e e e e e e e e e e e e d d
-        f d e e e e e e e e e e e e d d
-        f d e e e e e e e e e e e e d d
-        f d d f c c c c c c c c f d b d
-        f f c f c c c 6 6 c c c f f f f
-        d d d f c c 6 6 1 6 c c f c d d
-        d d d f c c 6 6 6 6 c c f d d d
-        d d d f c c 6 6 6 6 c c f d d d
-        d d d f c c 6 6 6 6 c c f d d d
-        d c d f c c c 6 6 c c c f d d d
-        d d d f c c c c c c c c f d d d
-        d d d f c c c c c c c c f d d b
-    `,
-    img`
-        f f f f d d d d d d d d d d d d
-        d d c d f f f c f f f f d d d d
-        d d d d d d d d d d d d f f f f
-        d d d c d d d d d d d d d d d d
-        c d d d c d d d d c d d d d d d
-        f f f f d d d d d d d d d d d d
-        d d d d f f f f f f f f d d d d
-        d d d c d d d d d d d d f f f f
-        d d d d d d d d d d d d d d d d
-        d d c d d d d d d d d d d d d d
-        f f f f d d d d d d d d d d d d
-        d d d d f f f f f f f f d d d d
-        d d d d d d d d d d d d f f f f
-        d d d d d d d d c d d d d d d d
-        f f f f f f f f f f f f f f f f
-        f f f f f f f f f f f f f f f f
-    `
-    ]
-    const HERO: Image[] = [
-    img`
-        . . . . . f f f f f f . . . . .
-        . . . . f e e e e e e f . . . .
-        . . . . f e e e e e e f . . . .
-        . . . . f e e e e e e f . . . .
-        . . . . f e e e e e e f . . . .
-        . . . . f 1 f 1 1 1 f . . . . .
-        . . . . f 1 1 1 1 1 1 f . . . .
-        . . . . f 7 1 1 3 1 7 f . . . .
-        . . . f 7 7 7 7 7 7 7 f . f . .
-        . . . f 7 7 7 7 7 7 7 f f f f .
-        . . . f 7 7 7 7 7 7 7 f f 5 f .
-        . . . f 7 7 7 7 7 7 7 7 f 5 f .
-        . . f 7 7 7 7 7 7 7 7 7 f f f .
-        . . . f f 7 7 f f 7 7 f f . . .
-        . . . . . f f . . f f . . . . .
-        . . . . . f f . . . . . . . . .
-    `,
-    img`
-        . . . . . f f e e f f . . . . .
-        . . . . f e e e e e e f . . . .
-        . . . . f e e e e e e f . . . .
-        . . . . f e e e e e e f . . . .
-        . . . . f e e e e e e f . . . .
-        . . . . f e e e e e e f . . . .
-        . . . . f e e e e e e f . . . .
-        . . . . f 7 1 e e 1 7 f . . . .
-        . . . . f 7 7 7 7 7 7 f . . . .
-        . . . f f f 7 7 7 7 7 f . . . .
-        . . . f 5 f 7 7 7 7 7 f . . . .
-        . . . f 5 f 7 7 7 7 7 7 f . . .
-        . . . f f f 7 7 7 7 7 7 f . . .
-        . . . f f 7 7 f f 7 7 f f . . .
-        . . . . . f f . . f f . . . . .
-        . . . . . f f . . . . . . . . .
-    `,
-    img`
-        . . . . . f f f f f . . . . . .
-        . . . . f e e e e 1 f . . . . .
-        . . . f e e e e e e 1 f . . . .
-        . . . f e e e e e e 1 f . . . .
-        . . . f e e e e e e 1 f . . . .
-        . . . . f e e e e 1 f . . . . .
-        . . . . f e e 1 1 1 1 f . . . .
-        . . . . f 7 1 1 1 1 7 f . . . .
-        . . . f 7 7 7 7 7 7 7 f . f . .
-        . . . f 7 7 7 7 7 7 7 f f f f .
-        . . . f 7 7 7 7 7 7 7 f f 5 f .
-        . . . f 7 7 7 7 7 7 7 7 f 5 f .
-        . . f 7 7 7 7 7 7 7 7 7 f f f .
-        . . . f f 7 7 f f 7 7 f f . . .
-        . . . . . f f . . f f . . . . .
-        . . . . . f f . . . . . . . . .
-    `,
-    img`
-        . . . . . f f f f f . . . . . .
-        . . . . f e e e e 1 f . . . . .
-        . . . f e e e e e e 1 f . . . .
-        . . . f e e e e e e 1 f . . . .
-        . . . f e e e e e e 1 f . . . .
-        . . . . f e e e e 1 f . . . . .
-        . . . . f e e 1 1 1 1 f . . . .
-        . . . . f 7 1 1 1 1 7 f . . . .
-        . . . f 7 7 7 7 7 7 7 f . . . .
-        . . . f 7 7 7 7 7 7 7 f . f . .
-        . . . f 7 7 7 7 7 7 7 f f f f .
-        . . . f 7 7 7 7 7 7 7 7 f 5 f .
-        . . f 7 7 7 7 7 7 7 7 7 f 5 f .
-        . . . f f 7 7 f f 7 7 f f f f .
-        . . . . . f f . . f f . . . . .
-        . . . . . . . . . f f . . . . .
-    `
-    ]
-    const NPCS: Image[] = [
-    img`
-        . . . . . f f f f f f . . . . .
-        . . . . f c c c c c c f . . . .
-        . . . . f c c c c c c f . . . .
-        . . . . f c c c c c c f . . . .
-        . . . . f c c c c c c f . . . .
-        . . . . f 1 f 1 1 1 f . . . . .
-        . . . . f 1 1 1 1 1 1 f . . . .
-        . . . . f e 1 1 3 1 e f . . . .
-        . . . f e e e e e e e f . . . .
-        . . . f e e e e e e e f . . . .
-        . . . f e e e e e e e f . . . .
-        . . . f e e e e e e e e f . . .
-        . . f e e e e e e e e e f . . .
-        . . . f f e e f f e e f f . . .
-        . . . . . f f . . f f . . . . .
-        . . . . . f f . . . . . . . . .
-    `,
-    img`
-        . . . . . . . . . . . . . . . .
-        . . . . . f f f f f f . . . . .
-        . . . . . f f f f f f . . . . .
-        . . . . . f f f f f f . . . . .
-        . . . . . f f f f f f . . . . .
-        . . . . f 1 f 1 1 1 f . . . . .
-        . . . . f 1 1 1 1 1 1 f . . . .
-        . . . . f b 1 1 3 1 b f . . . .
-        . . . f b b b b b b b f . f . .
-        . . . f b b b b b b b f f f f .
-        . . . f b b b b b b b f f 5 f .
-        . . . f b b b b b b b b f 5 f .
-        . . f b b b b b b b b b f f f .
-        . . . f f b b f f b b f f . . .
-        . . . . . f f . . f f . . . . .
-        . . . . . f f . . . . . . . . .
-    `,
-    img`
-        . . . . . f f f f f f . . . . .
-        . . . . f f f f f f f f . . . .
-        . . . . f f f f f f f f . . . .
-        . . . . f a a a a a a f . . . .
-        . . . . f a a a a a a f . . . .
-        . . . . f 1 f 1 1 1 f . . . . .
-        . . . . f 1 1 1 1 1 1 f . . . .
-        . . . . f 9 1 1 3 1 9 f . . . .
-        . . . f 9 9 9 9 9 9 9 f . . . .
-        . . . f 9 9 9 9 9 9 9 f . . . .
-        . . . f 9 9 9 9 9 9 9 f . . . .
-        . . . f 9 9 9 9 9 9 9 9 f . . .
-        . . f 9 9 9 9 9 9 9 9 9 f . . .
-        . . . f f 9 9 f f 9 9 f f . . .
-        . . . . . f f . . f f . . . . .
-        . . . . . f f . . . . . . . . .
-    `,
-    img`
-        . . . . f e e e e e e f . . . .
-        . . . f e e e e e e e e f . . .
-        . . . f e e e e e e e e f . . .
-        . . . . f 1 1 1 1 1 1 f . . . .
-        . . . . f 1 1 1 1 1 1 f . . . .
-        . . . . f 1 f 1 1 1 f . . . . .
-        . . . . f 1 1 1 1 1 1 f . . . .
-        . . . . f d 1 1 3 1 d f . . . .
-        . . . f d d d d d d d f . . . .
-        . . . f d d d d d d d f . . . .
-        . . . f d d d d d d d f . . . .
-        . . . f d d d d d d d d f . . .
-        . . f d d d d d d d d d f . . .
-        . . . f f d d f f d d f f . . .
-        . . . . . f f . . f f . . . . .
-        . . . . . f f . . . . . . . . .
-    `,
-    img`
-        . . . . . f f f f f f . . . . .
-        . . . . f 5 5 5 5 5 5 f . . . .
-        . . . . f 5 5 5 5 5 5 f . . . .
-        . . . . f 5 5 5 5 5 5 f . . . .
-        . . . . f 5 5 5 5 5 5 f . . . .
-        . . . . f 1 f 1 1 1 f . . . . .
-        . . . . f 1 1 1 1 1 1 f . . . .
-        . . . . f 1 1 1 3 1 1 f . . . .
-        . . . f 1 1 1 1 1 1 1 f . . . .
-        . . . f 1 1 1 1 1 1 1 f . . . .
-        . . . f 1 1 1 1 1 1 1 f . . . .
-        . . . f 1 1 1 1 1 1 1 1 f . . .
-        . . f 1 1 1 1 1 1 1 1 1 f . . .
-        . . . f f 1 1 f f 1 1 f f . . .
-        . . . . . f f . . f f . . . . .
-        . . . . . f f . . . . . . . . .
-    `
-    ]
-    const PORT: Image[] = [
-    img`
-        . . . f e e e e 4 e e e e e e e f . . .
-        . . f e e e e e e e e e e e e e e f . .
-        . . f e e e e e e e e e e e e e e f . .
-        . . f e e e e e e e e e e e e e e f . .
-        . . f e e e e e e e e e e e e e e f . .
-        . . f e e 1 1 1 1 1 1 1 1 1 1 e e f . .
-        . . f e e 1 e e e 1 1 1 e e e e e f . .
-        . . f e e 1 1 1 1 1 1 1 1 1 1 1 c f . .
-        . . f 1 1 1 1 1 f 1 1 1 f 1 1 1 c f . .
-        . . f 1 1 1 1 1 f 1 1 1 f 1 1 1 c f . .
-        . . f c c 1 1 1 1 1 1 1 1 1 1 c c f . .
-        . . . f f 1 1 1 1 1 c 1 1 1 c f f . . .
-        . . . . f c 1 1 1 1 1 1 1 1 c f . . . .
-        . . . . . f c c 1 3 3 3 c c f . . . . .
-        . . . . . . f f c c c c f f . . . . . .
-        . . . . . . f f f f f f f f . . . . . .
-        . . . f f f d d d d d d d d f f f f f f
-        . f f 7 7 7 7 d d d d d d 7 7 7 f 5 5 f
-        f 7 7 7 7 7 7 7 d d d d 7 7 7 7 f 5 5 f
-        7 7 7 7 7 7 7 7 7 d d 7 7 7 7 7 f 5 5 f
-    `,
-    img`
-        . . . . f c c c c c c c c c c f . . . .
-        . . . f c c c c c c c c c c c c f . . .
-        . . . f c c c c c c c c c c c c f . . .
-        . . . . f c c c c c c c c c c f . . . .
-        . . . . f 1 1 1 1 1 1 1 1 1 1 f . . . .
-        . . . f 1 1 1 1 1 1 1 1 1 1 1 c f . . .
-        . . . f 1 1 1 1 1 1 1 1 1 1 1 1 f . . .
-        . . f 1 1 1 1 1 1 1 1 1 1 1 1 1 c f . .
-        . . f 1 1 1 1 1 f 1 1 1 f 1 1 1 c f . .
-        . . f 1 1 1 1 1 f 1 1 1 f 1 1 1 c f . .
-        . . f c c 1 1 1 1 1 1 1 1 1 1 c c f . .
-        . . . f f 1 1 1 1 1 c 1 1 1 c f f . . .
-        . . . . f c 1 1 1 1 1 1 1 1 c f . . . .
-        . . . . . f 1 1 1 c c c 1 1 f . . . . .
-        . . . . f 1 1 1 1 1 1 1 1 1 1 f . . . .
-        . . . . f 1 1 1 1 1 1 1 1 1 1 f . . . .
-        . . . f f f 1 1 1 1 1 1 1 1 f f f . . .
-        . f f e e e e 1 1 1 1 1 1 e e e e f f .
-        f e e e e e e e e e e e e e e e e e e f
-        e e e e e e e e e e e e e e e e e e e e
-    `,
-    img`
-        . . . f f f f f f f f f f a a f f . . .
-        . . f f f f f f f f f f f f a f f f . .
-        . . f f f f f f f f f f f f a f f f . .
-        . . f f f f f f f f f f f f f a f f . .
-        . . f f f f f f f f f f f f f a f f . .
-        . . f f f f f f f f f f f f f a a f . .
-        . . f f f f f f f f f f f f f f a f . .
-        . . f f f 1 1 1 1 1 1 1 1 1 1 f f f . .
-        . . f f f 1 1 1 a 1 1 1 a 1 1 f f f . .
-        . . f f f 1 1 1 a 1 1 1 a 1 1 f f f . .
-        . . f f f 1 1 1 1 1 1 1 1 1 1 f f f . .
-        . . f f f 1 1 1 1 1 c 1 1 1 c f f f . .
-        . . f f f c 1 1 1 1 1 1 1 1 c f f f . .
-        . . f f f f c c 1 3 3 3 c c f f f f . .
-        . . f f f . f f c c c c f f . f f f . .
-        . . . . . . f f f f f f f f . . . . . .
-        . . . f f f b a a a a a a b f f f . . .
-        . f f b b b b b a a a a b b b b b f f .
-        f b b b b b b b b a a b b b b b b b b f
-        b b b b b b b b b b b b b b b b b b b b
-    `,
-    img`
-        . . . . . f f f f f f f f f f . . . . .
-        . . . . f f f f f f f f f f f f . . . .
-        . . . . f f f f f f f f f f f f . . . .
-        . . . f f f f f f f f f f f f f f . . .
-        f f f f f f f f f f f f f f f f f f f f
-        f f f f f f f f f f f f f f f f f f f f
-        . . f a a 8 f f f 8 8 8 f f f a a f . .
-        . . f a a 8 8 8 8 8 8 8 8 8 8 a a f . .
-        . . f a a 8 8 1 5 8 8 8 5 1 8 a a f . .
-        . . f a a 8 8 1 5 8 8 8 5 1 8 a a f . .
-        . . f a a 8 8 8 8 8 8 8 8 8 8 a a f . .
-        . . f a a 8 8 8 8 8 9 8 8 8 9 a a f . .
-        . . f a a 9 8 8 8 8 8 8 8 8 9 a a f . .
-        . . f a a f 9 9 8 f f f 9 9 f a a f . .
-        . . f a a f f f 9 9 9 9 f f f a a f . .
-        . . . f f . f f f f f f f f . f f . . .
-        . . . f f f 9 9 9 9 9 9 9 9 f f f . . .
-        . f f 9 9 9 9 9 9 9 9 9 9 9 9 9 9 f f .
-        f 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 f
-        9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
-    `,
-    img`
-        . . . f f f f f f f f f f f f f f . . .
-        . . f e e e e e e e e e e e e e e f . .
-        . . f e e e e e e e e e e e e e e f . .
-        . . f e e e e e e e e e e e e e e f . .
-        . f f f f f f f f f f f f f f f f f f .
-        . . . f e e e e e e e e e e e 3 f . . .
-        . . . f e e c c c e e e c c c e f . . .
-        . . f e e e e e e e e e e e e e 3 f . .
-        . . f e e e e 1 f e e e f 1 e e 3 f . .
-        . . f e e e 3 1 f e e e f 1 e e 3 f . .
-        . . f 3 3 e e 3 c c c c c e e 3 3 f . .
-        . . . f f c c c c c c c c c c f f . . .
-        . . . f c c c c c c c c c c c c f . . .
-        . . . f c c c c f f f f f c c c f . . .
-        . . . f c c c c c c c c c c c c f . . .
-        . . . f c c c c c c c c c c c c f . . .
-        . . . f f c c c c c c c c c c f f . . .
-        . f f d d d d c c c c c c d d d d f f .
-        f d d d d d d d d d d d d d d d d d d f
-        d d d d d d d d d d d d d d d d d d d d
-    `,
-    img`
-        f c 5 f . f 5 5 f f 5 f f 5 f . f 5 5 c
-        f c 5 f f f f 5 f f 5 f b 5 f f f 5 f c
-        c f f 5 5 5 5 5 5 5 2 5 5 5 5 5 5 5 f f
-        c f f 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 f f
-        f f b b f f f f f f f f f f f f b b f .
-        . f b b f f f f f f f f f f f f b b f .
-        f b b f f f f f f f f f f f f f f b b f
-        f b b f f f 2 5 2 f f 2 5 2 f f f b b f
-        b b b f f f 2 2 2 f f 2 2 2 f f f b b b
-        b b b f f f f f f f f f f f f f f b b b
-        b b b f f f f f f f f f f f f f f b b b
-        b b b f f f f f f f f f f f f f f b b b
-        b b b b f f f f f f f f f f f f b b b b
-        b b b b f f f f f f f f f f f f b b b b
-        f b b b b f f a a a a a a a f b b b b f
-        f b b b b b f f 1 f 1 f 1 f b b b b b f
-        . f b b b b b b f f f f b b b b b b f .
-        . f b b b b b b b b b b b b b b b b f .
-        . . f b b b b b b b b b b b b b b f . .
-        . . . f f b b b b b b b b b b f f . . .
-    `
-    ]
-    const MON: Image[] = [
-    img`
-        . . . . . . . . . . . . . . . . f . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . f 3 f . . . . . f . . . . . .
-        . . . . . . . . . . . . . . . f 3 3 f . . . f 3 f . . . . .
-        . . . . . . . . . . . . . . . . f 3 3 f . . f 3 f . . . . .
-        . . . . . . . . . . . . . . . . f 3 3 3 f . f 3 3 f . . . .
-        . . . . . . . . . . . . . . . . f 3 3 3 3 f 3 3 3 f . . . .
-        . . . . . . . . . . . . . . . . . f 3 3 4 4 3 3 3 f . . . .
-        . . . . . . . . . . . . . . . . f 5 4 4 4 4 4 4 4 f . . . .
-        . . . . . . . . . . . . . . . f 5 4 4 4 4 4 4 4 4 3 f . . .
-        . . . . . . . . . . . . . . f 5 4 4 4 4 4 4 4 4 4 3 3 f . .
-        . . . . . . . . . . . . . . f 4 4 4 4 4 4 4 5 f 4 4 3 f . .
-        . . . . . . . . . . . . . . f 3 4 4 4 4 4 4 5 5 4 4 4 f f .
-        . . . . . . . . . . . . . . f 3 4 4 4 4 4 4 4 4 4 4 3 3 3 f
-        . . . . . . . . . . . . . f f f 4 4 4 4 4 4 4 4 3 3 3 3 3 f
-        . . f f . . . . . . . f f 5 4 4 4 4 4 4 4 4 3 3 3 3 f f f f
-        . f 1 1 f . . . . f f 5 3 4 4 3 4 4 3 4 4 4 3 3 f f . . . .
-        f 1 1 1 1 f . . f 5 4 4 4 4 4 4 4 4 4 4 4 4 f f . . . . . .
-        f 1 1 1 1 5 f f 5 4 4 4 4 4 4 4 4 4 4 4 4 4 3 f . . . . . .
-        f 1 1 1 1 5 5 5 4 4 4 4 4 4 4 4 4 4 4 4 4 4 3 3 f . . . . .
-        f 1 1 1 1 5 5 4 4 4 4 3 3 5 5 5 5 5 5 4 4 4 3 3 f . . . . .
-        f 5 1 1 5 5 5 4 4 4 3 3 5 5 5 5 5 5 5 5 4 4 3 3 f . . . . .
-        f 5 5 5 5 5 5 4 4 4 3 5 5 5 5 5 5 5 5 5 5 4 3 3 f . . . . .
-        . f 5 5 5 5 5 4 4 4 4 5 5 5 5 5 5 5 5 5 5 3 3 f . . . . . .
-        . . f 5 5 3 3 3 3 3 4 4 5 5 5 5 5 5 5 5 3 3 f . . . . . . .
-        . . . f f 3 3 3 3 3 3 4 3 3 5 5 5 5 5 5 3 3 f . . . . . . .
-        . . . . . f f f f f 3 4 4 4 3 3 3 3 3 4 3 3 f . . . . . . .
-        . . . . . . . . . . f 4 3 3 f f f f f 4 3 3 f . . . . . . .
-        . . . . . . . . . . f 3 3 3 f . . . f 3 3 3 f . . . . . . .
-        . . . . . . . . . . f f f f f . . . f f f f f . . . . . . .
-    `,
-    img`
-        . . . . . . . . . . . . . . . f f . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . f 7 7 f . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . f 7 7 f . . . . f . . . . . . . .
-        . . . . . . . . . . . . . f 7 7 7 f . . . f 7 f . . . . . . .
-        . . . . . . . . . . . . . f 7 7 7 7 f . . f 7 7 f . . . . . .
-        . . . . . . . . . . . . f 7 7 7 7 7 f . f 7 7 7 f . . . . . .
-        . . . . . . . . . . . . f 7 7 7 7 7 f . f 7 7 7 f . . . . . .
-        f . . . . . . . . . . f 7 7 7 7 7 7 7 f 7 7 7 7 7 f . . . . .
-        7 f . . . . . . . f f 1 6 6 6 6 6 6 6 6 6 6 7 7 7 f . . . . .
-        7 6 f f . . . . f 1 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 f . . . .
-        f 6 6 6 f . f f 1 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 f . . .
-        f 7 6 6 6 f 1 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 5 f 6 6 f . .
-        f 7 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 5 5 6 6 7 f .
-        . f 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 7 7 f
-        . f 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 f f f 7 f
-        . f 6 6 6 7 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 6 f f 1 f 1 f 7 f .
-        f 1 6 6 7 7 7 6 7 6 6 6 7 6 6 6 7 6 6 6 7 6 6 f f f f 7 f . .
-        f 6 7 7 7 f 7 7 6 7 6 6 6 7 6 6 6 7 6 6 6 7 6 f f f 7 1 f . .
-        f 7 7 7 f . f 7 7 6 7 6 6 6 7 6 6 6 7 6 6 6 7 6 f 1 f f . . .
-        7 7 f f . . . f 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 f . . . . .
-        7 f . . . . . . f 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 f . . . . . .
-        f . . . . . . . . f f f f f f f f f f f f f f f . . . . . . .
-    `,
-    img`
-        . . . . . . . . . . . . f . . . . . . . . . f . .
-        . . . . . . . . . . . f 8 f . . . . . . . f 8 f .
-        . . . . . . . . . . . f 8 2 f . . . . . f 2 8 f .
-        . . . . . . . . . . f f f 8 f . . . . . f 8 f f f
-        . . . . . . . . . f 8 2 8 8 8 f . . . . f 8 f 2 8
-        . . . . . . . . . . f f 8 8 8 f . . . f 8 8 8 f f
-        . . . . . . . . . . . . f f 8 2 f . . f 8 f f . .
-        . . . . . . . . . . . . . . f 8 f . . f 8 f . . .
-        . . . . . . . . . . . . . . f 8 8 f f 8 8 f . . .
-        . . . . . . . . . . . . . . . f 8 e e 8 f . . . .
-        . . . . . . . . . . . . . . f 5 e e e e e f . . .
-        . . . . . . . . . . . . . f 5 e e e e e e f . . .
-        . . . . . . . . . . . . . f e e e e 5 f e f . . .
-        . . . . . . . . . . . . . f e e e e 5 5 e e f . .
-        . . . . f . f f f f f f f f f e e e e e e e f . .
-        . . . f 9 f 5 9 e e 9 e e 9 f e 9 e e e f f . f .
-        . . f 8 5 e 8 e e 8 e e 8 e e 8 e e f f . . . . .
-        . f 5 e e e e e e e e e e e e e e e f . . . . . .
-        f 5 e e e e e e e e e e e e e e e e f . . . . . .
-        f e e e e e e e e e e e e e e e e e f . . . . . .
-        f e e e e e f 1 1 1 1 1 1 e e e e e f . . . . . .
-        . f e e f 1 1 1 1 1 1 1 1 1 1 e e e f . . . . . .
-        . . f f e 1 1 1 1 1 1 1 1 1 1 e e f . . . . . . .
-        . . . f e e e 1 1 1 1 1 1 5 e f e f . . . . . . .
-        . . . f e e f e e f f f f e f f e f . . . . . . .
-        . . . f e f f e f . . . f e f f e f . . . . . . .
-        . . . f e f f e f . . . f e f f e f . . . . . . .
-        . . . f e f f e f . . . f e f f e f . . . . . . .
-        . . . f e f f e f . . . f e f f e f . . . . . . .
-        . . . f e f f e f . . . f e f f e f . . . . . . .
-        . . . . f f . f f . . . . f f . f f . . . . . . .
-    `,
-    img`
-        . . . . . . . . . . . . f f . . . . . . . . . . . .
-        . . . . . . . . . . . f a a f . . . . . . . . . . .
-        . . . . . . . . . . f a a a a f . . . . . . . . . .
-        . . . . . . . . . f a a a a a a f . . . . . . . . .
-        . . . . . . . . . f a a a a a a f . . . . . . . . .
-        . . . f . . . . f a a a a a a a a f . . . . . . . .
-        . . f a f . . f a a a a b b a a a a f . . . . . . .
-        . . . f . . f a a a a b b b b a a a a f . . . . . .
-        . . . . . . f a a a a b b b b a a a a f . . . . . .
-        . . . . . . f a a a b b b b b b a a a f . . . f . .
-        . . . . . . f a a a b b b b b b a a a f . . f a f .
-        . . . . . . f a a a b 1 1 1 1 b a a a f . . . f . .
-        . . . . . f a a a 1 1 1 1 1 1 1 1 a a a f . . . . .
-        . . . . . f a a a 1 1 1 1 1 1 1 1 a a a f . . . . .
-        . . . . . f a a 1 1 5 f 1 1 5 f 1 1 a a f . . . . .
-        . . . . . f a a 1 1 f f 1 1 f f 1 1 a a f . . . . .
-        . . . . . f a a 1 1 f f 1 1 f f 1 1 a a f . . . . .
-        . f . . . f a a 1 1 1 1 1 1 1 1 1 1 a a f . . . . .
-        f a f . . f a a a 1 1 1 1 1 1 1 1 a a a f . . . . .
-        . f . . . f a a b 1 1 1 1 1 1 1 1 b a a f . . . . .
-        . . . . f a a a b b 1 1 1 1 1 1 b b a a a f . . . .
-        . . . . f a a a b b 1 f 1 f 1 f b b a a a f . . f .
-        . . . . f a a a a a a a a a a a a a a a a f . f a f
-        . . . . f a a a a a a a a a a a a a a a a f . . f .
-        . . . . . f a a a a a a a a a a a a a a f . . . . .
-        . . . . . . f f a a a a a a a a a a f f . . . . . .
-        . . . . . . . . f f a a a a a a f f . . . . . . . .
-        . . . . . . . . . . f f a a f f . . . . . . . . . .
-        . . . . . . . . . . . . f f . . . . . . . . . . . .
-    `,
-    img`
-        . . f . . . . . . . . . . . . . . . . . . . . . . . . . . f .
-        . f b f f . . . . . . . . . . . . . . . . . . . . . . f f b f
-        . f b c b f . . . . . f . . . . . . . . . . . . . . f b b f .
-        . . f b c d f f . . f c f . . . . . . f f . . . f f b c f . .
-        . . f b b b c d f f . f f . . . . . f c f . f f b c f b b f .
-        . . f b b b b b c d f f d f . . . . . f f f b c f b b b b f .
-        . . f b b b b b b b c d d d f f f f f d b c f b b b b b b f .
-        . . . f b b b b b b b b d d d d d d f d f b b b b b b b f . .
-        . . . f b b b b b b b b b d d d d d d b b b b b b b b b f . .
-        . . . f b b b b b b b b c d d d d d d d b b b b b b b b f . .
-        . . f b b b b b b b b c d d d d d d d d f b b b b b b b b f .
-        . f b b b b b b b b b d d 5 d d d d 5 d d b b b b b b b b f .
-        . f b b b b b b c d d d d d d d d d d d d d d d d b b b b b f
-        f b b c f f f f b b b d d d d d d d d d f b b b f f f f d b f
-        b f f f . . . f b b b d d d d d d d d d f b b b f . . . f f f
-        f . . . . . . . f b b d d d f f f f f d f b b f . . . . . . .
-        . . . . . . . . f b b b f d 1 d d d 1 f b b b f . . . . . . .
-        . . . . . . . . f b b f . f d d d d f . f b b f . . . . . . .
-        . . . . . . . . . f f . . . f f f f . . . f f . . . . . . . .
-    `,
-    img`
-        . . . . . . . . . . . . . . . f f f f f . . . . . . . . . . f .
-        . . . . . . . . . . . . . . f 7 1 6 6 6 f . . . . . . . . f 7 f
-        . . . . . . . . . . . . . f 7 7 6 6 6 6 1 f . . . . . . f 7 7 f
-        . . . . . . . . . . . . f 7 7 7 6 6 6 6 6 6 f . . . f f 7 7 f .
-        . . . . . . . . . . . . f 7 7 7 6 6 6 6 6 6 f . . f 6 6 7 7 f .
-        . . . . . . . . . . . . f 6 7 7 7 7 6 6 6 6 f . f 6 6 6 6 7 6 f
-        . . f f f f . . . . . f 6 6 6 7 7 f 6 6 6 6 f f 6 6 6 6 6 6 6 6
-        . f 7 7 1 7 f . . . f 6 6 6 6 6 6 f f f f f f f 6 6 6 6 1 f 6 6
-        f 7 7 7 7 7 7 f . . f 6 6 6 6 6 6 f . f 7 7 7 7 6 6 6 6 1 1 6 6
-        f 7 7 7 7 7 7 f . . f 6 1 6 6 6 f . . f 7 7 7 7 6 6 6 6 6 6 6 6
-        f 7 7 7 7 7 7 f . f 6 6 6 6 6 f . . . f 7 7 7 7 f 6 6 6 6 6 6 f
-        f 7 7 7 7 7 7 f f 6 6 6 6 6 6 f . . . f 7 7 7 7 f f 6 6 6 6 f f
-        . f 7 7 6 6 6 6 f 6 6 6 6 6 6 f . . . . f f f f 1 f f f f f . .
-        . . f 6 6 6 6 6 7 7 6 6 6 6 f . . . . . . . f 6 6 f . f 1 f . .
-        . . f 6 6 6 6 7 1 7 7 6 6 f . . . . . . . f 6 6 6 6 f 7 7 f . .
-        . . f 6 6 6 6 7 7 7 7 7 7 f . . . . . . . f 6 6 6 6 7 7 7 7 f .
-        . . f 6 6 6 6 7 7 7 7 7 7 f . . . . . . . . f 6 6 6 7 7 7 7 f .
-        . . . f 6 6 6 7 7 7 7 7 7 f . . . . . . . . . f 6 6 6 7 7 f . .
-        . . . . f 6 6 6 7 7 7 7 f . . . . . . . . . . . f 6 6 f f . . .
-        . . . . . f 6 6 6 6 f f . . . . . . . . . . . . . f f . . . . .
-        . . . . . . f f f f . . . . . . . . . . . . . . . . . . . . . .
-    `,
-    img`
-        . . . . . . . . . . . . . . . . . . . . f f f f . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . f 4 4 4 4 f . . . . . . .
-        . . . . . . . . . . . . . . . . . . . f 4 4 5 4 f . . . . . . .
-        f f . . . . . . . . . . . . . . . . f f 4 4 4 4 f . . . . . . .
-        4 4 f . . . . . . . . . . . . . . f 4 4 4 4 4 4 f f f f . . . .
-        4 4 f . . . . . . . . . . . . . . f 4 4 5 4 f f c c c c f f . .
-        4 4 f . . . . . . . . . . f f f f f 4 4 4 4 c c c c c c c c f .
-        4 4 f . . . . . . . f f f 4 4 4 4 4 4 4 4 4 c c c c c c c c c f
-        f f c f . . . . . f 4 4 4 4 4 5 4 4 5 4 f c c c f 4 c c c c c f
-        . . f c f . . . . f 4 4 5 4 4 4 4 4 4 4 f c c c f f c c c c c f
-        . . f c c f . . . f 4 4 4 4 4 4 4 4 4 4 f c c c c c c c c c c f
-        . . . f c f . . . f 4 4 4 4 f f f f f f f f c c c c c c c c f .
-        . . . . f c f f f c f f c f f c f f c f f c f f c c c c c f . .
-        . . . . . f c c c c c c c c c c c c c c c c c c c f f f f . . .
-        . . . . . . f c c c c c c c c c c c c c c c c c c f . . . . . .
-        . . . . . . f f f c f f c f f c f f c f f c f f f f . . . . . .
-        . . . . . . . f f c f f c f f c f f c f f c f f f . . . . . . .
-        . . . . . . . . f c f f c f f c f f c f f c f f f f . . . . . .
-        . . . . . . . f c c f f c f f c f f c f f c c f c c f . . . . .
-        . . . . . . . f c c f c c f . f . . f . f c c f c c f . . . . .
-        . . . . . . . f c c f c c f . . . . . . f c c f c c f . . . . .
-        . . . . . . . f c c f c c f . . . . . . f c c f c c f . . . . .
-        . . . . . . . f c c f c c f . . . . . . f c c f c c f . . . . .
-        . . . . . . . f c c f c c f . . . . . . f c c f c c f . . . . .
-        . . . . . . . f c c f c c f . . . . . . f c c f c c f . . . . .
-        . . . . . . . f c c f c c f . . . . . . f c c f c c f . . . . .
-        . . . . . . . f c c f c c f . . . . . . f c c f c c f . . . . .
-        . . . . . . . . f c f f c f . . . . . . . f c f f c f . . . . .
-        . . . . . . . . . f . . f . . . . . . . . . f . . f . . . . . .
-    `,
-    img`
-        . . . . . . . . . . . . . f 2 2 f . . . . . . . . .
-        . . . . . . . . . . . . f 2 2 2 f . . . . . . . . .
-        . . . . . . . . . . . f f c 2 f . . . . . . . . . .
-        . . . . . . . . . f f c d c d f f . . . . . . . . .
-        . . . . . . . . f c d d d d d d d f . . . f . . . .
-        . . . . . . . f c d d d d d d d d f . . f 1 f . . .
-        . . . . . . . f d d d d d d d d d d f . f c c f . .
-        . . . . . . f c d d d d d d d d d d f . f c c f . .
-        . . . . . . f d d d d d d d d d d d f . f c c f . .
-        . . . . . . f d d f a a a a a a f d f . f c c f . .
-        . . . . . . f d d f f f f f f f f d f . f c c f . .
-        . . . . . . f d d d d d d d d d d d f . f c c f . .
-        . . . . . . f d d d d d d d d d d d f f f c c f . .
-        . . . . . f 3 3 d d d d d d d d d f 3 3 f c c f . .
-        . . . . . f 3 3 d d d d d d d d d f 3 3 f c c f . .
-        . f f f f f 3 3 d d d d d d d d d f 3 3 f c c f . .
-        f d d d d d d 3 d d d d d d d d d f 3 3 f c c f . .
-        f d b b b b d 3 d d d d d d d d d f 3 3 3 c c f f .
-        f d b b b b d 3 d d d d d d d d d d 3 e e e e e e f
-        f d b b b b d c d d d d d d d d d d f e e e e e e f
-        f d b b a b d d d d d d d d d d d d f 3 3 c c f f .
-        f d b b b b d d d d d d d d d d d d f 3 3 c c f . .
-        f d b b b b d d d d d d d d d d d d f 3 3 c c f . .
-        f d b b b b d d d d d d d d d d d d f 3 3 c c f . .
-        f d d d d d d d d d d d d d d d d d f 3 3 c c f . .
-        . f f f f 3 3 d d d d d d d d d d d d 3 3 c c f . .
-        . . . f 3 3 c d d d d d d d d d d d d f 3 c c f . .
-        . . . f 3 3 d d d d d d d d d d d d d f 3 c c f . .
-        . . . f 3 3 d d d d d d d d d d d d d f 3 3 f . . .
-        . . . f 3 3 f f f f f f f f f f f f f f 3 3 f . . .
-        . . . . f f . . . . . . . . . . . . . . f f . . . .
-    `,
-    img`
-        . . . . . . . . . . f 5 f . . . . . . . f 5 f . . . . . . . . .
-        . . . . . . . . . . . f 5 f . . . . . f 5 f . . . . . . . . . .
-        . . . . . . . . . . . f 5 5 f . . . f 5 5 f . . . . . . . . . .
-        . . . . . f f f f f f . f 5 f . . . f 5 f f f f f f f . . . . .
-        . . . f f 1 c c c c c f f 5 5 f f f 5 5 f 1 c c c c c f f . . .
-        . . f 1 c c c c c c c c c f 5 1 1 1 5 1 c c c c c c c c c f . .
-        . f 1 c c c c c c c c c c 1 1 5 1 5 1 c c c c c c c c c c c f .
-        f 1 c c c c c c c c c c c 1 5 1 1 5 1 c c c c c c c c c c c d f
-        f c c c c c c c c c c c c 1 1 1 1 1 1 c c c c c c c c c c c c f
-        1 c c c c c b b b b c c c 1 1 1 1 1 1 c c c b b b b c c c c c d
-        c c c c c b b a a b b c c c 1 1 1 1 c c c b b a a b b c c c c d
-        c c c c c b a a a a b c c c 1 1 1 1 c c c b a a a a b c c c c d
-        c c c c c b a a f a b c c 1 c c c c c c c b a a f a b c c c c d
-        c c c c c b b a a b b c c 1 1 1 1 1 1 c c b b a a b b c c c c d
-        d c c c c c b b b b c c c 1 1 1 1 1 1 c c c b b b b c c c c c d
-        f c c c c c c c c c c c c 1 c c c c c c c c c c c c c c c c d f
-        f d c c c c c c c c c c c 1 1 1 1 1 1 c c c c c c c c c c c d f
-        . f d c c c c c c c c c c 1 1 1 1 1 1 c c c c c c c c c c d f .
-        . . f d d c c c c c c c d 1 c c c c c d c c c c c c c d d f . .
-        . . . f f d d d d d d d f 1 1 1 1 1 1 f d d d d d d d f f . . .
-        . . . . f d d d d d d d d 1 1 1 1 1 1 d d d d d d d d f . . . .
-        . . . f d d d d d d d d d 1 c c c c c d d d d d d d d d f . . .
-        . . f d d d d d d d d d d d 1 1 1 1 d d d d d d d d d d d f . .
-        . . f d d d d d d d d d d d 1 1 1 1 d d d d d d d d d d d f . .
-        . . f d d d d d d d d d d d c c c c c d d d d d d d d d d f . .
-        . . f d d d d d d d d d d d d 1 1 d d d d d d d d d d d d f . .
-        . . . f d d d d d d d d d d f f f f d d d d d d d d d d f . . .
-        . . . . f d d d d d d d d f . . . . f d d d d d d d d f . . . .
-        . . . . . f d d d d d d f . . . . . . f d d d d d d f . . . . .
-        . . . . . . f f f f f f . . . . . . . . f f f f f f . . . . . .
-    `
-    ]
-    const KING = img`
-        . f f f c f . . . . . . f . . . f . . . f . . . f . . f . . . . . . . f c f f f
-        f c c c f c f . . . . f 5 f . f 5 f . f 5 f . f 5 f f 5 f . . . . . f c f c c c
-        . f f f c c c f . . . f 5 f . f 5 f . f 5 f . f 5 f f 5 f . . . . f c c c f f f
-        . . . . f f f c f . . f 5 f . f 5 f . f 5 f . f 5 f f 5 f . . . f c f f f . . .
-        . . . f f f c c c f . f 5 f f f 5 f f f 5 f f f 5 f f 5 f . . f c c c f f f . .
-        . . f c c c f f f c f f 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 f . f c f f f c c c f .
-        . . . f f f . . . f c f 5 5 5 5 5 5 5 5 2 5 5 5 5 5 5 5 f f c f . . . f f f . .
-        . . . . . . . . . . f c 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 f c f . . . . . . . . .
-        . . . . . . . . . . . f c f f f f f f f f f f f f f f f c f . . . . . . . . . .
-        . . . . . . . . . . . . f . f f f f f f f f f f f f . . f . . . . . . . . . . .
-        . . . . . . . . . . . . . f f f f f f f f f f f f f f . . . . . . . . . . . . .
-        . . . . . . . . . . . . . f f f f f f f f f f f f f f . . . . . . . . . . . . .
-        . . . . . . . . . . . . f f f f f f f f f f f f f f f f . . . . . . . . . . . .
-        . . . . . . . . . . . . f f f 2 2 2 f f f f 2 2 2 f f f . . . . . . . . . . . .
-        . . . . . . . . . . . . f f f 2 2 2 f f f f 2 2 2 f f f . . . . . . . . . . . .
-        . . . . . . . . . . f f f f f f f f f f f f f f f f f f f f . . . . . . . . . .
-        . . . . . . . . . f b b f f f f f f f f f f f f f f f f b b f . . . . . . . . .
-        . . . . . . . . f b b b f f f f f f f f f f f f f f f f b b b f . . . . . . . .
-        . . . . . . . f b b b b b f f f f f f f f f f f f f f b b b b b f . . . . . . .
-        . . . . . . . f b b b b b f f f f f f f f f f f f f f b b b b b f . . . . . . .
-        . . . . . . f b b b b b b b f f a a a a a a a a a f b b b b b b b f . . . . . .
-        . . . . . . f b b b b b b f f f f 1 f 1 f 1 f 1 f f f b b b b b b f . . . . . .
-        . . . . . . f b b b b b f f f f f f f f f f f f f f f f b b b b b f . . . . . .
-        . . . . . . f b b b b b f f f f f f f f f f f f f f f f b b b b b f . . . . . .
-        . . . . . f b b b b b f f f f f f f f f f f f f f f f f f b b b b b f . . . . .
-        . . . . . f b b b b b f f f f f f f f f f f f f f f f f f b b b b b f . . . . .
-        . . . . . f b b b b b f f f f f f f f f f f f f f f f f f b b b b b f . . . . .
-        . . . . . f b b b b b f f f f f f f f f f f f f f f f f f b b b b b f . . . . .
-        . . . . f b a b b b f f f f f f f f f f a f f f f f f f f f b b b b b f . . . .
-        . . . . f b b b b b f f f f f f f f f f f f f f f f f f f f b b b b b f . . . .
-        . . . . f b b b b b f f f f f f f f f f f f f f f f f f f f b b b b a f . . . .
-        . . . . f b b b b b f f f f f f f f f f f f f f f f f f f f b b b b b f . . . .
-        . . . . f b b b b b f f f f f f f f f f f f f f f f f f f f b b b b b f . . . .
-        . . . f b b b b b f f f f f f f f f f f f f f f f f f a f f f b b b b b f . . .
-        . . . f b b b b b f f f f f a f f f f f f f f f f f f f f f f b b b b b f . . .
-        . . . f b b b b b f f f f f f f f f f f f f f f f f f f f f f b b b b b f . . .
-        . . . f b b b b b f f f f f f f f f f f f f f f f f f f f f f b b b b b f . . .
-        . . f b b b b b f f f f f f f f f f f f f f f f f f f f f f f f b b b b b f . .
-        . . f b b b b b f f f f f f f f f f f f f f f f f f f f f f f f b b b b b f . .
-        . . . f f f f f . . . . . . . . . . . . . . . . . . . . . . . . f f f f f . . .
-    `
-    const ICON = img`
-        f f f f f f f f f f f f f f f f f f f f f f f f
-        f f f f f f f f f f f f f f a f f f f f f f f f
-        f f f f f f f f f f f f c f f f f f f f f f f f
-        a f f f f f f f f f f f c f f f f f f f f f f f
-        f f f f f f f f f b b b c b b f f f f f f f f f
-        f f f f f f f b b b b b c b b b b f f f f f f f
-        f f f f f f b b b c c c c c c b b b f f f a f f
-        f f f f f b b b b c c c c c c b b b b f f f f f
-        f f f f b b b b f f f f f f f f b b b b f f f f
-        f f f f b b b a f 5 5 5 5 5 5 f a b b b f f f f
-        f f f b b b b a f 5 5 1 1 5 5 f a b b b b f f f
-        f f f b b b a a f 5 1 1 1 1 5 f a a b b b f f f
-        f f f b b b a a f 5 1 1 1 1 5 f a a b b b f f f
-        f f f b b b a a f 5 1 1 1 1 5 f a a b b b f f f
-        f f f b b b a a f 5 1 1 1 1 5 f a a b b b f f f
-        f f f b b b b a f 5 5 1 1 5 5 f a b b b b f f f
-        f f f f b b b a f 5 5 5 5 5 5 f a b b b f f f f
-        f f f f b b b b f f f f f f f f b b b b f f f f
-        f f f f f b b b c c c c c c c c b b b f f f f f
-        f f f f f f b b c c c c c c c c b b f f f f f f
-        f f d d d d d d d d d d d d d d d d d d d d f f
-        f f d d a d d d d d d d d d d d d d d a d d f f
-        f f d d d d d d d d d d d d d d d d d d d d f f
-        f f d d d d d d d d d d d d d d d d d d d d f f
-    `
-    // Wren in battle: idle, sword swing, scepter cast (Roguelike Dungeon bundle, drawn at 2x)
-    const WREN: Image[] = [
-        img`
-            . . . . f f . . . . . . . . . . .
-            . . . f 1 1 f f . . . . . . . . .
-            . . f c f f 6 6 f . . . . . . . .
-            . . . f . f 6 5 5 f . . . . . . .
-            . . . f f f 7 5 f . . . . . . . .
-            . . f 6 6 d d f f . . . . . . . .
-            . . f 7 d 6 d d 7 f . . . . . . .
-            . . f d d 7 6 6 f . . . . . . . .
-            . f 6 f 7 7 6 6 d f . . . . . . .
-            f d f f d 7 7 7 d f . . . . . . .
-            f d f f d 7 6 6 d f . f . . . . .
-            f 6 f f d c c c f 7 f c f f f f .
-            f 7 f f d d d d f 3 7 c c c c 1 f
-            . f . f d f f f d f f c f f f f .
-            . . . f d f . f d f . f . . . . .
-            . . . f 6 f . f 7 6 f . . . . . .
-            . f f 6 7 f f f 7 f f . . . . . .
-            f d d 6 d d d d 7 d d f . . . . .
-            . f f f f f f f f f f . . . . . .
-        `,
-        img`
-            . . . . . . . f f f . . . . . . . . . . . . . . .
-            . . . . . . f c 1 1 f f . . . . . . . . . . . . .
-            . . . . . . . f f f 6 6 f . . . . . . . . . . . .
-            . . . . . . . . . f 6 5 5 f . . . . . . . . . . .
-            . . . . . . f f f f 7 5 f . . . . f . . . . . . .
-            . . . . . f 6 6 d d d f f f f f f c f f f f f . .
-            . . . f f d 7 d 6 d d 7 d d d 3 7 c c c c c 1 f .
-            . . f d 6 f f d 7 6 6 f f 7 f f f c c c c c c c f
-            . f 6 f f . f 7 7 6 6 f . f . f f c c c c c c f .
-            f 7 f . . f d 7 7 7 f . f f f c c c c c c c f . .
-            . f . . . f d 7 6 6 f f c c c c c c c f f f . . .
-            . . . . f f d c c c c c c c c f f f f . . . . . .
-            . . . f c c c c d d d f f f f . . . . . . . . . .
-            . . . . f d f f f f f d f f . . . . . . . . . . .
-            . . . f 6 f . . . . . f d 6 f . . . . . . . . . .
-            . . f 7 f . . . . . . . f 7 f . . . . . . . . . .
-            . f 6 f f f f f f f f f f 7 f f f . . . . . . . .
-            f 6 d d d d d d d d d d d 7 d d d f . . . . . . .
-            . f f f f f f f f f f f f f f f f . . . . . . . .
-        `,
-        img`
-            . . . . f 1 1 f f . . . . . . . . . . . . . . . .
-            . . . f c f f 6 6 f . . . . . . . . . f . . f . .
-            . . . . f . f 6 5 5 f . . . . . . . f 3 f f 3 f .
-            . . . . f f f 7 5 f . . . . . . . f 3 5 f f 2 3 f
-            . . . f 6 6 d d f f f f f f f f f f 4 f 2 3 f f .
-            . . f f 7 d 6 d d 7 d d d 5 4 7 4 3 4 f 3 3 f f .
-            . f 6 f d d 7 6 6 f f f 6 f f f f f 3 4 f f 2 3 f
-            . f d d f 7 7 6 6 f . . f . . . . . f 3 f f 3 f .
-            . f d f f d 7 7 7 f . . . . . . . . . f . . f . .
-            f 6 f . f d 7 6 6 f . . . . . . . . . . . . . . .
-            f 7 f . f d c c c f . . . . . . . . . . . . . . .
-            . f . . f d d d d f . . . . . . . . . . . . . . .
-            . . . . f d f f f d f . . . . . . . . . . . . . .
-            . . . . f d f . . f d f . . . . . . . . . . . . .
-            . . . . f 6 f . . f 7 6 f . . . . . . . . . . . .
-            . . . . f 7 f . . f 7 f . . . . . . . . . . . . .
-            . f f f 6 f f f f f 7 f f f f f . . . . . . . . .
-            f d d 6 d d d d d d 7 d d d d d f . . . . . . . .
-            . f f f f f f f f f f f f f f f . . . . . . . . .
-        `
-    ]
-
-    // creatures from the Roguelike Dungeon asset bundle (art/bundle/convert.py): goblin, skeleton, slime,
-    // slime king, skeleton king, goblin raider, bone knight, bog ooze, goblin king, dungeon master
-    const BUNDLE: Image[] = [
-        img`
-            . . . f . f f . . . . . .
-            . . f 8 f 9 8 f . . . . .
-            . . f 9 8 8 8 f . . . . .
-            . . . f 8 8 8 f . . . . .
-            . . f d f f f . . . . . .
-            . f 3 3 d 3 f . . . f . .
-            f 3 d 3 3 d f f f f 5 f .
-            . f d d d f d 9 4 5 f f .
-            . f d 8 5 f 4 4 f f 4 5 f
-            f 3 f d f d f f . . f f .
-            . f d 3 f 3 f . . . . . .
-            . f f f f d f f . . . . .
-            f d d d d 3 d d f . . . .
-            . f f f f f f f . . . . .
-        `,
-        img`
-            . . . . . . . f f . . . . . .
-            . . . . . . f 1 1 f . . . f .
-            . . . f f . f 1 1 f . . f 1 f
-            . . f 3 3 f d f 1 f . . f c f
-            . f b b c d c d d b f f c f .
-            f b 3 3 c c b c c f . f c b f
-            f b 3 c 3 c b c c d f b b f .
-            f b b 3 3 c d b b f 3 3 f . .
-            . f b b b d d d f . f b f . .
-            . . f f d 3 3 c f . . f . . .
-            . . . f d 3 3 d 3 f f . . . .
-            . . . f d f f f f d c f . . .
-            . . . f d f . . . f d f . . .
-            . . f d f . . . . f 3 f . . .
-            . . f c f . . . f 3 f . . . .
-            . f d f . . . . . f . . . . .
-            . f 3 f . . . . . . . . . . .
-            f 3 f . . . . . . . . . . . .
-            . f f f f f f f f f f . . . .
-            . f d d d d d d d d d f . . .
-            . . f f f f f f f f f . . . .
-        `,
-        img`
-            . . . . . f f f f . . . . . . . . . . . . . . . .
-            . . . f f 9 8 8 8 f f f . . . . . . . . . . . . .
-            . . f 9 9 8 8 8 8 8 8 8 f f . . . . . . . . . . .
-            . f 9 9 9 8 8 8 8 8 8 8 8 8 f f f f f . . . . . .
-            f 9 9 9 9 8 8 8 9 d 8 d d 8 8 8 8 8 8 f f . f f .
-            f 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 f 8 8 f
-            f d d 9 d 9 9 8 8 d d d d d 9 9 8 8 8 f f f d d f
-            . f f d f d d d d f f f f f d d d d d f . . f f .
-            . . . f . f f f f . . . . . f f f f f . . . . . .
-        `,
-        img`
-            . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-            . . . . . . . . . . . . . . . . . . f f . . . . . f . . . . . . . . . . . . . . .
-            . . . . . . . . . . . . . . . . f f b c f f f f f 1 f . . . . . . . . . . . . . .
-            . . . . . . . . . . . . . . . f b f 8 9 8 8 8 8 d 1 f f . . . . . . . . . . . . .
-            . . . . . . . . . . . . . . f f b b 9 8 8 8 8 9 b c 8 c f . . . . . . . . . . . .
-            . . . . . . . . . . . . . f 8 8 8 9 8 8 d 8 d 8 8 b 9 9 f . . . . . . . . . . . .
-            . . . . . . . . . . . . . f 8 8 8 8 8 8 8 d 8 8 8 8 8 8 8 f f f . . . . . . . . .
-            . . . . . . . . . . . . f 8 8 8 8 8 8 9 9 d d d 8 8 8 8 8 9 9 e f f . . . . . . .
-            . . . . . . . . . . . f 9 8 8 8 8 8 9 d d d d d 9 8 8 8 8 8 8 e 3 e f . . . . . .
-            . . . . . . . . . . f 9 9 8 8 8 8 8 9 d d d d d 9 9 8 8 8 8 8 e 8 3 f . . . . . .
-            . . . . . . . . f f 9 9 9 8 8 8 8 9 9 d d d d d 9 9 8 8 8 8 8 8 9 8 f . . . . . .
-            . . . . . . . f 3 d 9 9 9 8 8 8 8 9 9 d d d d d 9 9 8 8 8 8 8 8 8 8 f . . . . . .
-            . . . . . . f b 3 d 9 9 9 8 8 8 8 9 8 d d 3 d d 9 9 8 8 8 8 8 8 8 8 8 f f . . . .
-            . . . . . f 9 3 d 9 9 9 9 9 8 8 8 8 8 d d d d d 9 9 8 8 8 8 8 8 8 8 8 b c f . . .
-            . . . . f 9 9 9 9 9 9 9 9 9 8 8 8 8 8 d d d d d 9 8 8 8 8 8 8 8 8 8 8 9 9 f . . .
-            . . f f 9 9 9 b 9 9 9 9 9 9 9 8 8 8 8 d 8 d d d d 8 8 8 8 8 8 8 8 9 c 8 9 b f . .
-            . f 9 9 9 9 d 3 d 9 9 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 9 3 8 8 8 f . .
-            f 9 9 9 9 9 9 d 9 9 9 9 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 9 8 8 8 8 f .
-            f 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 f
-            . f d 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 d f
-            . . f f d 9 9 9 9 9 9 9 9 d d d d 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 9 9 9 9 9 9 d f .
-            . . . . f f f f d d d d 9 d d d 9 d 9 d 9 9 9 9 9 9 9 9 9 9 9 9 d d f f f f f . .
-            . . . . . . . . f f f f d d d d d d d d d d d d d 9 9 d d d d d d d f . . . . . .
-            . . . . . . . . . . . . f d d d d d d d d d d d d d d d d d d d f f . . . . . . .
-            . . . . . . . . . . . . . f d d d d d d d d d d d d d d d f f f . . . . . . . . .
-            . . . . . . . . . . . . . f d d d d d d d d d d d d d d f . . . . . . . . . . . .
-            . . . . . . . . . . . . . . f f d d d d d d d d d d d d f . . . . . . . . . . . .
-            . . . . . . . . . . . . . . . f d f d d d d d d d d f f . . . . . . . . . . . . .
-            . . . . . . . . . . . . . . . . f f d d f f f f f d f . . . . . . . . . . . . . .
-            . . . . . . . . . . . . . . . . . . f f . . . . . f . . . . . . . . . . . . . . .
-            . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-        `,
-        img`
-            . . . . . . . . . . . . . . . . f . . . . . . . . . . . . . . .
-            . . . . . . . . . f . . . . . f 6 f . . . . . . . . . . . . . .
-            . . . . . . . f f 6 f f . . . f d d f . . . . . . . . . . . . .
-            . . . . . . f 6 d 6 6 6 f . f f d d f f . . . . . . . . . . . .
-            . . . . . f 6 d d d d 6 f f d d d d d d f . . . . . . . . . . .
-            . . . f f d d d d d d 6 6 f d d d d d d f . . . . . . . . . . .
-            . . f 6 d d d d f d d d 6 d d d d d d d d f . . . . . . . . . .
-            . f d d d f f f f d d d 6 d d 1 8 8 1 d d f . . . . . . . . . .
-            f d f f f . . . . f d d d 8 1 1 d d 1 1 1 f f . f f f f . . . .
-            f d f . . . . . . f d d 8 1 1 1 1 1 1 1 1 1 6 f 6 6 6 6 f . . .
-            f d f . . . . . . . f d 8 1 1 d d d d 1 1 1 6 6 d 6 d d f . . .
-            f d f . . . . . . . . f 8 1 d d 1 1 d d 1 1 d d d d d d d f . .
-            f 8 f . . . . . . . f d 8 8 8 d 1 1 d 8 1 1 d d f f f d d 6 f .
-            f d f . . . . . . f 6 d 8 8 1 1 d d 1 1 8 1 f f . f d f d d f .
-            f d f . . . . . f d d d f d 1 1 1 1 1 8 d f . . . f d f f d d f
-            f d f . . . . f d d f f . f d d d d d d f . . . . . f 6 f f d f
-            f d f . . . f d f f . . f 8 d f f f f d 1 f . . . . f d f f d f
-            f 6 f . . . f d f . . . f 8 1 d d d d 1 1 f . . . . . f . f d f
-            f 6 6 f . . . f 8 f . . . f 1 1 1 1 1 1 f . . . . . . . . f d f
-            . f f . . . . . f . . . . . f 1 1 1 1 f . . . . f . . . . f d f
-            . . . . . . . f d f . . . . . f f f 1 f . . . f 6 f . . . f d f
-            . . . . . . . f d f . . . . . f . . f . . . . . f . . . f 1 f .
-            . . . . . . . f d f . . . . f 8 f . . . . . . . . f f f f 6 f .
-            . . . . . . f d d f . . . . . f . . . . . . . . f d d d f f 6 f
-            . . . . . . . f f . . . . . . . . . . . . . . . . f f f f d f .
-            . . . . . . . . . . . . . . . . . . . . . . . . . . . f 6 d 6 f
-            . . . . . . . . . . . . . . . . . . . . . . . . . . . . f f f .
-        `,
-        img`
-            . . . . f . f . . . . . .
-            . . . f e f 5 f . . . . .
-            . . f 4 5 5 2 f . . . . .
-            . . f 9 8 8 8 f . . . . .
-            . . . f 8 8 8 f . . . . .
-            . . f d f f f . . . . . .
-            . f 5 5 d 4 f . . . f . .
-            f 5 d 4 5 d f f f f 5 f .
-            . f d d d f d 9 4 5 f f .
-            . f d 8 5 f 4 4 f f 4 5 f
-            f 4 f d f d f f . . f f .
-            . f d 5 f 5 f . . . . . .
-            . f f f f d f f . . . . .
-            f d d d d 4 d d f . . . .
-            . f f f f f f f . . . . .
-        `,
-        img`
-            . . . . . . . f . . . . . . . .
-            . . . . . . f 6 f . . . . . f .
-            . . . . . . f 6 6 f . . . f 1 f
-            . . . . . f 6 1 1 f . . . f c f
-            . . . f f . f 1 1 f . . f 1 f .
-            . . f 3 3 f d f 1 f . . f c f .
-            . f b b c d 3 d d 3 f f c f . .
-            f b 3 3 c c 3 3 3 f . f c b f .
-            f b 3 c 3 c 3 3 3 d f b b f . .
-            f b 3 c 3 c d 3 3 f 3 3 f . . .
-            f b 3 3 3 c d d f . f b f . . .
-            . f b 3 c 3 3 c f . . f . . . .
-            . . f b d 3 3 d 3 f f . . . . .
-            . . . f d f f f f d 3 f . . . .
-            . . . f d f . . . f d f . . . .
-            . . f d f . . . . f 3 f . . . .
-            . . f 3 f . . . f 3 f . . . . .
-            . f d f . . . . . f . . . . . .
-            . f 3 f . . . . . . . . . . . .
-            f 3 f . . . . . . . . . . . . .
-            . f f f f f f f f f f . . . . .
-            . f d d d d d d d d d f . . . .
-            . . f f f f f f f f f . . . . .
-        `,
-        img`
-            . . . . . . . . . . . . . . . f . . . . . . . . . . . . . .
-            . . . . . . . . . . . . . . f 3 f . . . . . . . . . . . . .
-            . . . . . . . . . . . . . . f 3 f . . . . . . . . . . . . .
-            . . . . . . . . . . . . . f 2 2 f . . . . . . . . . . . . .
-            . . . . . . . . . . . . . . f 2 f . . . . . . . . . . . . .
-            . . . . . . . . . . . . . f 2 f . . . . . . . . . . . . . .
-            . f f . . . . . . . . . . f 3 f . . . . f . . . . . . . . .
-            f 3 3 f f . . . . . f f f f 3 f . . . f 3 f . . . . . . . .
-            . f f 3 3 f f . f f 9 8 8 8 3 f f . f f 3 f . . . . . . . .
-            . f 3 f f 2 3 f 9 9 8 8 8 8 8 8 8 f b 3 f . . . . . . . . .
-            . . f . . f f 3 3 b 8 8 8 8 8 8 8 8 8 b c f f f . . . . . .
-            . . . . . f 9 9 b 9 8 8 8 9 d 8 d d 8 8 8 8 8 8 f f . f f .
-            . . . . . f 9 9 9 9 9 8 8 8 8 8 8 8 8 8 8 8 8 8 8 8 f 8 8 f
-            . . . . . f d d 9 d 9 9 8 8 d d d d d 9 9 8 8 8 f f f d d f
-            . . . . . . f f d f d d d d f f f f f d d d d d f . . f f .
-            . . . . . . . . f . f f f f . . . . . f f f f f . . . . . .
-        `,
-        img`
-            . . . . . . . . . . . . . . . . . . . . . f f . . .
-            . . . . . . . . . . . . . . . . . . . . f 3 2 f . .
-            . . . . . . . . . . . . . . . . . . . f f 3 3 f f .
-            . . . . . . . . . . . . . . . . . . f 4 f f f f 5 f
-            . . . . . . . . . . . . . . . . . . . f 4 4 5 5 f .
-            . . . . . . . . . . . . f . . . . . . . f 5 f f . .
-            . . . . . . . . f . f f 5 f . . . . . . f 5 f . . .
-            . . . . . . . f 8 f 3 f 5 9 f . . . . . f 5 f . . .
-            . . . . . . . f 8 4 5 5 3 5 f . . . . . f 5 f . . .
-            . . . . . . . f 9 8 8 2 8 2 f . . . . f 4 f . . . .
-            . . . . . . . . f 9 8 8 8 8 f . . . . f 5 f . . . .
-            . . . . . . . . f 9 8 8 8 8 f . . . . f 5 f . . . .
-            . . . . f f f . f 9 9 8 8 8 f . . . . f 5 f . . . .
-            . . . f 5 5 5 f d f f f f f 5 f . . f f 9 f . . . .
-            . . f 5 4 5 5 d d d d d d d d 5 f f d d 5 f . . . .
-            . . f 4 4 4 4 5 d d d 3 d 3 d 4 d d f f 5 f . . . .
-            . . f 4 d d d d 5 d d 5 d 5 d f f f . f 5 f . . . .
-            . . f d d d d d 4 5 5 5 5 5 5 f . . . f 5 f . . . .
-            . f d d d d d d 4 5 5 5 5 5 5 f . . . f 5 f . . . .
-            f 5 d f f 3 d d 4 5 5 5 5 5 5 f . . f 4 f . . . . .
-            f d f . f d 3 3 4 4 5 5 5 5 5 f . . f 5 f . . . . .
-            . f 8 f . f d d 4 4 5 5 5 5 5 f . . f 5 f . . . . .
-            . . f . . f d d d 4 4 4 5 5 5 f . . f 5 f . . . . .
-            . . . . . f d d d 4 4 4 4 4 4 f . . f 5 f . . . . .
-            . . . . . f d d d d d d d d d f . . f 5 f . . . . .
-            . . . . f d d d d 3 3 5 5 5 3 f . . f 5 f . . . . .
-            . . . . f d d d d d d 5 5 5 d f . . f 5 f . . . . .
-            . . . . f d d d d d d d d d d f . . f 5 f . . . . .
-            . . . . f d d d d d f d d d d f . . f 5 f . . . . .
-            . . . . . f f f d 5 d f f f f . . f 4 f . . . . . .
-            . . . . . . f 4 f f f . . . . . . f 4 f . . . . . .
-            . . . . . . . f . . . . . . . . . f 4 f . . . . . .
-            . . . . . . . . . . . . . . . . . f 4 f . . . . . .
-            . . . . . . . . . . . . . . . . . f 5 f . . . . . .
-            . . . f f f f f f f f f f f f f f f f . . . . . . .
-            . . f d d d d d d d d d d d d d d d d f . . . . . .
-            . . . f f f f f f f f f f f f f f f f f f f f . . .
-            . . . . . . . . . . . . . . . . . f d d d d d f . .
-            . . . . . . . . . . . . . . . . . . f f f f f . . .
-        `,
-        img`
-            . . . . . . . . . . . . . . . f . . . . . . . . . . . . . . .
-            . . . . . . . . . . . . . . f 6 f . . . . . . . . . . . . . .
-            . . . . . . . . . . . . . . f 6 f . . . . . . . . . . . . . .
-            . . . . . . . . . . . . . . f 6 6 f . . . . . . . . f f . . .
-            . . . . . . . . . . . . . . f 6 6 f . . . . . . . f 3 2 f . .
-            . . . . . . . . . . . f . f 6 6 d 6 f . . . . . f f 3 3 f f .
-            . . . . . . . . . . f d f f f f 6 f f . . . . f 4 f f f f 5 f
-            . . . . . . . . . . f d d 2 3 f f f d f . . . . f 4 4 5 5 f .
-            . . . . . . . . . . . f 2 2 2 3 3 3 2 f . . . . . f 5 f f . .
-            . . . . . . . . . . . . f f 2 2 2 2 f . . . . . . f 5 f . . .
-            . . . . . . . . . . . . f 2 2 5 5 2 5 f . . . . . f 5 f . . .
-            . . . . . . f . . . . . f 3 2 5 2 2 f . . f . . . f 5 f . . .
-            . . . . . f 2 f f f f f d d 2 d 5 5 f f f 2 f . f 4 f . . . .
-            . . . . . f 2 3 2 2 2 d d d 2 2 d 5 f 2 3 2 f . f 5 f . . . .
-            . . f . . f 2 2 2 2 2 d d d d 3 2 2 d 2 2 2 f . f 5 f . . . .
-            . f 8 f . f 3 3 2 2 3 d d d d d 3 d d 2 2 3 f . f 5 f . . . .
-            . f 8 8 f f d d 3 3 d 3 3 2 d d d d 2 3 3 d f . f 5 f . . . .
-            f 8 9 9 f d d d d d d 3 3 3 d d d d 3 d d f . . f 2 f . . . .
-            f 9 2 3 f d d d d d d 3 3 2 2 2 3 2 2 d d f f f 3 5 f . . . .
-            . f f d d d d f d d d 3 3 3 2 2 3 2 2 d d d d d f 5 f . . . .
-            . . f d d d 2 f d d d 3 3 3 3 3 3 3 3 f 3 d d d f 5 f . . . .
-            . . . f f f f . f 3 3 3 3 3 2 2 3 2 3 f f f f f f 5 f . . . .
-            . . . . . . . . f d d 3 3 3 3 3 3 3 3 f . . . f 4 f . . . . .
-            . . . . . . . . f 3 d 3 3 3 2 2 3 2 3 f . . . f 5 f . . . . .
-            . . . . . . . . f 3 d 3 3 3 3 3 3 3 3 f . . . f 5 f . . . . .
-            . . . . . . . . f d d d d d 4 5 5 5 e f . . . f 5 f . . . . .
-            . . . . . . . . f d d 3 3 3 d d d d d f . . . f 5 f . . . . .
-            . . . . . . . f d d d d d d d d d d d d f . . f 5 f . . . . .
-            . . . . . . . f d d d d d d 3 3 3 d d d d f . f 5 f . . . . .
-            . . . . . . . f d d d d d f f f f d d 3 2 f . f 5 f . . . . .
-            . . . . . . f d 3 2 d f f . . . f f d 3 3 f . f 5 f . . . . .
-            . . . . . . f d 3 3 f . . . . f 2 3 d d f . . f 5 f . . . . .
-            . . . . . . f d d f . . . . . f 2 2 f f . . f 4 f . . . . . .
-            . . . . . f 2 3 f . . . . . f 3 f f . . . . f 4 f . . . . . .
-            . . . . . f 2 2 f . . . . . f 2 f . . . . . f 4 f . . . . . .
-            . . . . f 3 f f . . . . . . . f . . . . . . f 4 f . . . . . .
-            . . . . f 2 f . . . . . . . . . . . . . . . f 5 f . . . . . .
-            . . . . . f . . . . . . . . . . . . . . . . . f . . . . . . .
-            . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-            . . . f f f f f f f f f f f f f f f f f f f f f f f f . . . .
-            . . f d d d d d d d d d d d d d d d d d d d d d d d d f . . .
-            . . . f f f f f f f f f f f f f f f f f f f f f f f f . . . .
-        `
-    ]
-
-    // phoenix, wolf and dragon lines from reference pictures (art/gloom_refs.py): base form, second stage
-    const REFS: Image[] = [
-    img`
-        . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-        . . . . . . . . f . . . . . . . . . . . . . . . . . . .
-        . . . . . . . f 5 f . . . . . . . . . . . f . . . . . .
-        . . . . . f f 4 5 f . . . . . . . . . . f 4 f f . . . .
-        . . . . f 2 2 5 f 2 f . . . . . . . . f f 5 5 4 f . . .
-        . . . f 2 4 4 5 f 2 f . . . . . f . f 4 5 5 5 4 f . . .
-        . . . f 2 4 5 5 4 2 f . . . . f 4 f f 2 5 5 4 2 f . . .
-        . . . f 2 4 5 5 5 4 f . . . . f 4 4 2 4 5 5 4 f f . . .
-        . . f 2 4 4 5 5 5 5 5 f . . . f 4 5 4 5 5 4 2 f 4 f . .
-        . . . f 2 4 4 5 5 5 f . . . f 4 4 5 5 5 5 5 4 2 2 f . .
-        . . . . f 2 4 5 5 5 f . f f f f f 5 5 5 5 5 2 2 f . . .
-        . . . f 4 2 5 5 5 f . f 2 2 4 f 4 5 5 5 4 4 2 f . . . .
-        . . . . f 4 5 5 5 f f 5 4 4 f 2 5 5 5 4 2 2 2 f . . . .
-        . . . . f 2 4 5 5 f 5 5 4 f f 4 5 5 5 4 4 4 f . . . . .
-        . . . f 2 2 2 4 5 f 2 4 f f 5 5 5 5 5 4 4 2 2 f . . . .
-        . . . . f f f 4 4 f f 5 4 2 5 5 5 4 4 2 f f f . . . . .
-        . . . . . f 2 4 f 2 5 5 5 f 4 5 4 f 2 2 2 f . . . . . .
-        . . . . . . f f 2 f 5 5 5 2 f f 2 f f 2 f . . . . . . .
-        . . . . . . . . f f 5 5 5 f . . f . . f . . . . . . . .
-        . . . . . . . . . f 4 5 5 f . f . . . . . . . . . . . .
-        . . . . . . . . . . f 4 2 2 f 2 f . . . . . . . . . . .
-        . . . . . . . . . . . f 2 2 4 4 4 f . . . . . . . . . .
-        . . . . . . . . . . . f 2 2 4 2 5 5 f . . . . . . . . .
-        . . . . . . . . . . f 5 5 4 4 4 f 5 5 f . . . . . . . .
-        . . . . . . . . . . . f f 4 5 4 f f 5 f . . . . . . . .
-        . . . . . . . . . . . . f 5 f 5 4 f f . . . . . . . . .
-        . . . . . . . . . . . . . f . f 4 f . . . . . . . . . .
-        . . . . . . . . . . . . . . . . f . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-    `,
-    img`
-        . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . . . . . f f . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . . . . f 5 4 f . . . . . . . . .
-        . . . . . . . . . . . f . . . . . . . . . . . . . f 4 f 5 5 f . . . . . . . .
-        . . . . . . . . . f f 5 f . . . . . . . . . . . . . f 4 f 1 2 f . . . . . . .
-        . . . . . . . . f 2 4 5 f . . . . . . . . . . . . . . f f 5 4 f . . . . . . .
-        . . . . . . f . f 2 5 1 f . . . . . . . . . . . . . . . f 5 5 f f . . . . . .
-        . . . . . f 2 f 2 4 5 f 2 f . . . . . . . . . . . . . f f 5 5 f 4 f . . . . .
-        . . . . . f 2 4 4 5 5 f 2 f . . . . . . . . f . . . f 2 5 5 5 f 4 f . . . . .
-        . . . . . f 2 4 4 5 4 4 2 f . . . . . . . f 5 f f f f 2 5 5 4 4 4 f . . . . .
-        . . . f f f 4 4 5 5 5 5 4 f . . . . . . . f 5 4 2 2 f 2 5 5 4 4 2 f . f . . .
-        . . f 2 2 f 2 4 5 5 5 5 5 f f . . . . . . . f 4 4 2 2 4 5 5 4 2 2 f f 2 f . .
-        . . . f 2 4 2 4 5 5 5 5 5 5 1 f . . . . f f f 4 5 5 4 5 5 5 4 2 2 2 4 2 f . .
-        . . . . f 2 4 4 4 5 5 5 5 5 f . . . . f 2 2 f 4 5 5 5 5 5 5 5 4 2 2 2 f . . .
-        . . . . . f 2 4 4 5 5 5 5 5 f . . . . . f 4 2 f 5 5 5 5 5 5 5 4 2 2 f . . . .
-        . . . . f f 2 2 4 5 5 5 5 f . . . f f f . f 2 f 5 5 5 5 5 5 4 2 2 f . . . . .
-        . . . f 2 4 2 2 4 5 5 5 5 f . . f 2 2 2 f f 2 4 5 5 5 5 4 5 2 2 f . . . . . .
-        . . . f 2 2 4 4 4 5 5 5 f . f f 4 2 4 5 f f f 5 5 5 5 4 2 2 2 f . . . . . . .
-        . . . . f f f 4 4 5 5 5 f f 5 5 5 4 2 f f 2 4 5 5 5 4 4 4 4 2 2 f . . . . . .
-        . . . . f 2 2 2 2 5 5 5 f 2 5 1 5 2 f . f 4 5 5 5 5 5 4 4 4 2 f f . . . . . .
-        . . . . . f 2 2 2 2 4 5 5 f 2 f 4 f f f 4 5 5 5 5 5 5 4 4 4 2 2 2 f . . . . .
-        . . . . . . f f f f 4 4 f . f 5 4 f 2 4 5 5 5 5 4 4 4 2 f f f f 2 f . . . . .
-        . . . . . . f 2 2 4 2 4 4 f 4 5 5 4 2 4 5 5 4 4 4 2 2 2 2 2 f . f . . . . . .
-        . . . . . . . f 2 4 f f 4 f 4 5 5 4 f 4 4 5 4 4 f 2 2 2 2 2 f . . . . . . . .
-        . . . . . . . . f f f 2 f f 5 5 5 5 2 2 f f 2 2 f f f 2 2 f . . . . . . . . .
-        . . . . . . . . . f 2 2 f 2 5 5 5 5 f 2 2 f f 2 2 f . f f . . . . . . . . . .
-        . . . . . . . . . . f f f 2 5 5 5 5 f f 2 2 f f f . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . f 4 5 5 5 f . f f . . . . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . f 4 4 5 2 2 f 2 f . . . . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . f 2 2 2 f 2 2 2 f f . . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . f f 2 2 f 2 4 2 4 f . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . f 2 2 4 4 4 4 5 5 f . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . f f 4 2 4 4 2 f 5 f f f . . . . . . . . . . . .
-        . . . . . . . . . . . . . . f 5 f 5 4 4 4 4 f f 5 5 4 f . . . . . . . . . . .
-        . . . . . . . . . . . . . f 1 5 f 5 4 4 5 4 2 f f 5 4 f . . . . . . . . . . .
-        . . . . . . . . . . . . . . f f . f 5 4 f 5 2 f . f 5 f . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . f 4 4 f f 4 f . . f . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . f 4 f f 5 5 f . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . f . . f 4 f . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . f . . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-    `,
-    img`
-        . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . f f . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . f d d f f f f . f . . . . . . .
-        . . . . . . . . . . . . . . . . f f f d d d f d f d f . . . . . .
-        . . . . . . . . . . . f f f f f d d d d d c d d f d f . . . . . .
-        . . . . . . . . . f f d d d c c d d c c c c d c d d f f . . . . .
-        . . . . . . . . f d d c c c c d d f d c c c c c c c d d f . . . .
-        . . . . . . . . f d c c c c c d d d c c c c c d c c d d f . . f .
-        . . . . . . . f d c c c c c c c d d c c c c d d d c c d f f f d f
-        . . . . . . . f d c c c c c c c d d c c c d d c d c c c d d d f .
-        . . . . . . . f c c c c c c c c c d d c c d c c d d c c c d d f .
-        . . . . . . . f c c c c d c c c c f d c c d c c d c c c c d f . .
-        . . . . . . f f d c c c f d c c d d d d c c c c c c c c c c f . .
-        . . . . . . f f d c c c f f d d c d d d c c c c c c c c c d c f .
-        . . . . . f f f d c c d f f f c c c d d d d c c c d 1 1 c c d f .
-        . . . . f d f f d c c f . . f c c c d d d c c c c d 2 c c d 2 f .
-        . f . f d f f f f f d f . f d c c c d f d c c c 1 c c d c c f . .
-        . f f f f f f f f f f . . f d c c c c f d c c c c c 1 1 c c d f .
-        . . f f f f f f f f . . . f d c c c f . f d d c d d d c 1 1 c d f
-        . . . . f f f d f f . . . . f c c c f . . f f f f c d f c c d f .
-        . . . . . . f d d d f . . . f c c c d f . . . . f d c d c d f . .
-        . . . . . . f d c c c f . . . f c c d f . . . . . f d c d d f . .
-        . . . . . . . f d f d f . . . f d c d f . . . . . f d c c c f . .
-        . . . . . . . . f . f . . . . f d c c f f . . . . . f d d d f . .
-        . . . . . . . . . . . . . . . . f c c c d f . . . . . f f f . . .
-        . . . . . . . . . . . . . . . . f c c c c d f . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . f d d d f . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . f f f . . . . . . . . . . . .
-    `,
-    img`
-        . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . . . . f f f . . . . . . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . . . . f b b f . . . . . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . . . . f b b b f . f f . . f f . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . f f f f f b c b f f b f . f c f . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . f f f f b b b b b b c b f b b f f c f . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . f f b b f b b c c b b c c b b c b f b f . . . . . . . . .
-        . . . . . . . . . . . . . . . f f f f b c c c b b b c c c c c c b c c b b b f f f . . . . . . .
-        . . . . . . . . . . . . . f f b b c c c c c c c b b b b c c c c c c c c b b f b f . . . . . . .
-        . . . . . . . . . . . . f b b c c c c c c c b b f f b b b c c c c c c c c c b c f f . . . . . .
-        . . . . . . . . . . . . f b c c c c c c c c b b b b c c c c c c c c b c c c b c f f . . . . . .
-        . . . . . . . . . . . f b c c c c c c c c c c b b b b c c c c c b b b b c c b c b b f . f f f .
-        . . . . . . . . . . . f b c c c c c c c c c c c f b c c c c c c b b b f b c c c b b f f b b f .
-        . . . . . . . . . . . f c c c c c c c c c c c b b c c c c c c b b c c b b c c c c c b b b f f .
-        . . . . . . . . . . f b c c c c c c c c c c c b b b b c c c c b b c c b f c c c c c b f b b f .
-        . . . . . . . . . . f b c c c c c b c c c c c c b f f b c c c b c 1 1 b b c c c c c b b b b f .
-        . . . . . . . . . f f b c c c c c f b c c c c c c f b c c c c b b c c b c c c c c c c f f f . .
-        . . . . . . . . . f f f c c c c c f f c c c c c f b c b b c c b b c c c c c c c c c c c f f . .
-        . . . . . . . . f f f f b c c c c f f b c b b c b b b b b b c c c c c c c c c c c c c c b b f .
-        . . . . . . . . f f f f c c c c c f f f f f b c c b b b b b c c c c c c c 1 1 c c c b b c b f .
-        . . . . . . . f f f f f b c c c b f f f f f c c c c b b b b c c c c c c b c 1 1 c c b c c b f .
-        . . . . . . f f f f f b b c c c b f f . . f c c c c b b b b b c c c c c b f c c 1 c b b b f . .
-        . . . . . f b b f f f b b c c b f . . . f b c c c c b b b b b c c c c c c b 5 c c c b f 5 f . .
-        . f . . f b b f f f f b f f b f . . . . f b c c c c b f f f b c c c c 1 1 c b b f b c b f . . .
-        . f f f b b f f f f f b f f f . . . . . f c c c c c c c f b b c c c c c 1 1 1 1 c c c c b f . .
-        . f f f f f f f f f f b f f . . . . . f b c c c c c c f f f b c c c c c c b c 1 1 1 c c c f . .
-        . . . f f f f f f f f b f f . . . . . . f c c c c c b f . . f b b c c c f 2 b b 1 1 1 c c c f .
-        . . . . f f f f f . f b f f . . . . . . f b c c c c b f . . . f f f b b f 1 b f b 1 1 c c c f .
-        . . . . . . . . . . f b f f f . . . . . f b c c c c b f . . . . . . f f b c b b f c 1 c f f f .
-        . . . . . . . . . . f c b b c f . . . . . f c c c c c f . . . . . . . . f b c 2 b c b f f f . .
-        . . . . . . . . . . f 1 c c b c f . . . . f b c c c c f . . . . . . . . . f b b 2 c b f . . . .
-        . . . . . . . . . . f c c c b c f . . . . . f b c c c f . . . . . . . . . f f b 1 b b c f . . .
-        . . . . . . . . . . f b f f f b f . . . . . f f c c c b f . . . . . . . . f c c b c b c f . . .
-        . . . . . . . . . . . f . . . f . . . . . . . f b c c b f . . . . . . . . . f b c b b c f . . .
-        . . . . . . . . . . . . . . . . . . . . . . . . f c c c b f . . . . . . . . . f f f f f . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . . f c c c c b f . . . . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . . f c 1 c c c c f . . . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . . f b c c b b c f . . . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . . . f b b f f b f . . . . . . . . . . . . . . . .
-        . . . . . . . . . . . . . . . . . . . . . . . . . . f f . . f . . . . . . . . . . . . . . . . .
-    `,
-    img`
-        . . f f . f f . . . . . . . . . . . . . . . . . . . . . . . . f f f f .
-        . f b b f b b f . . . . . . . . . . . . . . . . . . . . . f f b b b b f
-        . . f a 2 b b b f f f f . . . . . . . . . . . . . . . . f b b 2 2 4 f .
-        . . . f 2 2 2 b b b f b f f . . . . . . . . . . . f f f b 2 4 4 f f . .
-        . . . f 2 2 2 2 2 b b b b 7 f . . . . . . . . . f 7 b b 2 4 4 4 f . . .
-        . . . f 2 2 4 2 2 2 b b b f 7 f f . . . . . f f 7 f b b 4 4 4 4 f . . .
-        . . . f b b b b b b b b f f f b 7 f . . . f b b f f f b b b b 4 f . . .
-        . . f 2 2 2 2 2 2 b b b b f f b f . . . . . f f f b b 2 2 2 2 b b f . .
-        . . . f 4 4 4 4 b b 2 2 b f f 7 f . . . . . . f b b b 2 4 4 4 f b f . .
-        . . . . f 4 2 2 4 4 2 b b b b 6 f . . . . . f b b 2 4 2 b 4 f . f . . .
-        . . . . f 2 2 4 4 4 2 b 2 b b 7 f . . . . f 7 b 2 b 2 4 4 2 f . . . . .
-        . . . . f 2 4 4 4 2 b 2 2 2 2 b 6 f . . f b b b 2 4 b 4 4 4 f . . . . .
-        . . . . . f f f 4 b 4 4 4 4 2 b b 6 f f f 7 7 7 b 2 2 f f f . . . . . .
-        . . . . . . . f b 2 4 4 4 4 4 2 b b 7 b 7 6 a 7 7 b 2 f . . . . . . . .
-        . . . . . . . f b 4 f f f f 4 4 2 b b 6 6 6 4 a 6 6 7 f . . . . . . . .
-        . . . . . . . . f f . . . . f 7 b 7 6 6 a 5 4 f 7 a 1 f . . . . . . . .
-        . . . . . f . . . . . . . f 7 6 6 7 6 a 5 5 f . f 7 6 6 f . . . . . . .
-        . . . . f 7 f . . . . . f b 7 6 a a 6 5 4 2 f . f b 2 a f . . . . . . .
-        . . . f 7 6 f . . . . f b 7 6 1 2 b 6 a f f b f . f f f . . . . . . . .
-        . . . f 7 6 f . . . f b b b 7 5 f f b b b f f f . . . . . . . . . . . .
-        . . f b 7 6 f . . . f b b f b b f f f b b f . . . . . . . . . . . . . .
-        . . f b 7 f . . . . f 7 b b f f . . . f f . . . . . . . . . . . . . . .
-        . . f 7 f . . . . f b a f b f . . . . . . . . . . . . . . . . . . . . .
-        . . f 7 7 f . . . f 6 4 f f . . . . . . . . . . . . . . . . . . . . . .
-        . . . f b f f f f 7 a 4 f . . . . . . . . . . . . . . . . . . . . . . .
-        . . . f b b 7 7 7 6 5 f . . . . . . . . . . . . . . . . . . . . . . . .
-        . . . . f f b a a 4 f . . . . . . . . . . . . . . . . . . . . . . . . .
-        . . . . . . f f f f . . . . . . . . . . . . . . . . . . . . . . . . . .
-    `,
-    img`
-        . . f f f . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . f . f f f .
-        . f b b b f f f f f f . . . . . . . . . . . . . . . . . . . . . . . . . . . . . f f f b f b b b f
-        . . f a b b b b b b b f f . . . . . . . . . . . . . . . . . . . . . . . . . . f b b b b b a a f .
-        . . . f a a a a b b b b f f f f f . . . . . . . . . . . . . . . . . . . . . f f b b a a 4 4 f . .
-        . . . . f a a a a a b b b b f b 7 f . . . . . . . . . . . . . . . . . f . f b b a 4 4 4 f f . . .
-        . . . . . f a 4 a a a a b b b f b 7 f f . . . . . . . . . . . . . . f 7 f b b a 4 4 4 4 f . . . .
-        . . . . . f a 4 4 4 a 4 a b b b b f b 7 f . f . . . . . . . . . . f 7 f b b a a 4 4 4 4 f . . . .
-        . . . . . f a a a a a a a a b b b b f f 6 f b f . . . . . . f f f 7 f f b b a 4 4 4 4 4 f . . . .
-        . . f f f b b b b b b b b b b b f f f f b b b f . . . . . f b b b f f f f b b b b b 4 4 f . . . .
-        . f b b b b a a b b b b b b b f f f f f b b 6 f . . . . . . f f f f f b b b b a a b b b f . . . .
-        . f b a 4 a 4 4 4 4 4 a b b b b b b f f f 7 f . . . . . . . . f f b b f b a 4 4 4 4 a b b f . . .
-        . . f f f 4 4 4 4 4 a b b b a a b b f b b 6 f . . . . . . . . f f b b a b b a 4 4 4 f f f . . . .
-        . . . . . f 4 4 4 a a a 4 4 a a b f b b 7 1 f . . . . . . . f b b f b a a a b a 4 f . . . . . . .
-        . . . . . . f 4 b a 4 4 4 4 a b b b b b b 1 f . . . . . . f f b b b b b 4 4 4 a b f . . . . . . .
-        . . . . . . f b 4 4 4 4 4 4 b b a a a b b 6 f . . . . . f b 7 b a a a b 4 4 4 4 a f . . . . . . .
-        . . . . . . f b 4 f 4 4 4 b b a a a a a b 7 f f . . . . f b b b b 4 4 b b 4 f 4 4 f . . . . . . .
-        . . . . . . . f f f 4 4 a b 4 4 4 4 4 a a b 7 6 f . . . f 7 b 7 b b 4 4 a f . f f . . . . . . . .
-        . . . . . . . . . . f a b 4 4 4 4 4 4 4 a a b 7 6 f f f f 7 7 7 7 b b 4 a f . . . . . . . . . . .
-        . . . . . . . . . . f b a 4 4 4 4 4 4 4 4 a b f b 7 7 b 7 6 a 7 6 6 b b a b f . . . . . . . . . .
-        . . . . . . . . . . . f 4 4 f f f f f 4 4 a a b f 7 6 7 6 6 4 a a 6 6 7 f b f . . . . . . . . . .
-        . . . . . . . . . . f b f f . . . . . f f f b b 7 7 6 6 6 5 4 f 7 6 a 1 7 f . . . . . . . . . . .
-        . . . . . . . . . . . f . . . . . . . f 7 7 7 7 6 6 6 a 5 4 4 f f 7 6 a 1 f . . . . . . . . . . .
-        . . . . . . f . . . . . . . . . . . f 7 6 6 6 7 6 6 a 6 5 4 1 f . f 7 7 6 6 f . . . . . . . . . .
-        . . . . . f b f . . . . . . . . . f b 6 6 6 a a 6 6 5 4 4 a 6 f . f 7 a 7 6 5 f . . . . . . . . .
-        . . . . . f 7 7 f . . . . . . . f f 7 6 6 1 a a 6 6 a 4 f b b f . . f b f f f . . . . . . . . . .
-        . . . . f 7 7 1 f . . . . . . f b b 7 6 1 1 b f b 6 a f . f f f f . . f . . . . . . . . . . . . .
-        . . . . f 7 7 6 f . . . . . f b 7 f b 7 1 a f f f b b b f . . f f . . . . . . . . . . . . . . . .
-        . . . . f 7 6 6 f . . . . . f b 7 f f b b b f f f f f b b f . f b f . . . . . . . . . . . . . . .
-        . . . f b 7 6 6 f . . . . f b b a b f f f f . . . . f b b f . . f . . . . . . . . . . . . . . . .
-        . . . f b 7 b f . . . . f b b 7 a b b 7 f . . . . . . f f . . . . . . . . . . . . . . . . . . . .
-        . . . f b 6 f . . . . . . f b 6 4 b b b f . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-        . . . f 7 7 f . . . . . f f 7 a f f f f . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-        . . . f 7 7 f . . . . f b 7 6 4 f . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-        . . . . f b 7 f . f f f b 6 a 4 f . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-        . . . . . f b 7 f 7 7 7 6 6 4 f . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-        . . . . f a f b 7 6 6 6 6 4 4 f . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-        . . . . . f f b b b b b a f f . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-        . . . . . . . f f f f f f . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-    `
-    ]
-
-
-    // creatures from the Undead Monsters, Golems and skeleton packs (art/undead_convert.py), drawn at 2x:
-    // pale lich, banshee, twin ghoul, gargoyle, gravewalker, gravecaller, bone guard, colossus, crawler
-    const UNDEAD: Image[] = [
-        img`
-            . . . . . . . . . . . . . . f . . . . . . .
-            . . . . . . . . . . f . . f e f f f . . . .
-            . . . . . . . . . f 4 f f f 2 5 5 e f f . .
-            . . . . . . . . . f 2 e 1 f 4 e 4 e f c f .
-            . . . . . . . . . f 4 5 5 5 5 5 4 f f 1 c f
-            . . . . . . . . . . f f 5 5 5 5 f . f 1 1 f
-            . . . . . . . . . . f 1 1 1 1 1 1 f c 1 c f
-            . . . . . . . . . . f 1 f f 1 1 f . f c f .
-            . . . . . . . . . . f 1 1 f 1 1 c f . f f .
-            . . . . . . . . . . . f f 1 f f c f f f c f
-            . . . . . . f f f f f f f f f f f f 1 f f .
-            . . . . . f f a 5 e f f f f d f . f f . . .
-            . . . . f d d e 4 a f f a a 4 f f f f f . .
-            . . . f d a a d f a a a a d f f d 5 f a f .
-            . . . f a a a d d d f d 4 d f d a 4 a a f .
-            . . f d a a f d d a 5 4 5 a f d a a 5 f . .
-            . f 4 5 5 5 f d d a 5 5 5 a f f f f f . . .
-            . f a d d a f d a a 5 5 5 a f . . . . . . .
-            . f f 1 1 f f d a a 5 5 5 a f . . . . . . .
-            . f f 1 f f f f f a 5 5 5 a d f . . . . . .
-            . f a f f f f a a a 5 5 5 a d f . . . . . .
-            . . f d f f d a a a 5 e 5 a d f . . . . . .
-            . . . f . f a a a a 5 e e 5 a f . . . . . .
-            . . . . f d d a a 5 e d d 5 a f . . . . . .
-            . . . . . f 4 d 5 e f f f e 4 d f . . . . .
-            . . . . . . f f f f . . . f f f . . . . . .
-        `,
-        img`
-            . . . . . . . . . . . . . . . . . . . . .
-            . . . . . . . . . f . . f . . . . . . . .
-            . . . . . f f f f 9 f f f f . f . . . . .
-            . . . f f 9 d f d 9 d 9 f 9 f d f . . . .
-            . . f d f f d d d d d d d d f d f . . . .
-            . . . f d d 9 d d d d d d d d f d f . . .
-            . . f f f f d d d d d 9 d d d d d f . . .
-            . f f 9 d d d d d 9 9 d d 9 9 d f . . . .
-            . f d d f 9 d d 9 6 6 9 6 9 9 d d f . . .
-            . . f f d d d 9 6 6 6 6 6 f 9 f 9 f . . .
-            . f d d d 9 9 d f f f 6 f f 9 9 d f . . .
-            . . f f 9 d f c c d 4 c c f 9 f f . . . .
-            . f d d f f 9 f 9 c 6 6 6 6 9 9 d f . . .
-            . . f 9 d 9 9 9 f c f f f d 9 f f . . . .
-            . . . f f f 9 9 9 f 6 f 6 d f 9 f . f . .
-            . . f f f f f f f c d c d f . f . f d f .
-            . f 6 f d f f f c 6 6 c c f f . . f c f .
-            . . f f 6 f c 1 1 6 6 c 6 f 1 f f 6 f d f
-            . . . f c c c f c 1 1 1 1 f c c 6 f . f .
-            . . . . f 6 c f f c 1 c f f f f f . . . .
-            . . . . . f f f f 1 1 1 f f c f . . . . .
-            . . . . . f 1 f c 1 1 1 f c 1 f . f f . .
-            . . . f . . f c 1 1 1 1 c f c f f 1 1 f .
-            . . f 1 f f 1 1 1 1 c 1 1 1 f f f f f . .
-            . f f f f f 1 1 1 1 1 1 1 f 1 1 1 f . . .
-            f c c f f 1 1 f f 1 1 1 f f f f f . . . .
-            . f f 1 1 f f f 6 f 1 1 f f c f f f . . .
-            . . . f f . f c f 1 f 1 f f f 1 1 c f . .
-            . . . . . f 1 f f 1 f f 1 f f f f f . . .
-            . . . . . f f f 1 f . . f 1 c f . . . . .
-            . . . . . . . f 1 f . . . f f . . . . . .
-            . . . . . . . . f . . . . . . . . . . . .
-        `,
-        img`
-            . . . . . . . . . . . . . . . f f f . . . . . . . .
-            . . . . . . . . f f f . . f f e e e f . . . . . . .
-            . . . . . . f f c d d f f e e e 4 4 4 f . . . . . .
-            . . . . . f c c c c c d e f a e e 4 e f . . . . . .
-            . . . . . f c c c c c c f a a a e e e f . . . . . .
-            . . . . . f c f c c c f f a f a a a a f . . . . . .
-            . . . . f c c f c c c f f a a a a a f . . . . . . .
-            . . . . f c f 5 5 c c d f a f f a a a f . . . . . .
-            . . . . . f c c c c c c a a 5 4 a a d f . . . . . .
-            . . . . . . f f c c d f f a a a a a a f . . . . . .
-            . . . . . f c c c f f f a a f a a d f . . . . . . .
-            . . . . f a c c c c c a a a a c c f . . . . . . . .
-            . . . f a a c c c c c c a a a f 8 f f f . f . f f .
-            . . . f a a a f c c c c a a a f f c c d f d f f e f
-            . . f a a a f c f d c c a a f 8 f c c 5 5 f f 8 f .
-            . . f a a d f f f c c c a a f 8 f f f f f 8 c f . .
-            . . f a d f . f c c c c c a f 5 f . . . f c f . . .
-            . f a a a f . . f c c c c c f 8 5 f f . f d f . . .
-            . f f d d f . . f c c c c c f f f 5 e f f d f . . .
-            . f c c 1 f . f c c c c c c f . . f 5 e f d f . . .
-            . f a a f d f f c c c c c c c f . . f 5 f f . . . .
-            . f a f f d f c c c c f f c c c f . . f . . . . . .
-            . . f f f d f c c c c f c c c c f . . . . . . . . .
-            . . . . f d f c c c c f f c c c d f . . . . . . . .
-            . . . . f f f c c c d f f c c c e f . . . . . . . .
-            . . . . . . f c c c f . . f c 5 e f . . . . . . . .
-            . . . . . . f c c d f . . . f 5 5 f . . . . . . . .
-            . . . . . . f c c c f . . . f 8 f . . . . . . . . .
-            . . . . . . f c c c f . . . f 5 f . . . . . . . . .
-            . . . . . . . f c f . . . . f 5 f . . . . . . . . .
-            . . . . . . . f f d f . . f c c 1 f . . . . . . . .
-            . . . . . . . f c c f . f f f 8 f e f . . . . . . .
-            . . . . . . . . f f . . . . . f . f . . . . . . . .
-        `,
-        img`
-            . . . . . . . . . . . . . . . . f f . . . . . . .
-            . . . . . . . . . . . . . f f f c c f . . . . . .
-            . . . . . . . . . . . . f c c 1 1 1 c f . . . . .
-            . . . . . . . . . . . f f c 1 1 1 1 1 c f . . f .
-            . . . . . . . . . f f c 1 c c 1 1 1 1 c f f f c f
-            . . . . . . . . f c f f c c f f c c f f f c c f .
-            . . f f f f . f c c c c f c f 4 f c d f f c f . .
-            . f c 1 c c f f 1 1 1 1 c f c 1 1 1 c c 1 c c f .
-            f c 1 1 1 c c c 1 1 f 1 1 1 c f f f c c 1 c c c f
-            . f c 1 1 c c 1 f f f f c c f c f c c 1 c c c 1 f
-            . f c c c 1 c 1 1 c c c c c f f c f f c c c c c f
-            . . f 1 c c c c c 1 1 1 c f f f f f c c c 1 1 c f
-            . . . f f f f c c c f f c c 1 1 f f f c 1 1 1 c f
-            . . . . . . . f f 1 c f f c 1 1 1 c f c c 1 f c f
-            . . . . . . f c c 1 c f f c c 1 c 1 f f c 1 f f .
-            . . . . . . f c 1 c c f . f f f c c f f c f . . .
-            . . . . . . . f c c f . . . f c f f . . f . . . .
-            . . . . . . . f c f . . . . f f . . . . . . . . .
-            . . . . . . f c 1 f . . . f c 1 f f . . . . . . .
-            . . . . . . . f f . . . . . f f . . . . . . . . .
-        `,
-        img`
-            . . . . . . f f f . . . . . . .
-            . . . . . f d d a f f . . . . .
-            . . . . f c c c d 1 a f . . . .
-            . . . f c c c c c c d f . . . .
-            . . f 1 1 1 c f c c c f . . . .
-            . . f c f 1 c f c c c f . . . .
-            . . f c f c f 5 c c f f . . . .
-            . . . f c f c c c c c f . . . .
-            . . . . f c f f f f f . . . . .
-            . . . . f a c c f f . . . . . .
-            . . . f a a d c c d f . . . . .
-            . . f c c c c c c c f . . . . .
-            . . f c c f c c c c f . . . . .
-            . . f c f f c c c f . . . . . .
-            . . f c d f f c c c f . . . . .
-            . f c c f . f f f f f . . . . .
-            . f c d f f d e 4 9 4 f . . . .
-            . f c d f f e e e e e e f . . .
-            . f c d f f e 4 e f e 4 d f . .
-            . f f f f e e 4 4 e e 4 d f . .
-            . f f . f e 4 4 f f e 4 4 f . .
-            . . f . f e 4 4 d f e 4 4 d f .
-            . . . . f e 4 4 f . f e 4 f . .
-            . . . . . f 4 4 f . f e 4 f . .
-            . . . . . f f 4 f . f e f f . .
-            . . . . . f 4 f . . f f 4 f . .
-            . . . . . f c f . . f e f d f .
-            . . . . . . f . . . . f . f . .
-        `,
-        img`
-            . . . . . . . . . . . . . . . . . . . . . . . . .
-            . . . . . . . . f f f f f . . . . . . . . . . . .
-            . . . . . . f f c c c c c f . . . . . . . f . . .
-            . . . . . f c c c c c f f c f . . . . f f d f . .
-            . . . . . f c c c c f 1 1 1 f . . . f e e e d f .
-            . . . . f c c c c f 1 1 1 1 f . . f e 4 4 4 4 d f
-            . . . . f c c c f 1 f f 1 f f . . f e c c c 4 4 f
-            . . . f c c c c f 1 f f 1 f f . . f e c c c 4 4 f
-            . . . f c c c c f f 1 1 1 1 f . . f f c c c e d f
-            . . . . f f f c c f f f f f f . f e f e d e f f .
-            . . . . . f c f c f f f f c f . f e f f f f . . .
-            . . . . . f f f f c c c f f . . f e f . . . . . .
-            . . . . . f f f f f f f f . . . f 4 f . . . . . .
-            . . . . f f f f f f c f f . . . f f . . . . . . .
-            . . . f 1 f f f f f c f f f . . f f . . . . . . .
-            . . . f c f f f f f c f f c f f e f . . . . . . .
-            . . . f c f . f f f f . f c f f e f . . . . . . .
-            . . f f f . f f f f f f . f f f f f . . . . . . .
-            . f c c f f c f f f f f f . f f 1 f . . . . . . .
-            . f c f f c f f f f f f f . f f f . . . . . . . .
-            . f 1 1 f c c f f 4 f c f . f f f . . . . . . . .
-            . f 1 f f c c c f f f c f . f e f . . . . . . . .
-            . . f f f c c c c c f c c f f e f . . . . . . . .
-            . . . . f c c c c c c c c f f e f . . . . . . . .
-            . . . f c c c c c c c c c f f f . . . . . . . . .
-            . . . f c c c c c c c c c f f f . . . . . . . . .
-            . . . f c c c c c c c c c f f f . . . . . . . . .
-            . . . f c c c c c c c c c f e f . . . . . . . . .
-            . . . f c c c c c c c c c f e f . . . . . . . . .
-            . . . f c f c f c c c c f f e f . . . . . . . . .
-            . . . f c c f 1 f c c c c f f f . . . . . . . . .
-            . . . . f f . f . f f f f . . . . . . . . . . . .
-        `,
-        img`
-            . . . . . . . . . . . . . f f . . . . . .
-            . . . . . . . . . . . . f d d f . . . . .
-            . . . . . . . . . . . f e e 4 d f . . . .
-            . . . . . . . . . . f e e 4 4 e f . . . .
-            . . . . . . . . . . f e d d 4 d d f . . .
-            . . . . . . . . . f e e 4 e 4 d e f . . .
-            . . . . . . . . . f e 4 d d 4 4 e d f . .
-            . . . . . . . . . f d d f f d c f d f . .
-            . . . . . . . . . f 4 4 f f 1 f f e f . .
-            . . . . . . . . . . f f 1 1 1 1 c f . . .
-            . . . . . . . . f f c f f f f f f . . . .
-            . . . . . . . f f c f f f f f . f f . . .
-            . . . . . . . f f c f f f c f f d e f . .
-            . . . . . . f f f f c f c c f f e e 4 f .
-            . . . . . f c f f f c e c f f e e e 4 e f
-            . . . . f 1 f . f f c 5 5 f f e f e d 4 f
-            . . . . f c f f c f c c c f f f f e d 4 f
-            . f f . f c f f f c c c f . f f f d d e f
-            f d d f 1 f . f f f f f f . f f f f d 4 f
-            . f e f 1 f f f c f e f f . f c f f d 4 f
-            . . f f 1 e d c c f c f f . f f f d d d f
-            . . . . f f e 4 d c c c f f f e f e e d f
-            . . . . . f c f e 4 d c f 1 f f e e d f .
-            . . . . . . f f f f e 4 f c f . f f f . .
-            . . . . . . f 1 1 c f c f f c f . . . . .
-            . . . . . . . f 1 1 f f f 1 f . . . . . .
-            . . . . . . . f f f f . f f . . . . . . .
-            . . . . . . . f f . . . f f f . . . . . .
-            . . . . . . . . . . . . . . . . . . . . .
-        `,
-        img`
-            . . . . . . . . f . . . . . . . . . . . .
-            . . . . . . . f 6 f . . . . . . . . . . .
-            . . . . . . . f 6 6 f . . . . f f . . . .
-            . . . . . . . f b 6 6 f . . f 7 6 f . . .
-            . . . . . . f f f f 6 6 f f b 6 6 f . . .
-            . . . . f f f f f f f f f f f 6 f . . . .
-            . . . . . f f f f 9 d c c c c c f . . . .
-            . . . . . f f f 9 9 6 d d d d c c f . . .
-            . f f f f f 9 f 9 f 7 6 d d d d c f . . .
-            f 6 6 6 f f 9 f 9 f 9 9 c c 9 d c f . . .
-            . f 6 6 6 f 9 f f f f 9 d d c d c f . . .
-            . f b 6 6 f 9 f f f f f f f c d c f . . .
-            . . f f f f d f 9 f f 6 9 d c 9 d f . . .
-            . . . f f f d f 9 f 9 f f d f 9 d c f f .
-            . . f f 9 f f f f 9 9 9 d f f f d 6 6 6 f
-            . . f f 9 9 f f f f f f f . f f 9 6 6 f .
-            . . f 9 6 f f f . f f f . . f f f c f . .
-            . f f 7 6 f f f . f f f f . f f d f c f .
-            . f f b 6 6 f 9 f f f 9 9 f f f f d c f .
-            . f f f f f f 9 f f f f 9 9 f f f 9 c f .
-            . . . . . . . f . . . . f f . . . f f . .
-        `,
-        img`
-            . . . . f f f f . . . . . . . . . . . . . . . . . . . . .
-            . . . f d c e e f . . . . . . . . . . . . . . . . . . . .
-            . . f d c c c c e f . . . . . . . . . . . . . . . . . . .
-            . . f e c c e c e d f . . . . . . . . . . . . . . . . . .
-            . . . f e f c e e f f f . . . . . . . . . . . . . . . . .
-            . . . f c e c e f f 9 9 f . . . . . . . . . . . . . . . .
-            . . . f c c e f f f 9 c 9 f . . . . . . . . . . . . . . .
-            . . . . f e f f f d d e e f f . . . . . . . . . . . . . .
-            . . . . f f f c e f f f e e d f . . . . . . . . . . . . .
-            . . . f 9 f d e c e f . f f c d f . . . . . f . . . . . .
-            . . f 9 f 9 e c e e f . f f c f . . . . . f 9 f . . . . .
-            . f d e c f c d f f f f d f e f . f . . f 9 c f . f . . .
-            . . f d f f 9 c d e e c 9 9 e d f 9 f . f 9 9 f f 9 f . .
-            . . f f f f f f e f c 9 f f f c f c 9 f 9 c c c c f . . .
-            . . f c d e f c e c d f f f e f e f 9 f c f 1 1 c f . . .
-            . . f c e f . f 9 f f f f d d f d f f 9 8 8 c c c 9 f f .
-            . . . f e d f f f f f f f f f f c f f 9 c c c c c 9 f 9 f
-            . . . f e f f f c 9 9 f f . . f f f c f 9 9 c c 9 f f f .
-            . f f f f f 9 f f f f f . . . f . . f f 9 f f 9 9 f . . .
-            . f f f f f f . . . . . . . . . . . . . f f f f f f . . .
-            . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
-        `
-    ]
-
-    // ---- maps generated by art/gloom_maps.py (20 x 15 tiles each, run-length coded) ----
-    const MAPS: Buffer[] = [
-        hex`15031200020301000406060004060300020301000405030001070200040503000203040001020700010204000107020304000902050002030100010701020100010202000111030001020200010201070200020301000e020100030201030400010207000702010301000406090001020300020301000405030001070500010203000203030001020a0001020300020301000207010202070300030402000102030002030900030406001503`,
-        hex`150304010203040103030301010301010203070102020501050202030301010303020401010301010502010304010103010208010103010207030302020102030401020202010203020101110102040102030101030201070102020101030602060102020201010202010103060203010203020105020101020303010203090101030202010102030601020307010102020104030d0104020103040102030501020302010402010312011503`,
-        hex`1504030803090208030402080309010803040108030602080209010802040108040902080204010803050308020904080209020803040508020403080204040802090204020902080404020802040209040802040309010803040209040803090108040405080409030406080204010803090308050401080209030802040108030902040a080404010801110108030401080309020802040208020405080204020804090204030802040208030904083304`,
-        hex`1512010a0111020a0212040b030a0212030a0112060a050b050a0107020a0112030a0207020a020b030a0306040a02120b0a0305020a020b0312010a030b020a0207060a030b0212020a030b040a0212050a020b0212030a010b030a0412020a030b020a02120107070a0212020a030b030a0212020a040b090a0207020a0112020a040b050a020b050a0312060a0207020a030b030a05120e0a0a12060a1012020a0912`,
-        hex`0912020c0a120100010d0100010d0100010d0100040c0100010d0100010d03000212020002010300040c0500020102120100010d0201010d0200040c0300040102120500010e070c010e01000301021202010300030c0111060c0300021203010200010c0107050c0107020c03000112120c0102140c021202010300010e070c010e0100010d0100010d021203010300080c0300010102120100010d0100010d0200010d0100010d0100010d0400030102120500030104000401020002120100010d010c010d010003010100010d0100010d0100040101000412010c1012`,
-        hex`1512030f0210030f010e030f0210040f0212010f0310080f0310030f0212030f010e030f0310030f010e040f0312060f0310070f0512020f010e060f010e050f0312010f0111100f0112040f0210020f010e0a0f0112030f0310060f010e060f0212120f0312030f010e030f0310020f010e030f0312070f0510060f0212010f03100a0f0310010f0212050f010e060f010e050f1512`,
-        hex`0312010c1112040c010e060c010e060c0212010c0111020c030b020c010d020c030b030c0212030c040b020c010d020c040b020c0212010e060c010e0312010e060c0412020c0312040c0312020b010c0312030b040c020b050c030b010c0212030b020c010e020c020b010c010e050c010b0212060c0612020c020b020c0212010c020d030c0112040f0112020c030b010c0212030c020b010c0112040f0112060c0212040b0a0c010e020c010e0212010e040c040b060c020b010c02120c0c010d050c1512`,
-        hex`1512030a0210030a0212030a0310020a0212010a0410030a0212020a04100107010a0212020a0310010a0107060a0310020a0312070a0212070a03120304040a0310050a030402120304020a0710030a03040212060a0210010e0210070a0212010a01110b0a01070310010a0112050a0210080a0210020a0212020a0310020a0107020a010e070a0212020a0210090a0210030a0312040a0410080a0512040a0310070a1712`,
-    ]
-    // warps: map, x, y, to map, to x, to y
-    const WARP = hex`00130701010700130801010801000700120701000800120801130203010201130303010301130b02010b01130c02010c02000b01120b02000c01120c02130704010702130804010803000201120203000301120303090e040901030a0e040a0104000702120704000802120804090003090d040a00030a0d04130705010705000704110705000804110704030e06030106030004030d031309070109070009031209`
-    // the shrine in each area (x, y): you wake on the tile below it
-    const SHR = hex`08060306030a02010905020602020208`
-    // objectives (map, x, y), and per objective the tile to head for from each area
-    const GOAL = hex`000905041207060d0c07100a051007`
-    const ROUTE = hex`09050007000b00020007000703000009130713021307090e1207000703000009130713021307090e030e00070d0c000913071302000b1309090000070300100a130713021307090e1307100703000009`
-    const MNAME = ["ASHFALL", "WHISPERING WOODS", "SUNKEN MARSH", "BONE CRAG", "RUINED CHAPEL", "THE HOLLOW", "SUNKEN CRYPT", "CRYSTAL DEEPS"]
-
-    const MW = 20
-    const MH = 15
-    // tile ids: solid ones, and the grass that hides the Hollowed
-    const SOLID = hex`00000001010101010000000000010100000101`
-    const WILD = hex`00010000000000000001000100000000010000`
-    const T_SHRINE = 17
-
-    // ---- game data generated by art/gloom_data.py ----
-    const SP_NAME = [
-        "CINDRAKE", "MIREFANG", "BRAMBLEHART", "GLOOMWISP", "ROTBAT", "BRIARBAT", "FROSTDRAKE", "WRAITHEEL",
-        "ASHHOUND", "CINDERKNIGHT", "HOLLOW KNIGHT", "SORROWMOTH", "HOLLOW KING", "GRAVE GOBLIN", "BONEWALKER",
-        "BOG SLIME", "BOG MOTHER", "BONE TYRANT", "PYREWISP", "MOSSHOUND", "VOIDMOTH", "CINDRAGON", "MIREJAW",
-        "THORNSTAG", "WRAITHWISP", "HELLHOUND", "GOBLIN RAIDER", "BONE KNIGHT", "BOG OOZE", "GOBLIN KING",
-        "DUNGEON LORD", "EMBERLING", "FLAREWING", "SOLPHOENIX", "TIDELING", "TIDEDRAKE", "LEVIATHAN", "SILVERPUP",
-        "SILVERFANG", "MOONFANG", "GRAVEWALKER", "PLAGUE GHOUL", "BANSHEE", "WAILING QUEEN", "GARGOYLE", "STONEWING",
-        "TWIN GHOUL", "BONE GUARD", "BONE WARDEN", "CRAWLER", "GRAVECALLER", "EMBER GOLEM", "PALE LICH", "COLOSSUS"]
-    const N_SP = 54
-    const N_TAME = 47
-    const EL_NAME = [
-        "EMBER", "MIRE", "WILD", "DUSK", "-"]
-    // per species: element, hp, atk, def, spd, moves x3
-    const SP = hex`00280d090b020003012c0b0b0a040005022e0a0c0906000703200c080d08090a03220b080e010e0a022a0d0a0c06010701320a0c06040b0c01240d090d05080100260e080c02010300340d0e050f020c03300f0e080d080c03240c090e09080a033c110f0a080d1b02220c080d01060e03280d0b09000819012e0a0a06040b1a013e0e0d07050b1a033e100c0b080f1900220d080e02090302280d090c060107032c0f0a0f0809170034100b0c031c0201380e0d0b051c04023a0d0f0a061c07032a0f090e08170a0032110a0d031c02022c0f0a0e061c180334100e09190d0c013c0c0d07050b1a0240100d0c1c18060346120e0b1b090d002a0d0a0c1002110034100b0e101118003e130d0f111218012e0c0c0a011304013a0e0e0b041305014611100c04051402280d090e00151d02320f0b1015161d023c120c12161715032c0d0a08000a010338100c091c0a0903240e080f09080e032e110a1017090a022e0d0e0a0f010c023a0f110b0f1c0c03360f0b081c010a032c0c0f080d0c1903380f12090d190c031e0c080f01190e0332110b0c1b090a003c0e11060f030c0348120f0b1b090a01501013070f050c`
-    // per species: base sprite, two colour swaps, scale code, boss
-    const SRC = hex`0000000000000001000000000000020000000000000300000000000004000000000000040b090d080100000406030700000500000000000006000000000000070d030a0400000700000000000008000000000000090000000000010a0000000002000b0000000002000c0000000002000d0000000002010e000000000201030a040b030000060c0804060000080c0b0d0f010000040205040100010607070b0100020e0308090100030a0b05020100060e03040201000f000000000200100000000002001100000000020012000000000301130000000003011400000000000015000000000000150205040101001800000000000019000000000000190406050101001600000000000017000000000000170c010b0a01001e0000000002001e0c08040304001b0000000002001b060a090b04001d0000000002001d010c0c0d04001c000000000200200000000002002004020c010400220000000002001f000000000200210605070402001a00000000020121000000000401`
-    // per species: evolves into (255 = none), at level
-    const EVO = hex`150e160e170e180d050cff00ff00ff00190eff00ff00140fff001a0c1b0e1c0cff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00200a2112ff00230a2412ff00260a2712ff00290eff002b0fff002d0eff00ff00300eff00ff00ff00ff00ff00ff00`
-    const MV_NAME = [
-        "SCRATCH", "BITE", "EMBER BITE", "FLAME COIL", "TIDE FANG", "DROWN", "THORN WHIP", "ROOT DRAIN", "SHADE",
-        "HEX", "SOUL SIP", "MUD SLAM", "HARDEN", "CLEAVE", "SCREECH", "CRUSH", "PECK", "FLAME WING", "SOLAR FLARE",
-        "BUBBLE", "TIDAL CRASH", "SILVER BITE", "MOON FANG", "LUNAR HOWL", "WAR CRY", "BONE RATTLE", "SLIME SURGE",
-        "DARK BOLT", "REND", "LICK WOUNDS"]
-    // per move: element, power, effect, accuracy
-    const MV = hex`04230064042d005f0032045f004604550132005f014605550232055f022d01640337005f03140264032d0164013c085a040003640446005a040002640441005a042807640041045f005f045001280864015f0550022d07640241055f035a025504000964033c055a0137065f0350005a0450085504000664`
-    // per area: six wild species, lowest level
-    const WILDS = hex`0000000000000103040d0001020306070f0301050608090e12000d060b0e1a131c18090a141b1916170d282a2f312e320a2c33061207080a`
-    const STARTERS = [31, 34, 37]
-
-    const NAMES = ["WREN", "ELDER ODO", "VESPER", "MORWEN", "GRISK", "HOLLOW KING"]
-    const COL = [15, 10, 1, 15]
-    // npcs: map, x, y, sprite, script. Sprites 0-4 are people; 5+ are bosses (BOSS_SP)
-    const NPC = [0, 9, 5, 0, 0, 2, 5, 4, 2, 1, 3, 14, 5, 3, 2, 4, 10, 5, 4, 3, 4, 18, 7, 1, 4, 5, 16, 7, 5, 5,
-        2, 15, 9, 6, 6, 3, 9, 12, 7, 7, 0, 11, 6, 4, 8, 1, 16, 6, 8, 9, 5, 4, 12, 9, 10, 6, 13, 12, 10, 11, 7, 16, 10, 11, 12]
-    const N_NPC = 13
-    // hollow king, bog mother, bone tyrant, goblin king, dungeon lord, pale lich, colossus
-    const BOSS_SP = hex`0c10111d1e3435`
-    // the bag: tonic, ether, lantern, great lantern, revive, smoke
-    const IT_NAME = ["TONIC", "ETHER", "LANTERN", "GREAT LANTERN", "REVIVE", "SMOKE"]
-    const IT_INFO = ["WREN + BEAST +30 HP", "WREN +12 MP", "BIND A BROKEN BEAST", "BIND, BETTER ODDS", "WAKE A FALLEN BEAST", "ESCAPE A WILD FIGHT"]
-    const PRICE = hex`0f14193c280f`
-    const SHOP_A = hex`00010205`               // Tallow's stall in Ashfall
-    const SHOP_B = hex`000102030405`           // the chapel peddler
-    // flags
-    const F_START = 1
-    const F_SEAL1 = 2               // the crypt seal
-    const F_SEAL2 = 1024            // the deeps seal
-    const F_MORWEN = 4
-    const F_GRISK = 8
-    const F_CHARM = 16
-    const F_SIGIL = 32
-    const F_VESPER = 64
-    const F_SPARED = 128
-    const F_KING = 256
-    const F_TAMEDKING = 512
-    const F_TOOKLAMP = 2048
-    const F_BOGM = 4096
-    const F_TYRANT = 8192
-    const F_GKING = 16384
-    const F_DLORD = 32768
-    const SAVE_VER = 77
-
-    // ---- state ----
-    let map = 0
-    let px = 5
-    let py = 5
-    let face = 0                    // 0 down, 1 up, 2 left, 3 right
-    let mvT = 1
-    let fx = 5
-    let fy = 5
-    let steps = 0
-    let flags = 0
-    let gold = 0
-    let bag: number[] = [0, 0, 0, 0, 0, 0]
-    let wHp = 0                     // Wren fights beside the lead beast
-    let wMp = 0
-    let dexA = 0                    // bit per species ever bound (0-29, 30+)
-    let dexB = 0
-    let homeMap = 0                 // where you wake after a defeat
-    let mode = 0                    // 0 walk, 1 battle, 2 party, 3 choice, 6 shop
-    let banner = 0
-    let pSp: number[] = []
-    let pLv: number[] = []
-    let pHp: number[] = []
-    let pXp: number[] = []
-    let heroL4: Image = null
-    let heroL5: Image = null
-    let vig: Image = null
-    let last = 0
-    let animT = 0
-    let partySel = 0
-    // choice box
-    let chQ = ""
-    let chO: string[] = []
-    let chSel = 0
-    let chId = 0
-    // shop
-    let shop: Buffer = null
-    let shopSel = 0
-    let shopName = ""
-
-    let cur: Buffer = null
-    let BASE: Image[] = []
-    let SPRC: Image[] = []
-    const SCL = [1, 1.25, 2, 1.5, 2.5]
-    function boss(sp: number): boolean { return SRC[sp * 7 + 6] == 1 }
-    function scl(sp: number): number { return SCL[SRC[sp * 7 + 5]] }
-    // a species' picture: its base sprite with up to two colour swaps, built on first use
-    function spr(sp: number): Image {
-        if (!SPRC[sp]) {
-            const o = sp * 7
-            let m = BASE[SRC[o]]
-            if (SRC[o + 1]) { m = m.clone(); m.replace(SRC[o + 1], SRC[o + 2]); if (SRC[o + 3]) m.replace(SRC[o + 3], SRC[o + 4]) }
-            SPRC[sp] = m
-        }
-        return SPRC[sp]
-    }
-    // draw a picture standing on (cx, bottom) at scale s
-    function drawBeast(t: Image, im: Image, cx: number, by: number, s: number) {
-        const w = Math.round(im.width * s)
-        const h = Math.round(im.height * s)
-        t.blit(cx - (w >> 1), by - h, w, h, im, 0, 0, im.width, im.height, true, false)
-    }
-    function tile(x: number, y: number): number {
-        if (x < 0 || y < 0 || x >= MW || y >= MH) return 18
-        return cur[y * MW + x]
-    }
-    function has(f: number): boolean { return (flags & f) != 0 }
-    function maxHp(sp: number, lv: number): number { return Math.idiv(SP[sp * 8 + 1] * (lv + 8), 16) + lv }
-    function stat(sp: number, k: number, lv: number): number { return Math.idiv(SP[sp * 8 + 1 + k] * (lv + 8), 16) }
-    function need(lv: number): number { return lv * 10 }
-    function say(lines: string[], done: () => void) { OS.story(lines, NAMES, PORT, COL, done, null) }
-    function wLv(): number { let m = 1; for (const l of pLv) m = Math.max(m, l); return m }
-    function wMax(): number { return 30 + wLv() * 5 }
-    function mMax(): number { return 10 + wLv() * 2 }
-    function nMoves(lv: number): number { return lv >= 7 ? 3 : 2 }
-
-    function bound(sp: number): boolean { return sp < 30 ? (dexA & (1 << sp)) != 0 : (dexB & (1 << (sp - 30))) != 0 }
-    function addBeast(sp: number, lv: number, hp: number) {
-        pSp.push(sp); pLv.push(lv); pHp.push(hp); pXp.push(0)
-        if (!boss(sp)) { if (sp < 30) dexA |= 1 << sp; else dexB |= 1 << (sp - 30) }
-    }
-    function healAll() { for (let i = 0; i < pSp.length; i++) pHp[i] = maxHp(pSp[i], pLv[i]); wHp = wMax(); wMp = mMax() }
-    function countDex(): number { let n = 0; for (let i = 0; i < N_SP; i++) if (bound(i)) n++; return n }
-    // evolve beast i if it is due: returns the line to announce it ("" if nothing happens)
-    function evolve(i: number): string {
-        const sp = pSp[i]
-        const into = EVO[sp * 2]
-        if (into == 255 || pLv[i] < EVO[sp * 2 + 1]) return ""
-        const old = maxHp(sp, pLv[i])
-        pSp[i] = into
-        pHp[i] = Math.max(1, pHp[i] + maxHp(into, pLv[i]) - old)
-        if (into < 30) dexA |= 1 << into; else dexB |= 1 << (into - 30)
-        return SP_NAME[sp] + " EVOLVED INTO " + SP_NAME[into] + "!"
-    }
-    function evolveAll(): string[] {
-        const out: string[] = []
-        for (let i = 0; i < pSp.length; i++) { const e = evolve(i); if (e) out.push("0:" + e) }
-        return out
-    }
-
-    const SEALS = "2:TWO SEALS HOLD HIS GATE: A LICH IN THE CRYPT BELOW US, A COLOSSUS IN THE DEEPS EAST OF THE CRAG."
-    const GOAL_TXT = ["TALK TO ELDER ODO", "REACH THE RUINED CHAPEL", "BREAK THE CRYPT SEAL", "BREAK THE DEEPS SEAL", "FACE THE HOLLOW KING", "THE VALE IS FREE"]
-    // the current objective: an index into GOAL / GOAL_TXT (5 = none left)
-    function goal(): number {
-        if (!has(F_START)) return 0
-        if (!has(F_VESPER)) return 1
-        if (!has(F_SEAL1)) return 2
-        if (!has(F_SEAL2)) return 3
-        return has(F_KING) ? 5 : 4
-    }
-
-    // ================= choices =================
-    function choose(q: string, opts: string[], id: number) {
-        chQ = q; chO = opts; chSel = 0; chId = id; mode = 3
-    }
-    function chosen(id: number, k: number) {
-        mode = 0
-        if (id == 0) {                                   // first beast
-            addBeast(STARTERS[k], 5, maxHp(STARTERS[k], 5))
-            flags |= F_START
-            bag = [3, 2, 5, 0, 0, 1]
-            gold = 40
-            healAll()
-            say(["1:" + SP_NAME[STARTERS[k]] + " IT IS. TAKE HER BLADE AND SCEPTER TOO, AND FIGHT BESIDE IT.",
-                "1:THE HOLLOWED WEAR A SHADOW THAT TURNS STEEL. BURN IT OFF WITH LIGHT, WEAKEN THE BEAST, THEN RAISE A LANTERN.",
-                "1:STRIKES BUILD FOCUS FOR YOUR SKILLS. WHEN ONE GATHERS DARKNESS, GUARD OR SEAL IT.",
-                "1:TALLOW SELLS TONICS AND LANTERNS BY THE WELL. THE HOLLOW LIES PAST THE RUINED CHAPEL. GO EAST."], null)
-        } else if (id == 1) {                            // Morwen
-            flags |= F_MORWEN
-            if (k == 0) { flags |= F_CHARM; bag[2] += 3; say(["3:YOUR LANTERNS WILL BURN BRIGHTER. THE DARK LETS GO MORE EASILY NOW."], null) }
-            else { pLv[0] += 2; healAll(); say(["3:" + SP_NAME[pSp[0]] + " DRANK THE MOONWATER. IT IS STRONGER NOW."].concat(evolveAll()), null) }
-        } else if (id == 2) {                            // Grisk
-            flags |= F_GRISK
-            if (k == 0) { flags |= F_SIGIL; say(["4:THE EMBER SIGIL. ALL YOUR BEASTS WILL BITE HARDER."], null) }
-            else { bag[0] += 4; bag[1] += 3; say(["4:FOUR TONICS, THREE ETHERS. DON'T WASTE THEM ON SCRATCHES."], null) }
-        } else if (id == 3) {                            // Vesper's fate
-            if (k == 0) {
-                flags |= F_SPARED; bag[2] += 4
-                say(["2:YOU LET ME GO? TAKE MY LANTERNS. WHEN YOU FACE HIM, I'LL BE THERE.", SEALS], null)
-            } else {
-                flags |= F_TOOKLAMP; for (let i = 0; i < pLv.length; i++) pLv[i]++
-                healAll()
-                say(["0:THEIR STRENGTH IS MINE NOW. GO HOME, VESPER.", SEALS].concat(evolveAll()), null)
-            }
-        } else if (id == 4) {                            // the Hollow King
-            flags |= F_KING
-            const spared = has(F_SPARED)
-            if (k == 0) {
-                flags |= F_TAMEDKING
-                if (pSp.length >= 6) { pSp.pop(); pLv.pop(); pHp.pop(); pXp.pop() }
-                addBeast(12, 16, maxHp(12, 16))
-                ending("THE LANTERN KING", spared ?
-                    ["5:THE LIGHT... I REMEMBER. I WAS A GUARDIAN ONCE.",
-                        "2:HE'S FREE, WREN. EVERY HOLLOWED BEAST IN THE VALE IS FREE."] :
-                    ["5:THE LIGHT... I REMEMBER.",
-                        "0:THE DARK ANSWERS TO MY LANTERN NOW.", "5:THEN YOU ARE THE NEW KING, WARDEN."])
-            } else {
-                ending("ASHES", spared ?
-                    ["2:IT'S OVER, WREN. THE HOLLOW IS FALLING. RUN!"] :
-                    ["0:THE HOLLOW FALLS. NO ONE WILL RULE IT AGAIN. NOT EVEN ME."])
-            }
-        }
-    }
-
-    function ending(title: string, lines: string[]) {
-        say(lines, function () {
-            OS.submitScore(12, countDex() * 100 + wLv())
-            music.powerUp.play()
-            OS.toast("THE END: " + title)
-            healAll()
-            enterMap(0, 8, 7)
-        })
-    }
-
-    // ================= scripts =================
-    function npcVisible(i: number): boolean {
-        const s = NPC[i * 5 + 4]
-        if (s == 4) return !has(F_VESPER)
-        if (s == 5) return !has(F_KING)
-        if (s == 6) return !has(F_BOGM)
-        if (s == 7) return !has(F_TYRANT)
-        if (s == 9) return !has(F_GKING)
-        if (s == 10) return !has(F_DLORD)
-        if (s == 11) return !has(F_SEAL1)
-        if (s == 12) return !has(F_SEAL2)
-        return true
-    }
-    function npcAt(x: number, y: number): number {
-        for (let i = 0; i < N_NPC; i++)
-            if (NPC[i * 5] == map && NPC[i * 5 + 1] == x && NPC[i * 5 + 2] == y && npcVisible(i)) return i
-        return -1
-    }
-    function openShop(list: Buffer, name: string) { shop = list; shopSel = 0; shopName = name; mode = 6 }
-    function script(s: number) {
-        if (s == 0) {
-            if (!has(F_START)) {
-                say(["1:WREN, CHOOSE ONE. EACH HAS SLEPT IN MY CELLAR SINCE THE SHADOW CAME."],
-                    function () { choose("CHOOSE YOUR BEAST", ["EMBERLING", "TIDELING", "SILVERPUP"], 0) })
-                return
-            }
-            const g = goal()
-            say([g == 1 ? "1:THE WOODS FORK: MORWEN IN THE MARSH, GRISK ON THE CRAG. BOTH ROADS REACH THE CHAPEL." :
-                (g < 4 ? "1:TWO SEALS HOLD HIS GATE: IN THE CRYPT UNDER THE CHAPEL, AND THE DEEPS EAST OF THE CRAG." :
-                    "1:THE GATE IS OPEN. END THIS, WREN."),
-                "1:THE GOLD MARK BY YOUR FEET POINTS THE WAY."], null)
-        } else if (s == 1) {
-            if (has(F_MORWEN)) { healAll(); say(["3:REST, CHILD. YOUR BEASTS ARE MENDED."], null); return }
-            say(["3:A WARDEN'S CHILD. I CAN BLESS YOUR LANTERNS, OR YOUR BEAST. CHOOSE."],
-                function () { choose("MORWEN'S BLESSING", ["BLESS MY LANTERNS", "BLESS MY BEAST"], 1) })
-        } else if (s == 2) {
-            if (has(F_GRISK)) { healAll(); say(["4:SIT BY THE FIRE. YOUR BEASTS ARE RESTED."], null); return }
-            say(["4:HAH. ANOTHER FOOL WITH A LANTERN. I WAS A WARDEN ONCE. PICK A GIFT."],
-                function () { choose("GRISK'S GIFT", ["THE EMBER SIGIL", "TONICS AND ETHERS"], 2) })
-        } else if (s == 3) openShop(SHOP_B, "PEDDLER'S CART")
-        else if (s == 8) openShop(SHOP_A, "TALLOW'S STALL")
-        else if (s == 4) {
-            say(["2:I'M VESPER. MY BEASTS KEEP THE KING'S DARK. IT MAKES THEM STRONGER.",
-                "0:IT'S EATING THEM ALIVE.",
-                "2:THEN TAKE THE GATE FROM ME."],
-                function () { battle([4, 10, 26], [9, 10, 11], 1) })
-        } else if (s == 5) {
-            const lines = ["5:A LITTLE LIGHT, COME TO DIE IN MY DARK. EVERY BEAST YOU BOUND WAS MINE FIRST."]
-            if (has(F_SPARED)) lines.push("2:NOT THIS TIME! WREN, I'LL HOLD HIS SHADOWS BACK. GO!")
-            if (has(F_DLORD)) lines.push("0:WITHOUT HIS JAILER, HIS DARK IS THINNER.")
-            say(lines, function () { battle([12], [(has(F_SPARED) ? 14 : 16) - (has(F_DLORD) ? 1 : 0)], 2) })
-        } else if (s == 6) say(["0:THE BOG HEAVES. A HILL OF SLIME RISES: THE BOG MOTHER."], function () { battle([16], [9], 3) })
-        else if (s == 7) say(["0:BONES RATTLE. A CROWNED SKELETON CLAWS OUT: THE BONE TYRANT."], function () { battle([17], [10], 3) })
-        else if (s == 9) say(["0:THE GOBLINS HAVE CROWNED A KING IN THE DARK. HE BARS THE OLD TRAIL."], function () { battle([29], [8], 3) })
-        else if (s == 10) say(["0:A LORD OF CHAINS GUARDS THE HOLLOW'S VAULT. THE KING'S JAILER."], function () { battle([30], [13], 3) })
-        else if (s == 11) say(["0:A PALE LICH SITS ON THE FIRST SEAL. ITS BOOK WHISPERS MY MOTHER'S NAME.",
-            "5:SHE SEALED ME ONCE. MY SERVANT WILL NOT LET YOU UNDO IT."], function () { battle([52], [13], 3) })
-        else say(["0:THE CRYSTALS RISE: A COLOSSUS, THE SECOND SEAL GLOWING IN ITS CHEST."], function () { battle([53], [13], 3) })
-    }
-
-    // ================= overworld =================
-    function enterMap(m: number, x: number, y: number) {
-        // maps are run-length coded: (count, tile) pairs
-        cur = Buffer.create(MW * MH)
-        const r = MAPS[m]
-        let o = 0
-        for (let i = 0; i < r.length; i += 2) { cur.fill(r[i + 1], o, r[i]); o += r[i] }
-        map = m; px = x; py = y; fx = x; fy = y; mvT = 1; banner = 2.2; steps = 0
-    }
-    function walkable(x: number, y: number): boolean {
-        if (SOLID[tile(x, y)]) return false
-        return npcAt(x, y) < 0
-    }
-    function arrive() {
-        for (let i = 0; i < WARP.length; i += 6)
-            if (WARP[i] == map && WARP[i + 1] == px && WARP[i + 2] == py) {
-                if (WARP[i + 3] == 5 && !(has(F_SEAL1) && has(F_SEAL2))) {      // the King's gate stays shut
-                    px = fx = px - 1
-                    say([has(F_VESPER) ? "0:THE GATE WON'T MOVE. BOTH SEALS MUST BREAK FIRST." :
-                        "0:A SEALED GATE. SOMEONE HERE MUST KNOW MORE."], null)
-                    return
-                }
-                enterMap(WARP[i + 3], WARP[i + 4], WARP[i + 5]); return
-            }
-        steps++
-        if (WILD[tile(px, py)] && steps > 3 && Math.random() < 0.13) {
-            steps = 0
-            const w = map * 7
-            battle([WILDS[w + randint(0, 5)]], [WILDS[w + 6] + randint(0, 3)], 0)
-        }
-    }
-    // shrines heal, save, and mark where you wake
-    function shrine() {
-        healAll(); homeMap = map
-        music.baDing.play()
-        say(["0:THE SHRINE MENDS US ALL. I'LL WAKE HERE IF I FALL."], function () { OS.save(true) })
-    }
-    function interact() {
-        const dx = face == 2 ? -1 : (face == 3 ? 1 : 0)
-        const dy = face == 0 ? 1 : (face == 1 ? -1 : 0)
-        const n = npcAt(px + dx, py + dy)
-        if (n >= 0) { script(NPC[n * 5 + 4]); return }
-        if (tile(px + dx, py + dy) == T_SHRINE) shrine()
-    }
-    function updateWalk(dt: number) {
-        if (mvT < 1) {
-            mvT = Math.min(1, mvT + dt * 6)
-            if (mvT >= 1) { fx = px; fy = py; arrive() }
-            return
-        }
-        let dx = 0
-        let dy = 0
-        if (controller.left.isPressed()) { dx = -1; face = 2 }
-        else if (controller.right.isPressed()) { dx = 1; face = 3 }
-        else if (controller.up.isPressed()) { dy = -1; face = 1 }
-        else if (controller.down.isPressed()) { dy = 1; face = 0 }
-        if ((dx || dy) && walkable(px + dx, py + dy)) { fx = px; fy = py; px += dx; py += dy; mvT = 0 }
-    }
-
-    // ================= battle =================
-    let eTeam: number[] = []
-    let eLvs: number[] = []
-    let eI = 0
-    let eSp = 0
-    let eLv = 0
-    let eHp = 0
-    let eMax = 0
-    let eAtkM = 1
-    let eDefM = 1
-    let pAtkM = 1
-    let pDefM = 1
-    let ctx = 0                     // 0 wild, 1 Vesper, 2 the King, 3 a boss on the road
-    let result = 0                  // 1 won, 2 lost, 3 fled, 4 tamed
-    let phase = 0                   // 0 messages, 1 Wren's menu, 2 the beast's moves, 3 swap, 4 skill/magic/item list
-    let forced = false
-    let sel = 0
-    let top = 0                     // first row shown in a scrolling list
-    let cat = 0                     // list in phase 4: 1 skill, 2 magic, 3 item
-    let wCode = 0                   // Wren's action: cat * 8 + entry (0 = fight)
-    let eSh = 0                     // shadow layers: halve physical hits, block taming
-    let eCharge = false             // gathering darkness: a burst next turn
-    let eAct = 0                    // the foe's planned move: 0-2 a move slot, 3 gather darkness, 4 burst
-    let eOnW = false                // ... and whether it aims at Wren
-    let eSt = 0                     // status: 0 none, 1 burning, 2 bound
-    let eStT = 0
-    let pSt = 0
-    let pStT = 0
-    let guard = false
-    let rally = 0
-    let focus = 0
-    let rounds = 0
-    let pDown = false
-    let eGone = false
-    let ePure = false
-    let eImg: Image = null
-    let eGlow: Image = null
-    let pImg: Image = null
-    let bg: Image = null
-    // message queue: text, the health each bar shows meanwhile, and what to animate
-    const qT: string[] = []
-    const qN: number[] = []         // eHp, beast hp, wHp, action, element per message
-    let typeN = 0
-    let curMsg = ""
-    let dE = 0
-    let dP = 0
-    let dW = 0
-    let dEH = 0
-    let dPH = 0
-    // animation: who lunges (0 Wren, 1 beast, 2 foe), the effect and where
-    let lunA = -1
-    let lunT = 0
-    let fxK = -1
-    let fxT = 0
-    let fxX = 0                     // where an effect lands: -1 foe, -2 beast, -3 Wren, -4 the party
-    let EX = 122                    // where the foe and the lead beast stand (set each frame from their widths)
-    let BX = 76
-    let fxY = 0
-    let shakeE = 0
-    let shakeP = 0
-    let shakeW = 0
-    let pose = 0
-    let poseT = 0
-    let evoT = 0
-    let shown = 0                   // the species on screen (it changes only when the evolution is shown)
-
-    function push(s: string, a: number, el: number) { qT.push(s); qN.push(eHp); qN.push(pHp[0]); qN.push(wHp); qN.push(a); qN.push(el) }
-    function say1(s: string) { push(s, 0, 0) }
-    function eName(): string { return (ctx == 1 ? "FOE " : (ePure ? "" : "HOLLOWED ")) + SP_NAME[eSp] }
-    function lead(): string { return SP_NAME[pSp[0]] }
-
-    function setEnemy() {
-        eSp = eTeam[eI]; eLv = eLvs[eI]
-        eMax = maxHp(eSp, eLv) * (boss(eSp) ? 2 : 1); eHp = eMax; dEH = eMax
-        eAtkM = 1; eDefM = 1; eGone = false; ePure = false; eCharge = false; eSt = 0
-        eSh = boss(eSp) ? 2 : 1
-        eImg = spr(eSp).clone()
-        eImg.flipX()
-        eImg.replace(5, 2)                                // hollowed: the eyes burn red
-        eGlow = eImg.clone()
-        for (let c = 1; c < 16; c++) eGlow.replace(c, 10)
-    }
-    function setLead() { shown = pSp[0]; pImg = spr(shown); pAtkM = 1; pDefM = 1; dPH = pHp[0]; rally = 0; pSt = 0; pDown = pHp[0] <= 0 }
-
-    function battle(sps: number[], lvs: number[], c: number) {
-        eTeam = sps; eLvs = lvs; eI = 0; ctx = c; result = 0; rounds = 0; focus = 0; guard = false
-        // the first beast still standing leads
-        for (let i = 0; i < pSp.length; i++) if (pHp[i] > 0) { swapTo(i); break }
-        setEnemy(); setLead(); planFoe()
-        buildBg()
-        say1(c == 1 ? "VESPER SENDS OUT " + SP_NAME[eSp] + "!" : (c >= 2 ? "THE " + SP_NAME[eSp] + " ATTACKS!" : "A " + eName() + " LUNGES FROM THE DARK!"))
-        mode = 1; phase = 0; nextMsg()
-        music.zapped.play()
-    }
-    function swapTo(i: number) {
-        if (i == 0) return
-        const a = [pSp, pLv, pHp, pXp]
-        for (const arr of a) { const v = arr[i]; arr[i] = arr[0]; arr[0] = v }
-    }
-
-    function eff(mel: number, target: number): number {
-        const tel = SP[target * 8]
-        if (mel == 3 && tel == 3) return 1.5
-        if (mel > 2 || tel > 2) return 1
-        if ((mel + 2) % 3 == tel) return 1.5            // ember>wild, wild>mire, mire>ember
-        if ((tel + 2) % 3 == mel) return 0.67
-        return 1
-    }
-    // damage from Wren: halved by the foe's shadow unless it pierces
-    function hitFoe(base: number, pierce: boolean): number {
-        const d = Math.max(1, Math.floor(base * (has(F_SIGIL) ? 1.2 : 1) / (eSh > 0 && !pierce ? 2 : 1) * (0.85 + Math.random() * 0.3) / eDefM))
-        eHp = Math.max(0, eHp - d)
-        return d
-    }
-    // a beast's move. mine: our lead attacks the foe; otherwise the foe attacks our lead, or Wren (onW)
-    function attack(mine: boolean, mv: number, onW: boolean) {
-        const asp = mine ? pSp[0] : eSp
-        const alv = mine ? pLv[0] : eLv
-        const o = mv * 4
-        const el = MV[o]
-        const pw = MV[o + 1]
-        const fk = MV[o + 2]
-        let m = (mine ? lead() : eName()) + " USES " + MV_NAME[mv] + (onW ? " ON WREN!" : "!")
-        let anim = mine ? 1 : (onW ? 10 : 2)
-        if (Math.random() * 100 >= MV[o + 3]) { push(m + " IT MISSES!", anim, el); return }
-        if (pw) {
-            const e = onW ? 1 : eff(el, mine ? eSp : pSp[0])
-            const def = onW ? 5 + wLv() : stat(mine ? eSp : pSp[0], 2, mine ? eLv : pLv[0]) * (mine ? eDefM : pDefM)
-            const crit = Math.random() < 0.06
-            const d = Math.max(1, Math.floor(pw * stat(asp, 1, alv) * (mine ? pAtkM * (has(F_SIGIL) ? 1.2 : 1) * (rally > 0 ? 1.5 : 1) / (eSh > 0 ? 2 : 1) : eAtkM * (guard ? 0.5 : 1))
-                / def * (alv + 10) / 120 * e * (crit ? 1.5 : 1) * (0.85 + Math.random() * 0.15)))
-            if (mine) eHp = Math.max(0, eHp - d)
-            else if (onW) wHp = Math.max(0, wHp - d)
-            else pHp[0] = Math.max(0, pHp[0] - d)
-            if (crit) m += " A CRITICAL HIT!"
-            if (e != 1) m += e > 1 ? " IT'S DEVASTATING!" : " IT BARELY HURTS."
-            else if (mine && eSh > 0) m += " THE SHADOW DULLS IT."
-            if (fk == 1) {
-                const h = Math.max(1, d >> 1)
-                if (mine) pHp[0] = Math.min(maxHp(pSp[0], pLv[0]), pHp[0] + h); else eHp = Math.min(eMax, eHp + h)
-                m += " IT DRINKS " + h + " LIFE."
-            }
-        }
-        if (fk == 2) { if (mine) eAtkM = Math.max(0.5, eAtkM * 0.75); else pAtkM = Math.max(0.5, pAtkM * 0.75); m += " ITS FOE WEAKENS." }
-        else if (fk == 3) { if (mine) pDefM = Math.min(2, pDefM * 1.3); else eDefM = Math.min(2, eDefM * 1.3); m += " ITS HIDE HARDENS." }
-        else if (fk == 8) { if (mine) eDefM = Math.max(0.6, eDefM * 0.8); else pDefM = Math.max(0.6, pDefM * 0.8); m += " ITS FOE'S GUARD CRACKS." }
-        else if (fk == 9) { if (mine) pAtkM = Math.min(2, pAtkM * 1.3); else eAtkM = Math.min(2, eAtkM * 1.3); m += " ITS FURY RISES." }
-        else if (fk == 6) {
-            if (mine) pHp[0] = Math.min(maxHp(pSp[0], pLv[0]), pHp[0] + (maxHp(pSp[0], pLv[0]) * 3 >> 3))
-            else eHp = Math.min(eMax, eHp + (eMax >> 2))
-            m += " ITS WOUNDS CLOSE."
-            anim = 14
-        } else if ((fk == 4 || fk == 5) && Math.random() < 0.3 && !onW) {
-            if (mine && eSt == 0) { eSt = fk - 3; eStT = 3; m += fk == 4 ? " IT CATCHES FIRE!" : " IT IS BOUND!" }
-            else if (!mine && pSt == 0) { pSt = fk - 3; pStT = 3; m += fk == 4 ? " " + lead() + " CATCHES FIRE!" : " " + lead() + " IS BOUND!" }
-        }
-        push(m, anim, el)
-    }
-    function planFoe() {
-        eAct = eCharge ? 4 : (eSh > 0 && Math.random() < (boss(eSp) ? 0.28 : 0.16) ? 3 : randint(0, nMoves(eLv) - 1))
-        eOnW = Math.random() < 0.45
-    }
-    function enemyTurn() {
-        rounds++
-        if (eSt == 2 && Math.random() < 0.4) { push(SP_NAME[eSp] + " STRAINS AGAINST ITS BONDS.", 0, 0) }
-        else if (eAct == 4 && eCharge) {                   // the burst it gathered last turn
-            eCharge = false
-            const d = Math.max(2, Math.floor((8 + eLv * 2) * eAtkM * (boss(eSp) ? 1.5 : 1) * (guard ? 0.3 : 1)))
-            wHp = Math.max(0, wHp - d)
-            if (pHp[0] > 0) pHp[0] = Math.max(0, pHp[0] - d)
-            push("THE DARK BURSTS OUT OF " + SP_NAME[eSp] + "! " + (guard ? "THE GUARD HOLDS." : "IT HITS EVERYONE FOR " + d + "!"), 15, 3)
-        } else if (eAct == 3) {
-            eCharge = true
-            push(SP_NAME[eSp] + " GATHERS DARKNESS... GUARD OR SEAL!", 8, 3)
-        } else attack(false, SP[eSp * 8 + 5 + Math.min(eAct, nMoves(eLv) - 1)], pHp[0] <= 0 || eOnW)
-        // end of the round: burns, bonds, guard and rally wear off, bosses grow their shadow back
-        if (eSt == 1 && eHp > 0) { const b = Math.max(1, Math.idiv(eMax, 12)); eHp = Math.max(0, eHp - b); push(SP_NAME[eSp] + " BURNS FOR " + b + ".", 18, 0) }
-        if (pSt == 1 && pHp[0] > 0) { const b = Math.max(1, Math.idiv(maxHp(pSp[0], pLv[0]), 12)); pHp[0] = Math.max(0, pHp[0] - b); push(lead() + " BURNS FOR " + b + ".", 19, 0) }
-        if (eSt && --eStT <= 0) eSt = 0
-        if (pSt && --pStT <= 0) pSt = 0
-        if (boss(eSp) && eSh == 0 && rounds % 4 == 0) { eSh = 1; push("THE SHADOW CREEPS BACK OVER " + SP_NAME[eSp] + ".", 13, 3) }
-        guard = false
-        if (rally > 0) rally--
-        planFoe()
-    }
-    function grow(i: number, xp: number) {
-        pXp[i] += xp
-        while (pXp[i] >= need(pLv[i])) {
-            pXp[i] -= need(pLv[i])
-            const old = maxHp(pSp[i], pLv[i])
-            pLv[i]++
-            if (pHp[i] > 0) pHp[i] += maxHp(pSp[i], pLv[i]) - old
-            if (i == 0) {
-                say1(lead() + " GROWS TO LV " + pLv[0] + "!")
-                if (pLv[0] == 7) say1(lead() + " LEARNS " + MV_NAME[SP[pSp[0] * 8 + 7]] + "!")
-            }
-        }
-    }
-    function checkFaint(): boolean {
-        if (eHp <= 0) {
-            const gain = eLv * (ctx ? 12 : 8)
-            const g = ctx == 0 ? 4 + eLv * 2 : (boss(eSp) ? 120 + eLv * 5 : 40)
-            gold += g
-            push(eName() + " COLLAPSES. +" + gain + " XP, +" + g + " GOLD", 4, 0)
-            // the lead learns most; the rest of the party a third
-            for (let i = 0; i < pSp.length; i++) if (pHp[i] > 0) grow(i, i == 0 ? gain : Math.idiv(gain, 3))
-            if (pHp[0] > 0 && EVO[pSp[0] * 2] != 255 && pLv[0] >= EVO[pSp[0] * 2 + 1]) {
-                push("WHAT? " + lead() + " IS EVOLVING!", 16, 0)
-                push(evolve(0), 17, 0)
-            }
-            for (let i = 1; i < pSp.length; i++) { const e = evolve(i); if (e) say1(e) }
-            if (eI + 1 < eTeam.length) {
-                eI++
-                push("VESPER SENDS OUT " + SP_NAME[eTeam[eI]] + "!", 7, 0)
-            } else result = 1
-            return true
-        }
-        if (wHp <= 0) {
-            say1("WREN FALLS. THE LANTERN GUTTERS OUT...")
-            result = 2
-            return true
-        }
-        if (pHp[0] <= 0 && !pDown) {
-            pDown = true
-            push(lead() + " FALLS...", 5, 0)
-            for (let i = 1; i < pSp.length; i++) if (pHp[i] > 0) forced = true
-            if (!forced) say1("WREN FIGHTS ON ALONE!")
-            return true
-        }
-        return false
-    }
-
-    // Wren's options. COST: focus for GUARD CLEAVE RALLY, MP for LIGHT MEND SEAL
-    const COST = hex`010201040506`
-    const W_MENU = ["FIGHT", "SKILL", "MAGIC", "ITEM", "SWAP", "RUN"]
-    const W_HELP = ["+1F", "SKILL", "SPELL", "BAG", "SWAP", "FLEE"]
-    const W_LIST = ["GUARD", "CLEAVE", "RALLY", "LIGHT", "MEND", "SEAL"]
-    const W_INFO = ["HALVES DAMAGE TAKEN", "CUTS THROUGH SHADOW", "BEAST HITS X1.5",
-        "BREAKS ONE SHADOW", "HEALS WREN + BEAST", "STOPS A DARK BURST"]
-    function fainted(): number { for (let i = 0; i < pSp.length; i++) if (pHp[i] <= 0) return i; return -1 }
-    // why an action can't be done (null if it can)
-    function canDo(code: number): string {
-        const c = code >> 3, k = code & 7
-        if (c == 1) {
-            if (focus < COST[k]) return "NOT ENOUGH FOCUS. STRIKE WITH THE BLADE FIRST."
-            if (k == 2 && pHp[0] <= 0) return "NO BEAST TO RALLY."
-        } else if (c == 2) {
-            if (wMp < COST[3 + k]) return "NOT ENOUGH MP. DRINK AN ETHER."
-            if (k == 2 && !eCharge) return "NOTHING TO SEAL YET."
-        } else if (c == 3) {
-            if (bag[k] <= 0) return "NONE LEFT."
-            if (k == 2 || k == 3) {
-                if (ctx) return "IT CAN'T BE BOUND."
-                if (eSh > 0) return "THE SHADOW REPELS THE LANTERN. USE LIGHT FIRST."
-                if (pSp.length >= 6) return "YOU CAN ONLY BIND SIX BEASTS."
-            }
-            if (k == 4 && fainted() < 0) return "NO BEAST HAS FALLEN."
-            if (k == 5 && ctx) return "THERE IS NO RUNNING FROM THIS."
-        }
-        return null
-    }
-    function wrenAct(code: number) {
-        const c = code >> 3, k = code & 7
-        const lv = wLv()
-        if (c == 0) {
-            focus = Math.min(3, focus + 1)
-            push("WREN SLASHES FOR " + hitFoe(3 + lv, false) + "!" + (eSh > 0 ? " THE SHADOW DULLS IT." : ""), 11, 4)
-        } else if (c == 1) {
-            focus -= COST[k]
-            if (k == 0) { guard = true; push("WREN STANDS GUARD. THE PARTY BRACES.", 20, 4) }
-            else if (k == 1) push("CLEAVE! THE BLADE BITES THROUGH THE SHADOW FOR " + hitFoe(8 + lv * 2, true) + "!", 11, 4)
-            else { rally = 3; push("WREN RALLIES " + lead() + ". ITS BLOWS GROW FIERCE!", 14, 4) }
-        } else if (c == 2) {
-            wMp -= COST[3 + k]
-            if (k == 0) {
-                const d = hitFoe(3 + lv, true)
-                eSh = Math.max(0, eSh - 1)
-                push("LIGHT SEARS " + SP_NAME[eSp] + " FOR " + d + "!" + (eSh ? " THE SHADOW THINS." : " ITS SHADOW SHATTERS!"), 12, 5)
-            } else if (k == 1) {
-                wHp = Math.min(wMax(), wHp + 10 + lv * 2)
-                if (pHp[0] > 0) pHp[0] = Math.min(maxHp(pSp[0], pLv[0]), pHp[0] + 10 + lv * 2)
-                push("MEND. SOFT LIGHT CLOSES THE WOUNDS.", 14, 5)
-            } else {
-                eCharge = false; eAtkM = Math.max(0.5, eAtkM * 0.8); eAct = 0
-                push("SEAL! THE GATHERED DARK SNUFFS OUT.", 12, 5)
-            }
-        } else {
-            bag[k]--
-            if (k == 0) {
-                wHp = Math.min(wMax(), wHp + 30)
-                if (pHp[0] > 0) pHp[0] = Math.min(maxHp(pSp[0], pLv[0]), pHp[0] + 30)
-                push("A TONIC FOR WREN AND " + lead() + ". +30 HP.", 14, 0)
-            } else if (k == 1) {
-                wMp = Math.min(mMax(), wMp + 12)
-                push("THE ETHER BURNS COLD. +12 MP.", 14, 5)
-            } else if (k == 4) {
-                const f = fainted()
-                pHp[f] = maxHp(pSp[f], pLv[f]) >> 1
-                if (f == 0) { pDown = false; forced = false }
-                push(SP_NAME[pSp[f]] + " WAKES!", f == 0 ? 9 : 14, 0)
-            } else if (k == 5) {
-                push("SMOKE BILLOWS. YOU SLIP AWAY.", 0, 0)
-                result = 3
-            } else {
-                push("YOU RAISE THE " + IT_NAME[k] + "...", 8, 5)
-                // the weaker the beast, the better the odds; a bound beast struggles less
-                const f = eHp / eMax
-                const ch = (1 - f) * (1 - f) * 0.85 + 0.04 + (k == 3 ? 0.22 : 0) + (has(F_CHARM) ? 0.1 : 0) + (eSt == 2 ? 0.1 : 0)
-                    - (eLv > pLv[0] + 3 ? 0.15 : 0)
-                if (Math.random() < ch) {
-                    push("THE LIGHT TAKES HOLD!", 3, 5)
-                    say1(SP_NAME[eSp] + " IS BOUND TO YOU.")
-                    addBeast(eSp, eLv, Math.max(1, eHp))
-                    result = 4
-                } else say1(SP_NAME[eSp] + (f > 0.5 ? " TEARS FREE. WEAKEN IT MORE!" : " TEARS FREE OF THE LIGHT!"))
-            }
-        }
-    }
-    // a full round: Wren, the lead beast (mv < 0: none) and the foe; a quick move or a faster foe changes the order
-    function round(mv: number) {
-        const quick = mv >= 0 && MV[mv * 4 + 2] == 7
-        const foeFirst = !quick && mv >= 0 && stat(eSp, 4, eLv) > stat(pSp[0], 4, pLv[0]) + 2
-        if (quick && pHp[0] > 0) { attack(true, mv, false); if (checkFaint()) return; mv = -1 }
-        wrenAct(wCode)
-        if (result || checkFaint()) return
-        if (foeFirst) { enemyTurn(); if (checkFaint() || result) return }
-        if (mv >= 0 && pHp[0] > 0) {
-            if (pSt == 2 && Math.random() < 0.4) say1(lead() + " IS BOUND AND CAN'T MOVE!")
-            else attack(true, mv, false)
-            if (checkFaint()) return
-        }
-        if (!foeFirst) { enemyTurn(); checkFaint() }
-    }
-    // swap or run: the whole round
-    function turn(act: number, arg: number) {
-        if (act == 3) {
-            const out = lead()
-            swapTo(arg)
-            setLead()
-            dPH = 0
-            push((forced ? "" : out + ", COME BACK! ") + "GO, " + lead() + "!", 9, 0)
-            if (forced) { forced = false; return }
-        } else {
-            if (ctx) { say1("THERE IS NO RUNNING FROM THIS."); return }
-            if (Math.random() < 0.7) { say1("YOU SLIP INTO THE FOG."); result = 3; return }
-            say1("THE DARK WON'T LET YOU GO!")
-        }
-        enemyTurn()
-        checkFaint()
-    }
-
-    function endBattle() {
-        mode = 0
-        if (result == 2) {
-            // wake at the last shrine you prayed at, healed; the foe stays where it was
-            const lost = gold >> 2
-            gold -= lost
-            healAll()
-            enterMap(homeMap, SHR[homeMap * 2], SHR[homeMap * 2 + 1] + 1)
-            say(["0:...I WAKE BY THE SHRINE. THE LIGHT CARRIED US BACK." + (lost ? " " + lost + " GOLD IS GONE." : "")], null)
-            return
-        }
-        if (ctx == 1 && result == 1) {
-            flags |= F_VESPER
-            say(["2:HOW? THE DARK MADE THEM STRONGER... FINE. TAKE MY LANTERN. OR LET ME GO."],
-                function () { choose("VESPER'S FATE", ["SPARE HER", "TAKE HER LANTERN"], 3) })
-        } else if (ctx == 3 && result == 1) {
-            const sp = eTeam[0]
-            flags |= sp == 16 ? F_BOGM : (sp == 17 ? F_TYRANT : (sp == 29 ? F_GKING : (sp == 30 ? F_DLORD : (sp == 52 ? F_SEAL1 : F_SEAL2))))
-            if (sp > 50) {
-                say(["0:THE SEAL SHATTERS." + (has(F_SEAL1) && has(F_SEAL2) ? " BOTH ARE BROKEN. THE KING'S GATE IS OPEN!" : " ONE MORE HOLDS THE GATE."),
-                    "0:TONICS, ETHERS AND A REVIVE LIE IN THE DUST."], function () { bag[0] += 2; bag[1] += 2; bag[4]++ })
-                return
-            }
-            bag[0] += 2; bag[1] += 2
-            if (sp >= 29) bag[3] += 1
-            if (sp == 30) bag[4] += 2
-            say(["0:IT CRUMBLES. TONICS AND ETHERS" + (sp >= 29 ? ", AND A GREAT LANTERN," : "") + " LIE IN WHAT REMAINS."], null)
-        } else if (ctx == 2 && result == 1) {
-            say(["5:...THE LIGHT. IT BURNS. FINISH IT, LITTLE WARDEN.",
-                "0:I COULD BIND HIM. OR I COULD END HIM FOREVER."],
-                function () { choose("THE HOLLOW KING", ["TAME HIM", "DESTROY HIM"], 4) })
-        }
-    }
-
-    function pick(code: number) {
-        const no = canDo(code)
-        if (no) { say1(no); phase = 0; nextMsg(); return }
-        wCode = code
-        // the beast picks its move next, unless this action ends the fight or it can't fight
-        if (pHp[0] > 0 && code != 26 && code != 27 && code != 29) { phase = 2; sel = 0; top = 0 }
-        else { round(-1); phase = 0; nextMsg() }
-    }
-    function listLen(): number { return phase == 2 ? nMoves(pLv[0]) : (phase == 3 ? pSp.length : (cat == 3 ? 6 : 3)) }
-    function battleKey(k: number) {
-        // k: 0 A, 1 B, 2 up, 3 down, 4 left, 5 right
-        if (phase == 0) {
-            if (k != 0) return
-            if (typeN < 99) { typeN = 99; return }
-            nextMsg()
-            return
-        }
-        if (phase == 1) {
-            if (k == 2 || k == 3) sel = (sel & 1) + ((sel >> 1) + (k == 2 ? 2 : 1)) % 3 * 2
-            else if (k == 4 || k == 5) sel ^= 1
-            else if (k == 0) {
-                if (sel == 0) pick(0)
-                else if (sel < 4) { cat = sel; phase = 4; sel = 0; top = 0 }
-                else if (sel == 4) { phase = 3; sel = 0; top = 0 }
-                else { turn(4, 0); phase = 0; nextMsg() }
-            }
-            OS.blip(700, 15)
-            return
-        }
-        const n = listLen()
-        if (k == 2) sel = (sel + n - 1) % n
-        else if (k == 3) sel = (sel + 1) % n
-        else if (k == 1 && !forced) { sel = phase == 3 ? 4 : (phase == 4 ? cat : 0); phase = 1 }
-        else if (k == 0) {
-            if (phase == 4) { pick(cat * 8 + sel); OS.blip(700, 15); return }
-            if (phase == 3 && (sel == 0 || pHp[sel] <= 0)) { OS.blip(150, 40); return }
-            if (phase == 2) round(SP[pSp[0] * 8 + 5 + sel]); else turn(3, sel)
-            phase = 0
-            nextMsg()
-        }
-        if (sel < top) top = sel
-        if (sel > top + 2) top = sel - 2
-        OS.blip(700, 15)
-    }
-    function nextMsg() {
-        if (qT.length == 0) {
-            if (result) { endBattle(); return }
-            if (forced) { phase = 3; sel = 1; top = 0; return }
-            phase = 1; sel = 0
-            return
-        }
-        const a = qN[3]
-        const el = qN[4]
-        typeN = 0
-        // who lunges, and what shows where it lands
-        if (a == 1 || a == 11) { lunA = a == 1 ? 1 : 0; lunT = 0.35; fxK = el; fxT = 0.5; fxX = -1; shakeE = 0.4; pose = a == 11 ? 1 : 0; poseT = 0.4; OS.blip(180, 50) }
-        else if (a == 2 || a == 10) { lunA = 2; lunT = 0.35; fxK = el; fxT = 0.5; fxX = a == 2 ? -2 : -3; if (a == 2) shakeP = 0.4; else shakeW = 0.4; OS.blip(140, 50) }
-        else if (a == 12) { pose = 2; poseT = 0.6; fxK = 5; fxT = 0.6; fxX = -1; shakeE = 0.4; OS.blip(1200, 60) }
-        else if (a == 14) { fxK = 6; fxT = 0.7; fxX = -4; OS.blip(900, 40) }
-        else if (a == 15) { lunA = 2; lunT = 0.5; fxK = 3; fxT = 0.6; fxX = -4; shakeW = 0.6; shakeP = 0.6; music.thump.play() }
-        else if (a == 20) { fxK = 7; fxT = 0.8; fxX = -4 }
-        else if (a == 18) { fxK = 0; fxT = 0.4; fxX = -1 }
-        else if (a == 19) { fxK = 0; fxT = 0.4; fxX = -2 }
-        else if (a == 3) { eImg = spr(eSp).clone(); eImg.flipX(); ePure = true; music.powerUp.play() }
-        else if (a == 4) eGone = true
-        else if (a == 7) { setEnemy(); planFoe(); dEH = eMax }
-        else if (a == 8) { shakeE = 1.2; music.baDing.play() }
-        else if (a == 9) dPH = pHp[0]
-        else if (a == 16) { evoT = 2; music.magicWand.play() }
-        else if (a == 17) { setLead(); evoT = 0; music.powerUp.play() }
-        if (a == 12 && eSh == 0) ePure = true
-        if (a == 13) ePure = false
-        curMsg = qT[0]
-        dE = a == 7 ? eMax : qN[0]
-        dP = qN[1]
-        dW = qN[2]
-        qT.removeAt(0)
-        for (let i = 0; i < 5; i++) qN.removeAt(0)
-        phase = 0
-    }
-
-    // ---- battle backdrop, painted once per fight: sky, the place's skyline, open ground ----
-    function buildBg() {
-        bg = image.create(160, 80)
-        const sky = hex`0b0907030b0b0d07`[map]
-        bg.fill(15)
-        for (let y = 12; y < 40; y++) for (let x = (y & 1); x < 160; x += 2) if (y > 14 + (x * 13 & 7)) bg.setPixel(x, y, sky)
-        for (let i = 0; i < 22; i++) bg.setPixel(randint(0, 159), randint(0, 16), i % 5 ? 1 : 5)
-        bg.fillCircle(132, 12, 7, map == 5 ? 10 : 1); bg.fillCircle(128, 10, 6, 15)
-        // the place's skyline on the horizon: pines, crags, graves, crystals
-        for (let x = -6; x < 166; x += 14) {
-            const h = 8 + (x * 7 & 15)
-            if (map == 4 || map == 6) bg.fillRect(x + 4, 40 - (h >> 1), 6, 2 + (h >> 1), 12)
-            else bg.fillTriangle(x - (map == 3 ? 6 : 0), 40, x + 6, 40 - h * 2, x + (map == 3 ? 20 : 12), 40, hex`0f0f090f000a0d0a`[map])
-        }
-        // open ground that everyone stands on: bands widening toward you
-        bg.fillRect(0, 40, 160, 40, hex`0d09070d0d0b0d0b`[map])
-        for (let y = 42, g = 2; y < 80; y += g, g++) for (let x = (y & 1); x < 160; x += 2) bg.setPixel(x, y, 15)
-    }
-
-    // ================= drawing =================
-    function wrap(s: string, n: number): string[] {
-        const out: string[] = []
-        while (s.length > n) {
-            let c = n
-            while (c > 0 && s.charAt(c) != " ") c--
-            if (c == 0) c = n
-            out.push(s.substr(0, c))
-            s = s.substr(c + 1)
-        }
-        out.push(s)
-        return out
-    }
-    function bar(t: Image, x: number, y: number, w: number, v: number, m: number) {
-        OS.bar(t, x, y - 1, w, 5, v / m, v * 2 > m ? 8 : (v * 5 > m ? 5 : 2), 15, 13)
-    }
-    function panel(t: Image, x: number, y: number, w: number, h: number) { OS.panel(t, x, y, w, h, 15, 11, 13) }
-    // a name plate floating over a fighter: name, level, health (and a thin second bar)
-    // pips: shadow layers, shown as violet marks before the level
-    function plate(t: Image, cx: number, y: number, name: string, nc: number, lv: number, v: number, m: number, pips: number) {
-        const w = Math.max(50, (name.length + ("" + lv).length) * 6 + 12 + pips * 6)
-        const x = Math.max(1, Math.min(159 - w, cx - (w >> 1)))
-        panel(t, x, y, w, 17)
-        t.print(name, x + 3, y + 3, nc, image.font5)
-        if (lv > 0) t.print("" + lv, x + w - 3 - ("" + lv).length * 6, y + 3, 5, image.font5)
-        for (let i = 0; i < pips; i++) t.fillRect(x + w - 10 - ("" + lv).length * 6 - i * 6, y + 3, 4, 5, 10)
-        bar(t, x + 3, y + 11, w - 6, v, m)
-    }
-    // the effect where a blow lands: fire, water, claws, darkness, plain slash, light, healing, guard
-    function drawFx(t: Image) {
-        const p = 1 - fxT / 0.6
-        const x = fxX == -1 ? EX : (fxX == -2 ? BX : (fxX == -3 ? 30 : 52))
-        const y = fxX == -1 ? 44 : 64
-        if (fxK == 0) for (let i = 0; i < 6; i++) t.fillCircle(x + randint(-10, 10), y + 8 - Math.floor(p * 18) + randint(-4, 4), randint(1, 3), i & 1 ? 4 : 5)
-        else if (fxK == 1) { t.drawCircle(x, y, 4 + Math.floor(p * 14), 6); t.drawCircle(x, y, 2 + Math.floor(p * 8), 1) }
-        else if (fxK == 2) for (let i = 0; i < 3; i++) t.drawLine(x - 10 + i * 6, y - 10, x - 4 + i * 6, y + 10, i == 1 ? 1 : 8)
-        else if (fxK == 3) { t.fillCircle(x, y, 3 + Math.floor(p * 10), 11); t.drawCircle(x, y, 5 + Math.floor(p * 12), 10) }
-        else if (fxK == 4) { t.drawLine(x - 12, y - 12, x + 12, y + 12, 1); t.drawLine(x - 11, y - 12, x + 13, y + 12, 12) }
-        else if (fxK == 5) for (let i = 0; i < 8; i++) t.drawLine(x, y, x + Math.floor(Math.cos(i * 0.785) * (6 + p * 14)), y + Math.floor(Math.sin(i * 0.785) * (6 + p * 14)), i & 1 ? 5 : 1)
-        else if (fxK == 6) for (let i = 0; i < 8; i++) t.setPixel(x - 30 + i * 9, y - Math.floor(p * 30) - (i & 3) * 4, i & 1 ? 6 : 1)
-        else if (fxK == 7) t.drawRect(10, 36, 88, 44, 6)
-    }
-
-    function drawBattle(t: Image, dt: number) {
-        t.drawImage(bg, 0, 0)
-        // health drains toward the value the current message carries
-        dEH += (dE - dEH) * Math.min(1, dt * 6)
-        dPH += (dP - dPH) * Math.min(1, dt * 6)
-        if (shakeE > 0) shakeE -= dt
-        if (shakeP > 0) shakeP -= dt
-        if (shakeW > 0) shakeW -= dt
-        if (lunT > 0) lunT -= dt
-        if (fxT > 0) fxT -= dt
-        if (evoT > 0) evoT -= dt
-        if (poseT > 0) { poseT -= dt; if (poseT <= 0) pose = 0 }
-        // a lunge: out toward the target and back
-        const lo = lunT > 0 ? Math.floor(Math.sin((0.35 - lunT) / 0.35 * 3.14) * 14) : 0
-        // the foe, standing back on the field, its plate over its head
-        const es = scl(eSp)
-        const eh = Math.round(eImg.height * es)
-        // the beast stands right of Wren, the foe right of the beast, both kept on screen
-        const bw = Math.round(pImg.width * scl(shown)) >> 1
-        const ew = Math.round(eImg.width * es) >> 1
-        BX = Math.max(76, 42 + bw)
-        EX = Math.min(158 - ew, Math.max(122, BX + bw + ew + 4))
-        if (!eGone) {
-            const ex = EX + (shakeE > 0 ? randint(-2, 2) : 0) - (lunA == 2 ? lo : 0)
-            t.fillRect(EX - 16, 59, 32, 3, 15)
-            if (!ePure) {                                   // the Hollow's aura
-                const o = Math.floor(animT * 4) % 2 + 1
-                for (let k = -1; k < 2; k++) drawBeast(t, eGlow, ex + k * o, 60 - (k ? 0 : o), es)
-            }
-            if (!(shakeE > 0 && Math.floor(shakeE * 20) % 2 == 0 && shakeE < 0.5)) drawBeast(t, eImg, ex, 60, es)
-            if (eCharge) for (let i = 0; i < 8; i++) t.setPixel(ex + randint(-16, 16), 60 - randint(0, eh), 10)
-            const py0 = Math.max(1, 60 - eh - 20)
-            const sx = py0 > 1 ? EX : 70
-            plate(t, sx, py0, (ePure ? "" : "!") + SP_NAME[eSp], ePure ? 1 : 10, eLv, dEH, eMax, eSh)
-            if (eSt) t.print(eSt == 1 ? "BURN" : "BOUND", sx - 12, py0 + 18, eSt == 1 ? 4 : 8, image.font5)
-        }
-        // the party in front: Wren and the lead beast
-        t.fillRect(10, 77, 88, 3, 15)
-        if (dP > 0 || dPH > 1) {
-            const bx = BX + (shakeP > 0 ? randint(-2, 2) : 0) + (lunA == 1 ? lo : 0)
-            if (evoT > 0 && Math.floor(evoT * 8) % 2 == 0) {     // evolving: a white silhouette flickers
-                const wh = pImg.clone()
-                for (let c = 2; c < 16; c++) wh.replace(c, 1)
-                drawBeast(t, wh, bx, 78, scl(shown))
-            } else drawBeast(t, pImg, bx, 78, scl(shown))
-        }
-        const wi = WREN[pose]
-        drawBeast(t, wi, 16 + wi.width + (shakeW > 0 ? randint(-2, 2) : 0) + (lunA == 0 ? lo : 0), 78, 2)
-        if (fxT > 0) drawFx(t)
-        // the command panel: a status strip, then messages or menus
-        panel(t, 0, 80, 160, 40)
-        t.print("WREN", 4, 83, 6, image.font5)
-        bar(t, 30, 84, 40, dW, wMax())
-        t.fillRect(31, 88, Math.ceil(38 * wMp / mMax()), 1, 6)
-        for (let i = 0; i < focus; i++) t.fillRect(4 + i * 6, 89, 5, 2, 5)
-        if (pHp[0] > 0 || dPH > 1) {
-            t.print(SP_NAME[shown].substr(0, 9), 74, 83, pSt == 1 ? 4 : (pSt == 2 ? 8 : 1), image.font5)
-            bar(t, 130, 84, 27, dPH, maxHp(pSp[0], pLv[0]))
-            t.fillRect(131, 88, Math.floor(25 * pXp[0] / need(pLv[0])), 1, 12)
-        }
-        t.drawLine(2, 91, 157, 91, 13)
-        if (phase == 0) {
-            typeN += dt * 60
-            const rows = wrap(curMsg, 25)
-            let left = Math.floor(typeN)
-            for (let i = 0; i < rows.length && i < 3; i++) {
-                t.print(left >= rows[i].length ? rows[i] : rows[i].substr(0, Math.max(0, left)), 5, 94 + i * 8, 1, image.font5)
-                left -= rows[i].length
-            }
-            return
-        }
-        if (phase == 1) {
-            for (let i = 0; i < 6; i++) {
-                const x = 12 + (i & 1) * 44
-                const y = 94 + (i >> 1) * 8
-                t.print(W_MENU[i], x, y, i == sel ? 5 : (i == 5 && ctx ? 13 : 1), image.font5)
-                if (i == sel) t.print(">", x - 7, y, 5, image.font5)
-            }
-            t.drawLine(96, 93, 96, 117, 13)
-            const nm = eAct < 3 ? MV_NAME[SP[eSp * 8 + 5 + Math.min(eAct, nMoves(eLv) - 1)]] : (eAct == 3 ? "GATHER" : "DARK BURST")
-            t.print("NEXT>" + (eAct == 4 ? "ALL" : (eAct == 3 ? "" : (eOnW || pHp[0] <= 0 ? "WREN" : "BEAST"))), 100, 94, eAct > 2 ? 2 : 12, image.font5)
-            t.print(nm.substr(0, 10), 100, 102, eAct > 2 ? 10 : 1, image.font5)
-            t.print("MP" + wMp + " " + W_HELP[sel], 100, 110, 6, image.font5)
-            return
-        }
-        // lists: moves, the party, or a skill / magic / item list, three rows at a time
-        const n = listLen()
-        let info = ""
-        for (let r = 0; r < 3 && top + r < n; r++) {
-            const i = top + r
-            const y = 93 + r * 7
-            let s = "", right = "", c = 1
-            if (phase == 2) {
-                const mv = SP[pSp[0] * 8 + 5 + i]
-                s = MV_NAME[mv]
-                right = EL_NAME[MV[mv * 4]] + " " + (MV[mv * 4 + 1] > 0 ? MV[mv * 4 + 1] : "-")
-                const e = eff(MV[mv * 4], eSp)
-                if (e != 1) c = e > 1 ? 8 : 2
-                if (i == sel) info = c == 8 ? "STRONG HERE!" : (c == 2 ? "WEAK HERE" : "PICK " + lead() + "'S MOVE")
-            } else if (phase == 3) {
-                s = SP_NAME[pSp[i]] + " L" + pLv[i]
-                c = i == 0 ? 13 : (pHp[i] <= 0 ? 2 : 1)
-                right = pHp[i] + "/" + maxHp(pSp[i], pLv[i])
-                if (i == sel) info = i == 0 ? "ALREADY FIGHTING" : (pHp[i] <= 0 ? "FALLEN" : "SEND IN " + SP_NAME[pSp[i]])
-            } else {
-                const code = cat * 8 + i
-                s = cat == 3 ? IT_NAME[i] : W_LIST[(cat - 1) * 3 + i]
-                right = cat == 3 ? "X" + bag[i] : (cat == 1 ? COST[i] + "F" : COST[3 + i] + "MP")
-                c = canDo(code) ? 13 : 1
-                if (i == sel) info = cat == 3 ? IT_INFO[i] : W_INFO[(cat - 1) * 3 + i]
-            }
-            t.print((i == sel ? ">" : " ") + s, 4, y, i == sel ? 5 : c, image.font5)
-            t.print(right, 156 - right.length * 6, y, phase == 2 && c != 1 ? c : 12, image.font5)
-        }
-        if (n > 3 && top + 3 < n) t.print("V", 150, 114, 12, image.font5)
-        t.print(info, 4, 114, 6, image.font5)
-    }
-
-    function drawWorld(t: Image) {
-        const wx = (fx + (px - fx) * mvT) * 16
-        const wy = (fy + (py - fy) * mvT) * 16
-        const cx = Math.max(0, Math.min(MW * 16 - 160, Math.floor(wx) - 72))
-        const cy = Math.max(0, Math.min(MH * 16 - 120, Math.floor(wy) - 52))
-        const m = cur
-        const tx0 = cx >> 4
-        const ty0 = cy >> 4
-        for (let ty = ty0; ty <= ty0 + 8 && ty < MH; ty++)
-            for (let tx = tx0; tx <= tx0 + 10 && tx < MW; tx++)
-                t.drawImage(TILE[m[ty * MW + tx]], tx * 16 - cx, ty * 16 - cy)
-        for (let i = 0; i < N_NPC; i++) {
-            if (NPC[i * 5] != map || !npcVisible(i)) continue
-            const sx = NPC[i * 5 + 1] * 16 - cx
-            const sy = NPC[i * 5 + 2] * 16 - cy
-            const s = NPC[i * 5 + 3]
-            if (s >= 5) { const b = spr(BOSS_SP[s - 5]); const im = b.clone(); im.flipX(); drawBeast(t, im, sx + 8, sy + 16 + Math.floor(Math.sin(animT * 2) * 2), 1) }
-            else t.drawTransparentImage(NPCS[s], sx, sy)
-        }
-        // Wren, with the lantern's swing
-        const step = mvT < 1 && mvT > 0.5 ? 1 : 0
-        const im = face == 2 ? (step ? heroL5 : heroL4) : HERO[face == 0 ? 0 : (face == 1 ? 1 : 2 + step)]
-        t.drawTransparentImage(im, Math.floor(wx) - cx, Math.floor(wy) - cy - 2 - (face < 2 ? step : 0))
-        if (map > 0) t.drawTransparentImage(vig, 0, 0)
-        const g = goal()
-        if (g < 5) {
-            const o = (g * 8 + map) * 2
-            const dx = ROUTE[o] * 16 - wx
-            const dy = ROUTE[o + 1] * 16 - wy
-            const d = Math.sqrt(dx * dx + dy * dy)
-            if (d > 20 && Math.floor(animT * 3) % 3) {
-                const mx = Math.floor(wx) - cx + 8 + Math.floor(dx / d * 13)
-                const my = Math.floor(wy) - cy + 8 + Math.floor(dy / d * 13)
-                t.fillCircle(mx, my, 2, 5)
-                t.drawLine(mx, my, mx + Math.floor(dx / d * 5), my + Math.floor(dy / d * 5), 5)
-            }
-        }
-        if (banner > 0) {
-            const n = MNAME[map]
-            const q = GOAL_TXT[g]
-            const w = Math.max(n.length, q.length) * 6 + 12
-            panel(t, 80 - (w >> 1), 6, w, 21)
-            t.print(n, 80 - n.length * 3, 10, 5, image.font5)
-            t.print(q, 80 - q.length * 3, 18, 6, image.font5)
-        }
-    }
-
-    function drawParty(t: Image) {
-        t.fill(15)
-        panel(t, 0, 0, 160, 120)
-        t.print(GOAL_TXT[goal()], 5, 4, 6, image.font5)
-        for (let i = 0; i < pSp.length; i++) {
-            const y = 13 + i * 13
-            if (i == partySel) t.fillRect(2, y - 2, 78, 12, 11)
-            t.print(SP_NAME[pSp[i]].substr(0, 9), 5, y, pHp[i] > 0 ? 1 : 2, image.font5)
-            t.print("" + pLv[i], 76 - ("" + pLv[i]).length * 6, y, 5, image.font5)
-            bar(t, 5, y + 7, 70, pHp[i], maxHp(pSp[i], pLv[i]))
-        }
-        const s = pSp[partySel]
-        const lv = pLv[partySel]
-        drawBeast(t, spr(s), 120, 40, Math.min(scl(s), 30 / spr(s).height))
-        t.print(SP_NAME[s], 120 - SP_NAME[s].length * 3, 42, 1, image.font5)
-        t.print(EL_NAME[SP[s * 8]] + " XP " + pXp[partySel] + "/" + need(lv), 84, 51, 6, image.font5)
-        for (let k = 0; k < nMoves(lv); k++) t.print(MV_NAME[SP[s * 8 + 5 + k]], 84, 59 + k * 7, 1, image.font5)
-        if (EVO[s * 2] != 255) t.print("EVOLVES L" + EVO[s * 2 + 1], 84, 81, 12, image.font5)
-        t.drawLine(3, 92, 156, 92, 13)
-        t.print("WREN " + wHp + "/" + wMax() + " MP " + wMp + "  GOLD " + gold, 5, 95, 6, image.font5)
-        t.print("TONIC " + bag[0] + " ETHER " + bag[1] + " LANTERN " + bag[2], 5, 103, 5, image.font5)
-        t.print("GREAT " + bag[3] + " REVIVE " + bag[4] + " SMOKE " + bag[5], 5, 111, 5, image.font5)
-        t.print(countDex() + "/" + N_TAME, 155 - (countDex() + "/" + N_TAME).length * 6, 4, 12, image.font5)
-    }
-
-    function drawChoice(t: Image) {
-        drawWorld(t)
-        if (chId == 0) {                                  // the starters, side by side
-            panel(t, 4, 16, 152, 92)
-            t.print(chQ, 80 - chQ.length * 3, 21, 5, image.font5)
-            for (let i = 0; i < 3; i++) {
-                const sp = STARTERS[i]
-                const x = 30 + i * 50
-                if (i == chSel) t.fillRect(x - 23, 30, 46, 72, 11)
-                drawBeast(t, spr(sp), x, 70, 1 + (i == chSel ? 0.25 * (Math.floor(animT * 3) % 2) : 0))
-                t.print(EL_NAME[SP[sp * 8]], x - EL_NAME[SP[sp * 8]].length * 3, 76, hex`040608`[i], image.font5)
-            }
-            const nm = SP_NAME[STARTERS[chSel]]
-            t.print(nm, 80 - nm.length * 4, 86, 5, image.font8)
-            const d = ["A PHOENIX CHICK", "A YOUNG DRAGON", "A SILVER WOLF PUP"][chSel]
-            t.print(d, 80 - d.length * 3, 98, 12, image.font5)
-            return
-        }
-        panel(t, 10, 50, 140, 20 + chO.length * 10)
-        t.print(chQ, 80 - chQ.length * 3, 55, 5, image.font5)
-        for (let i = 0; i < chO.length; i++) {
-            const y = 66 + i * 10
-            if (i == chSel) t.fillRect(14, y - 2, 132, 9, 11)
-            t.print(chO[i], 22, y, i == chSel ? 5 : 1, image.font5)
-        }
-    }
-
-    function drawShop(t: Image) {
-        drawWorld(t)
-        panel(t, 6, 10, 148, 100)
-        t.print(shopName, 10, 14, 5, image.font5)
-        t.print(gold + "G", 150 - (gold + "G").length * 6, 14, 5, image.font5)
-        for (let i = 0; i < shop.length; i++) {
-            const k = shop[i]
-            const y = 26 + i * 10
-            if (i == shopSel) t.fillRect(8, y - 2, 144, 9, 11)
-            t.print(IT_NAME[k], 12, y, i == shopSel ? 5 : 1, image.font5)
-            t.print("X" + bag[k], 100, y, 12, image.font5)
-            t.print(PRICE[k] + "G", 150 - (PRICE[k] + "G").length * 6, y, gold >= PRICE[k] ? 8 : 2, image.font5)
-        }
-        t.print(IT_INFO[shop[shopSel]], 10, 92, 6, image.font5)
-        t.print("A BUY   B LEAVE", 10, 101, 12, image.font5)
-    }
-
-    // ================= loop =================
-    function update() {
-        const now = control.millis()
-        const dt = Math.min(0.05, (now - last) / 1000)
-        last = now
-        animT += dt
-        if (banner > 0) banner -= dt
-        if (OS.talking() || OS.storyPending()) return
-        if (mode == 0) updateWalk(dt)
-    }
-
-    function render(t: Image) {
-        if (mode == 1) drawBattle(t, 1 / 30)
-        else if (mode == 2) drawParty(t)
-        else if (mode == 3) drawChoice(t)
-        else if (mode == 6) drawShop(t)
-        else drawWorld(t)
-    }
-
-    function onKey(k: number) {
-        if (OS.talking() || OS.storyPending()) return
-        if (mode == 1) { battleKey(k); return }
-        if (mode == 0) {
-            if (mvT < 1) return
-            if (k == 0) interact()
-            else if (k == 1 && pSp.length > 0) { mode = 2; partySel = 0 }
-            return
-        }
-        if (mode == 2) {
-            if (k == 2) partySel = (partySel + pSp.length - 1) % pSp.length
-            else if (k == 3) partySel = (partySel + 1) % pSp.length
-            else if (k == 0 && partySel > 0) { swapTo(partySel); partySel = 0; OS.blip(900, 30) }
-            else if (k == 1) mode = 0
-            return
-        }
-        if (mode == 3) {
-            if (k == 2 || k == 4) chSel = (chSel + chO.length - 1) % chO.length
-            else if (k == 3 || k == 5) chSel = (chSel + 1) % chO.length
-            else if (k == 0) { music.baDing.play(); chosen(chId, chSel) }
-            return
-        }
-        if (mode == 6) {
-            if (k == 2) shopSel = (shopSel + shop.length - 1) % shop.length
-            else if (k == 3) shopSel = (shopSel + 1) % shop.length
-            else if (k == 0) {
-                const it = shop[shopSel]
-                if (gold >= PRICE[it] && bag[it] < 99) { gold -= PRICE[it]; bag[it]++; OS.blip(1300, 40) }
-                else OS.blip(150, 60)
-            } else if (k == 1) mode = 0
-        }
-    }
-
-    function buildVignette() {
-        vig = image.create(160, 120)
-        for (let y = 0; y < 120; y++)
-            for (let x = 0; x < 160; x++) {
-                // ordered dither: the further out, the more black
-                if ((x - 80) * (x - 80) * 3 + (y - 60) * (y - 60) * 5 > 10600 + ((x & 1) * 2 + (y & 1) * 3 + ((x >> 1) & 1)) * 1600) vig.setPixel(x, y, 15)
-            }
-    }
-
-    // saves: [version, map, x, y, flags, gold, dexA, dexB, homeMap, wHp, wMp, bag x6, n, (species, lv, hp, xp) x n]
-    function load(st: number[]) {
-        let o = 0
-        if (st[0] == SAVE_VER) {
-            map = st[1]; px = st[2]; py = st[3]; flags = st[4]; gold = st[5]; dexA = st[6]; dexB = st[7]; homeMap = st[8]
-            wHp = st[9]; wMp = st[10]
-            for (let i = 0; i < 6; i++) bag[i] = st[11 + i]
-            o = 17
-        } else {                                          // an older save: [map, x, y, flags, lanterns, tonics, dex, homeMap, ...]
-            map = st[0]; px = st[1]; py = st[2]; flags = st[3]; bag[2] = st[4]; bag[0] = st[5]; dexA = st[6]; homeMap = st[7]
-            gold = 50
-            o = 8
-        }
-        for (let i = 0; i < st[o]; i++) addBeast(st[o + 1 + i * 4], st[o + 2 + i * 4], st[o + 3 + i * 4])
-        for (let i = 0; i < st[o]; i++) pXp[i] = st[o + 4 + i * 4]
-        if (st[0] != SAVE_VER) healAll()
-        enterMap(map, px, py)
-    }
-
-    export function start() {
-        OS.palette(PAL)
-        scene.setBackgroundColor(15)
-        BASE = MON.concat([KING]).concat(BUNDLE).concat(REFS).concat(UNDEAD)
-        heroL4 = HERO[2].clone(); heroL4.flipX()
-        heroL5 = HERO[3].clone(); heroL5.flipX()
-        buildVignette()
-        const st = OS.loadState()
-        if (st && st.length >= 9) load(st)
-        else {
-            enterMap(0, 5, 5)
-            say(["1:WREN, WAKE UP. THE CHAPEL BELL RANG THREE TIMES IN THE NIGHT.",
-                "1:THE HOLLOW KING HAS WOKEN. HIS SHADOW TURNS THE VALE'S BEASTS INTO HOLLOWED MONSTERS.",
-                "0:THE OLD STORIES ARE TRUE, THEN.",
-                "1:YOUR MOTHER WAS A WARDEN. HER SOUL LANTERN BURNS THE DARK OUT OF A BEAST AND BINDS IT TO YOU.",
-                "1:I KEPT THREE YOUNG ONES SAFE IN MY CELLAR: A PHOENIX, A DRAGON AND A WOLF. CHOOSE ONE."],
-                function () { choose("CHOOSE YOUR BEAST", ["EMBERLING", "TIDELING", "SILVERPUP"], 0) })
-        }
-        OS.onSave(function () {
-            if (mode != 0 || !has(F_START)) return null
-            OS.saveLabel = MNAME[map]
-            const a = [SAVE_VER, map, px, py, flags, gold, dexA, dexB, homeMap, wHp, wMp].concat(bag)
-            a.push(pSp.length)
-            for (let i = 0; i < pSp.length; i++) { a.push(pSp[i]); a.push(pLv[i]); a.push(pHp[i]); a.push(pXp[i]) }
-            return a
-        })
-        last = control.millis()
-        controller.A.onEvent(ControllerButtonEvent.Pressed, function () { onKey(0) })
-        controller.B.onEvent(ControllerButtonEvent.Pressed, function () { onKey(1) })
-        controller.up.onEvent(ControllerButtonEvent.Pressed, function () { onKey(2) })
-        controller.down.onEvent(ControllerButtonEvent.Pressed, function () { onKey(3) })
-        controller.left.onEvent(ControllerButtonEvent.Pressed, function () { onKey(4) })
-        controller.right.onEvent(ControllerButtonEvent.Pressed, function () { onKey(5) })
-        game.onUpdate(update)
-        scene.createRenderable(0, function (t: Image, c: scene.Camera) { render(t) })
-    }
-
-    export function icon(): Image { return ICON }
-
-    OS.register(12, "GLOOMBOUND", "Dark monster-taming RPG", "RPG", start, icon,
-        "D-PAD=WALK;A=TALK + SHOP;B=BEASTS + BAG;FIGHT=SLASH +1 FOCUS;SKILL=SPEND FOCUS;MAGIC=SPEND MP;LIGHT=BREAKS SHADOW;SHADOW=HALF DAMAGE;DARKNESS=GUARD OR SEAL;TAME=WEAK + LANTERN;WREN FALLS=YOU LOSE;EVOLVE=BY LEVEL;EMBER>WILD>MIRE;DUSK=HURTS DUSK;SHRINE=HEAL + SAVE;CHOICES=4 ENDINGS")
 }
 
 // ============================================================
@@ -5073,6 +1985,1149 @@ c c c c d d d d c c c c c c c c c c c c c c c c
     OS.register(8, "IRON STORM", "Run-and-gun commando", "SHOOTER", start, icon,
         "LEFT/RT=RUN;B=JUMP;DOWN+B=DROP THROUGH;A=SHOOT (HOLD);UP=AIM UP;UP+SIDE=AIM DIAGONAL;DOWN=GO PRONE;AIR+DOWN=SHOOT DOWN;PODS=WEAPON DROPS;M=MACHINE GUN;S=SPREAD SHOT;L=PIERCING LASER;SAME GUN=POWERS UP;GOAL=BLAST THE CORE")
 }
+// ============================================================
+//  GAME 12: DASH RUSH - high-speed momentum runner, 4 zones
+//   Left/Right run (build speed, use the hills), A jump (hold = higher)
+//   Down while running = roll, Down while still = crouch:
+//   tap A to rev a SPIN DASH, let go of Down to launch.
+//   Jump or roll into robots to smash them; chain smashes in the air
+//   for bigger points. Item boxes show their prize: 10 SPARKS, SHIELD,
+//   F speed shoes, I invincibility, 1-UP. Getting hit scatters your
+//   sparks; no sparks = a life. The screen only scrolls forward.
+//   Zones change every stage: GREEN HILLS, SUNSET CANYON (rolling
+//   spike balls), NEON TECH (zappers, moving platforms), ICE CAP
+//   (slippery). Every 3rd stage ends with a boss that attacks in
+//   telegraphed patterns (bomb runs, dive slams with shockwaves) and
+//   rests after each one: bounce on it 5 times. Faster at 2 hits left.
+//
+//  Tech: the ground is a height-map (one byte per 2 px column) so
+//  slopes, angles and landing are a single lookup; momentum physics
+//  uses ground speed along the slope; terrain renders as 16 px blocks
+//  per 2 px column and the parallax layers are pre-rendered strips.
+// ============================================================
+namespace Dash {
+    // zone palettes: 1 white | 2 red | 3 gold | 4 orange | 5 sky light | 6 sky deep | 7 ground top
+    // 8 ground dark / far | 9 terrain A | 10 terrain B | 11 lime | 12 purple | 13 cream | 14 metal | 15 black
+    const PALS = [
+        hex`000000ffffffe83030ffd020ff802050c8f82878e058d0482c9030c878388a4a20a0f0709060d8e8e0a0707888101018`,
+        hex`000000ffffffe83030ffd020ff8020ffb070c04830e09040904020d07040a04828a0f0709060d8e8e0a0707888101018`,
+        hex`000000ffffffff3060ffd020ff802030286810103040e0ff283058586078384058a0f070c060e8e8e0a0909aa8080810`,
+        hex`000000ffffffe83030ffd020ff8020c0e8ff70a8e0f0f8ff90b8d8a0d0f07090c8a0f0709060d8e8e0a0707888101018`
+    ]
+    const ZNAME = ["GREEN HILLS", "SUNSET CANYON", "NEON TECH", "ICE CAP"]
+    const PIT = 255
+    const ACC = 320
+    const MAX = 430
+    const SLOPE = 430
+    const GRAV = 820
+    const JUMP = 320
+    const AIR_ACC = 230
+    // thing kinds
+    const K_SPARK = 0
+    const K_SPRING = 1
+    const K_PAD = 2
+    const K_SPIKES = 3
+    const K_CRAWL = 4
+    const K_FLY = 5
+    const K_LOST = 6
+    const K_CHECK = 7
+    const K_GOAL = 8
+    const K_ROLLER = 9
+    const K_ZAP = 10
+    const K_BOX = 11
+    const K_BOSS = 12
+    const K_BOMB = 13
+    const K_WAVE = 14             // boss shockwave running along the ground
+    const ITEM = "+SFI1"          // box contents: 10 sparks, shield, fast shoes, invincible, 1-up
+    const PSEQ = [1, 2, 2, 1, 2, 1]  // boss attack order: bomb run, dive slam (a combo of 6)
+
+    class Thing {
+        kind: number
+        x: number; y: number; vx: number; vy: number; t: number; alive: boolean; a: number
+        constructor(kind: number, x: number, y: number) {
+            this.kind = kind; this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.t = 0; this.alive = true; this.a = 0
+        }
+    }
+
+    let LW = 0
+    let H: Buffer = null                // surface y per 2 px column (PIT = no ground)
+    let plats: number[] = []            // packed platforms: x, y, w, swing
+    let things: Thing[] = []
+    let far: Image = null
+    let near: Image = null
+    let clock: OS.Clock = null
+    let pR: Image[] = []                // idle, run1, run2, run3, fast (facing right)
+    let pL: Image[] = []
+    let ballImg: Image[] = []
+
+    // player
+    let x = 40
+    let y = 0
+    let gs = 0
+    let vx = 0
+    let vy = 0
+    let onGround = false
+    let onPlat = -1
+    let platDX = 0
+    let ang = 0
+    let face = 1
+    let rolling = false
+    let crouch = false
+    let charge = 0
+    let jumpHeld = false
+    let inv = 0
+    let shield = false
+    let shoesT = 0
+    let starT = 0
+    let shake = 0
+    // boss brain
+    let bSt = 0                   // 0 hover, 1 bomb run, 2 dive slam, 4 rest (open), 5 exploding
+    let bT = 0
+    let bN = 0
+    let bHit = 0
+    let bTX = 0
+    let bGY = 0
+    let chain = 0
+    let dead = false
+    let deadT = 0
+    let runT = 0
+    let spinA = 0
+    // game
+    let camX = 0
+    let camY = 60
+    let stage = 1
+    let zone = 0
+    let lives = 3
+    let sparks = 0
+    let score = 0
+    let time = 0
+    let checkX = 40
+    let goalX = 0
+    let clearT = 0
+    let over = false
+    let best = 0
+    let isNew = false
+    let seed = 1
+    let bossOn = false
+    let boss: Thing = null
+    let arenaL = 0
+    let popT = 0
+    let popS = ""
+    let popX = 0
+    let popY = 0
+
+    function rnd(): number {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff
+        return (seed >> 8) / 8388608
+    }
+    function rint(a: number, b: number): number { return a + Math.floor(rnd() * (b - a + 1)) }
+
+    // ---------- terrain ----------
+    function surf(px: number): number {
+        const i = Math.floor(px / 2)
+        if (i < 0) return H[0]
+        if (i >= H.length) return H[H.length - 1]
+        return H[i]
+    }
+    function angleAt(px: number): number {
+        const a = surf(px - 4)
+        const b = surf(px + 4)
+        if (a == PIT || b == PIT) return 0
+        return Math.atan2(b - a, 8)
+    }
+    function platX(p: number): number {
+        return plats[p] + plats[p + 3] * Math.sin(time * 1.4 + p)
+    }
+
+    // item boxes decide their prize when placed, so you can see it
+    function box(bx: number, by: number) {
+        const b = new Thing(K_BOX, bx, by)
+        const r = rnd()
+        b.a = r < 0.35 ? 0 : (r < 0.58 ? 1 : (r < 0.76 ? 2 : (r < 0.92 ? 3 : 4)))
+        things.push(b)
+    }
+
+    let gI = 0
+    function put(v: number) {
+        if (gI < H.length) { H[gI] = v; gI++ }
+    }
+
+    function generate() {
+        zone = (stage - 1) % 4
+        bossOn = stage % 3 == 0
+        seed = stage * 4243 + 9
+        LW = Math.min(3600 + stage * 500, 6400)
+        H = Buffer.create(LW >> 1)
+        things = []
+        plats = []
+        gI = 0
+        let h = 150
+        const n = H.length
+        const tail = bossOn ? 260 : 120
+        while (gI < n - tail) {
+            const r = rnd()
+            const len = rint(30, 90)
+            const sx = gI * 2
+            if (gI < 60 || r < 0.2) {                                    // flat with a spark row
+                for (let k = 0; k < (gI < 60 ? 80 : len); k++) put(h)
+                if (gI > 80) for (let k = 0; k < 5; k++) things.push(new Thing(K_SPARK, sx + 30 + k * 14, h - 12))
+                if (gI > 120) {
+                    const q = rnd()
+                    if (q < 0.42 + stage * 0.03) things.push(new Thing(zone == 1 && rnd() < 0.5 ? K_ROLLER : K_CRAWL, sx + len, h))
+                    else if (q < 0.62) things.push(new Thing(zone == 2 ? K_ZAP : K_SPIKES, sx + len, h))
+                    else if (q < 0.74) box(sx + len - 20, h)
+                }
+            } else if (r < 0.42) {                                       // hill or valley
+                const amp = rint(14, 36) * (rnd() < 0.5 ? -1 : 1)
+                for (let k = 0; k < len * 2; k++) put(Math.max(70, Math.min(225, Math.round(h - amp * Math.sin(Math.PI * k / (len * 2))))))
+                if (amp > 0) for (let k = 0; k < 4; k++) things.push(new Thing(K_SPARK, sx + len * 2 - 20 + k * 12, h - amp - 30 - k * 2))
+                if (amp > 0 && rnd() < 0.5) { const f = new Thing(K_FLY, sx + len, h - amp - 34); f.a = f.y; things.push(f) }
+                if (zone == 1 && amp < 0) things.push(new Thing(K_ROLLER, sx + 10, h))
+            } else if (r < 0.58) {                                       // slope to a new level
+                const nh = Math.max(80, Math.min(220, h + rint(-50, 50)))
+                for (let k = 0; k < len; k++) put(Math.round(h + (nh - h) * k / len))
+                if (rnd() < 0.45) things.push(new Thing(K_CRAWL, sx + len, nh))
+                h = nh
+            } else if (r < 0.74) {                                       // launch ramp over a pit
+                const rise = rint(14, 26)
+                for (let k = 0; k < 30; k++) put(Math.round(h - rise * k / 30))
+                const gap = rint(22, 34) + Math.min(16, stage * 3)
+                const lx = gI * 2
+                for (let k = 0; k < gap; k++) put(PIT)
+                for (let k = 0; k < 7; k++) things.push(new Thing(K_SPARK, lx + 10 + k * gap * 2 / 7, h - rise - 26 - Math.round(20 * Math.sin(Math.PI * k / 6))))
+                if (zone == 2 && gap > 24) { plats.push(lx + gap - 20); plats.push(h - rise - 6); plats.push(40); plats.push(gap - 8) }
+                h = Math.min(220, h + rint(0, 20))
+                for (let k = 0; k < 20; k++) put(h)
+            } else if (r < 0.86) {                                       // spring up to a platform
+                for (let k = 0; k < len; k++) put(h)
+                things.push(new Thing(K_SPRING, sx + 20, h))
+                const py = h - 70
+                if (py > 30) {
+                    plats.push(sx + 40); plats.push(py); plats.push(70); plats.push(zone == 2 ? 30 : 0)
+                    for (let k = 0; k < 4; k++) things.push(new Thing(K_SPARK, sx + 50 + k * 14, py - 10))
+                    if (rnd() < 0.5) box(sx + 100, py)
+                    else { const f = new Thing(K_FLY, sx + 70, py - 26); f.a = py - 26; things.push(f) }
+                }
+            } else {                                                     // dash pad down a slope
+                for (let k = 0; k < 20; k++) put(h)
+                things.push(new Thing(K_PAD, sx + 16, h))
+                const nh = Math.min(220, h + rint(20, 50))
+                for (let k = 0; k < len; k++) put(Math.round(h + (nh - h) * k / len))
+                h = nh
+                if (rnd() < 0.5) { const f = new Thing(K_FLY, sx + len, h - 40); f.a = h - 40; things.push(f) }
+            }
+        }
+        while (gI < n) put(h)
+        let cx = LW >> 1
+        while (surf(cx) == PIT || surf(cx - 6) == PIT || surf(cx + 6) == PIT) cx += 8
+        things.push(new Thing(K_CHECK, cx, surf(cx)))
+        goalX = LW - 140
+        things.push(new Thing(K_GOAL, goalX, h))
+        boss = null
+        if (bossOn) {
+            arenaL = goalX - 170
+            boss = new Thing(K_BOSS, arenaL + 110, h - 56)
+            boss.a = 5
+            bGY = h
+            bSt = 0; bT = 0; bN = 0; bHit = 0
+            things.push(boss)
+        }
+    }
+
+    // ---------- art ----------
+    // player frames: idle, run1, run2, run3, fast (facing right)
+    const PRF: Image[] = [
+    img`
+        . . . . . . b b b b . . . . . .
+        . . . . . b b b b b b b . . . .
+        . . . 8 b b b b b b b b b . . .
+        . . 8 8 b b b b e e e b b . . .
+        . . . . b b b b e 1 e b b . . .
+        . . . . b b b b b b b b b b . .
+        . . . . . b b b b b d d . . . .
+        . . . . 2 2 2 2 2 2 2 . . . . .
+        . . 2 . b b b d d d b b . . . .
+        . 2 . . b b b d d d b . b . . .
+        . . . . b . b b b b b . . . . .
+        . . . . . . b . . b . . . . . .
+        . . . . . b b . . b b . . . . .
+        . . . . . b b . . b b . . . . .
+        . . . . 2 2 2 . . 2 2 2 . . . .
+        . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . b b b b . . . . . .
+        . . . . . b b b b b b b . . . .
+        . . . 8 b b b b b b b b b . . .
+        . . 8 8 b b b b e e e b b . . .
+        . . . . b b b b e 1 e b b . . .
+        . . . . b b b b b b b b b b . .
+        . . . . . b b b b b d d . . . .
+        . . . . 2 2 2 2 2 2 2 . . . . .
+        . . 2 . b b b d d d b b . . . .
+        . 2 . . b b b d d d b . b . . .
+        . . . . b . b b b b b . . . . .
+        . . . . . . b b . b b . . . . .
+        . . . . . b b . . . b b . . . .
+        . . . . b b . . . . . b 2 . . .
+        . . . 2 2 2 . . . . . 2 2 . . .
+        . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . b b b b . . . . . .
+        . . . . . b b b b b b b . . . .
+        . . . 8 b b b b b b b b b . . .
+        . . 8 8 b b b b e e e b b . . .
+        . . . . b b b b e 1 e b b . . .
+        . . . . b b b b b b b b b b . .
+        . . . . . b b b b b d d . . . .
+        . . . . 2 2 2 2 2 2 2 . . . . .
+        . . 2 . b b b d d d b b . . . .
+        . 2 . . b b b d d d b . b . . .
+        . . . . b . b b b b b . . . . .
+        . . . . . . b b b b . . . . . .
+        . . . . . . . b b . . . . . . .
+        . . . . . . b b b . . . . . . .
+        . . . . . . 2 2 2 . . . . . . .
+        . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . b b b b . . . . . .
+        . . . . . b b b b b b b . . . .
+        . . . 8 b b b b b b b b b . . .
+        . . 8 8 b b b b e e e b b . . .
+        . . . . b b b b e 1 e b b . . .
+        . . . . b b b b b b b b b b . .
+        . . . . . b b b b b d d . . . .
+        . . . . 2 2 2 2 2 2 2 . . . . .
+        . . 2 . b b b d d d b b . . . .
+        . 2 . . b b b d d d b . b . . .
+        . . . . b . b b b b b . . . . .
+        . . . . . . b b . b b . . . . .
+        . . . . . . b b . . b b . . . .
+        . . . . . 2 b b . . . b b . . .
+        . . . . . 2 2 . . . 2 2 2 . . .
+        . . . . . . . . . . . . . . . .
+    `,
+    img`
+        . . . . . . b b b b . . . . . .
+        . . . . . b b b b b b b . . . .
+        . . . 8 b b b b b b b b b . . .
+        . . 8 8 b b b b e e e b b . . .
+        . . . . b b b b e 1 e b b . . .
+        . . . . b b b b b b b b b b . .
+        . . . . . b b b b b d d . . . .
+        . . . . 2 2 2 2 2 2 2 . . . . .
+        . . 2 . b b b d d d b b . . . .
+        . 2 . . b b b d d d b . b . . .
+        . . . . b . b b b b b . . . . .
+        . . . . . b b b b b b . . . . .
+        . . . . b . . . . . . b . . . .
+        . . . . 2 . . . . . . 2 . . . .
+        . . . . . 2 2 2 2 2 2 . . . . .
+        . . . . . . . . . . . . . . . .
+    `
+    ]
+    const BALL0 = img`
+        . . . . . b b b b . . . . .
+        . . . b b b b b b b b . . .
+        . . b b b 8 b b b b b b . .
+        . b b b b b b b 8 b b b b .
+        . b b 8 b b b b b b b b b .
+        b b b b b b e e b b b 8 b b
+        b b b b b e 1 1 e b b b b b
+        b b 8 b b e e e b b b b b b
+        b b b b b b b b b b 8 b b b
+        . b b b b b 8 b b b b b b .
+        . b b b b b b b b b b b b .
+        . . b b b b 2 2 2 b b b . .
+        . . . b b b b b b b b . . .
+        . . . . . b b b b . . . . .
+    `
+    const CRAWL = img`
+        . . . . c c c c c c . . . .
+        . . c c c c 1 c c c c c . .
+        . c c 1 c c c c c 1 c c c .
+        c c c c c c c c 2 2 c c 1 c
+        c c c c c c c c c c c c c c
+        . e e e e e e e e e e e e .
+        . . e e . . e e . . e e . .
+        . . f f . . f f . . f f . .
+    `
+    const BOXI = img`
+        e e e e e e e e e e e e
+        e 1 f f f f f f f f 1 e
+        e f f f f f f f f f f e
+        e f f f f f f f f f f e
+        e f f f f f f f f f f e
+        e f f f f f f f f f f e
+        e f f f f f f f f f f e
+        e 1 f f f f f f f f 1 e
+        e e e e e e e e e e e e
+        . e e . . . . . . e e .
+        . e e . . . . . . e e .
+    `
+    const SPRING = img`
+        1 1 1 1 1 1 1 1 1 1
+        2 2 2 2 2 2 2 2 2 2
+        2 2 2 2 2 2 2 2 2 2
+        . . e e e e e e . .
+        . . e . e e . e . .
+        . . e e e e e e . .
+    `
+    const PAD = img`
+        . . 4 . . . . 4 . . . .
+        . . . 4 . . . . 4 . . .
+        . . . . 4 . . . . 4 . .
+        . . . 4 . . . . 4 . . .
+        e e e e e e e e e e e e
+        e e e e e e e e e e e e
+    `
+    const SPIKE = img`
+        . . 1 . . . 1 . . . 1 . . . 1 .
+        . . e . . . e . . . e . . . e .
+        . e e . . e e e . e e e . e e .
+        . e e e . e e e . e e e . e e e
+        e e e e e e e e e e e e e e e e
+        e e e e e e e e e e e e e e e e
+        e e e e e e e e e e e e e e e e
+    `
+    const FLY: Image[] = [img`
+        . . 1 1 . . . . 1 1 . .
+        . 1 1 1 1 . . 1 1 1 1 .
+        . . . c c c c c c . . .
+        . . c 4 c 4 c 4 c c . .
+        . c c 4 c 4 c 4 c 2 2 .
+        . . c c c c c c c c . .
+        . . . c . c c . c . . .
+        . . . . . . e . . . . .
+    `, img`
+        . . . . . . . . . . . .
+        1 1 1 1 . . . . 1 1 1 1
+        . 1 1 c c c c c c 1 1 .
+        . . c 4 c 4 c 4 c c . .
+        . c c 4 c 4 c 4 c 2 2 .
+        . . c c c c c c c c . .
+        . . . c . c c . c . . .
+        . . . . . . e . . . . .
+    `]
+    const BOSSI = img`
+        . . . . . . . . . . . . f f f f f f . . . . . . . . . . . .
+        . . . . . . . . . . f f 5 5 5 5 5 5 f f . . . . . . . . . .
+        . . . . . . . . . f 5 5 5 5 5 5 5 5 5 5 f . . . . . . . . .
+        . . . . . . . . f 5 5 1 1 1 1 5 5 5 5 5 5 f . . . . . . . .
+        . . . . . . . . f 5 5 1 1 1 1 5 5 5 5 5 5 f . . . . . . . .
+        . . . . . . . f 5 5 5 1 1 1 1 5 5 5 5 5 5 5 f . . . . . . .
+        . . . . . . . f 5 5 5 1 1 1 f f f f f 5 5 5 f . . . . . . .
+        . . . . . . . f 5 5 5 5 5 d f f f f f 5 5 5 f . . . . . . .
+        . . . . . . . f 5 5 5 5 5 d f f d f f 5 5 5 f . . . . . . .
+        . . . . . . f f f 1 e e e e e e e e e e e f f f . . . . . .
+        . . . . f f 1 e e e e e e e e e e e e e e e e e f f . . . .
+        . . . f 1 e e e e e e e e e e e e e e e e e e e e e f . . .
+        . . f 1 e e e e e e e e e e e e e e e e e e e e e e e f . .
+        . f 1 e c c 3 3 c c c c c c c c c c c c c c 3 3 c c e c f .
+        . f e e c c 3 3 c c c c c c c c c c c c c c 3 3 c c e c e f
+        f e e c e e e e e e e e e e e e e e e e e e e e e e c f e f
+        f e f f c c e e e e e e e 4 4 4 4 e e e e e e e c c f f e f
+        f e f . f f c c c e e e e 4 4 4 4 e e e e c c c f f . . f e
+        e e f . . f f f f c c c c c c c c c c c c f f f f f . . f e
+        e f . . . f f f . f f f f f f f f f f f f . . f f f . . f e
+        f f . . . f 4 f . . . . . . . . . . . . . . . f 4 f . . f f
+        . . . . . f 3 f . . . . . . . . . . . . . . . f 3 f . . . .
+    `
+    const BOSSA = img`
+        . . . . . . . . . . . . f f f f f f . . . . . . . . . . . .
+        . . . . . . . . . . f f 5 5 5 5 5 5 f f . . . . . . . . . .
+        . . . . . . . . . f 5 5 5 5 5 5 5 5 5 5 f . . . . . . . . .
+        . . . . . . . . f 5 5 1 1 1 1 5 5 5 5 5 5 f . . . . . . . .
+        . . . . . . . . f 5 5 1 1 1 1 5 5 5 5 5 5 f . . . . . . . .
+        . . . . . . . f 5 5 5 1 1 1 1 5 5 5 5 5 5 5 f . . . . . . .
+        . . . . . . . f 5 5 5 1 1 1 2 2 2 2 2 5 5 5 f . . . . . . .
+        . . . . . . . f 5 5 5 5 5 d 2 2 2 2 2 5 5 5 f . . . . . . .
+        . . . . . . . f 5 5 5 5 5 d f f d f f 5 5 5 f . . . . . . .
+        . . . . . . f f f 1 e e e e e e e e e e e f f f . . . . . .
+        . . . . f f 1 e e e e e e e e e e e e e e e e e f f . . . .
+        . . . f 1 e e e e e e e e e e e e e e e e e e e e e f . . .
+        . . f 1 e e e e e e e e e e e e e e e e e e e e e e e f . .
+        . f 1 e c c 3 3 c c c c c c c c c c c c c c 3 3 c c e c f .
+        . f e e c c 3 3 c c c c c c c c c c c c c c 3 3 c c e c e f
+        f e e c e e e e e e e e e e e e e e e e e e e e e e c f e f
+        f e f f c c e e e e e e e 2 2 2 2 e e e e e e e c c f f e f
+        f e f . f f c c c e e e e 2 2 2 2 e e e e c c c f f . . f e
+        e e f . . f f f f c c c c c c c c c c c c f f f f f . . f e
+        e f . . . f f f . f f f f f f f f f f f f . . f f f . . f e
+        f f . . . f 4 f . . . . . . . . . . . . . . . f 4 f . . f f
+        . . . . . f 3 f . . . . . . . . . . . . . . . f 3 f . . . .
+    `
+
+    function buildArt() {
+        pR = PRF
+        pL = []
+        for (const im of pR) pL.push(OS.flipped(im))
+        ballImg = [BALL0]
+        const b1 = BALL0.clone(); b1.flipX(); ballImg.push(b1)
+        const b2 = BALL0.clone(); b2.flipX(); b2.flipY(); ballImg.push(b2)
+        const b3 = BALL0.clone(); b3.flipY(); ballImg.push(b3)
+        buildZoneArt()
+    }
+
+    function buildZoneArt() {
+        far = image.create(160, 40)
+        near = image.create(160, 50)
+        if (zone == 0 || zone == 3) {
+            for (let k = 0; k < 6; k++) {
+                const cx = k * 29 + 6
+                const cy = 8 + (k * 13) % 22
+                far.fillCircle(cx, cy, 5, 1); far.fillCircle(cx + 6, cy - 2, 6, 1); far.fillCircle(cx + 12, cy, 4, 1)
+            }
+        } else if (zone == 1) {
+            far.fillCircle(118, 22, 12, 4); far.fillCircle(118, 22, 8, 3)
+            for (let k = 0; k < 5; k++) { far.drawLine(20 + k * 22, 10 + k % 2 * 4, 23 + k * 22, 8 + k % 2 * 4, 6); far.drawLine(23 + k * 22, 8 + k % 2 * 4, 26 + k * 22, 10 + k % 2 * 4, 6) }
+        } else {
+            for (let k = 0; k < 40; k++) far.setPixel((k * 41 + 7) % 160, (k * 17) % 40, k % 3 == 0 ? 7 : 1)
+        }
+        for (let i = 0; i < 160; i++) {
+            const a = i * 6.2832 / 160
+            let hh = Math.floor(26 + 10 * Math.sin(a * 2) + 6 * Math.sin(a * 5 + 1))
+            if (zone == 1) hh = hh > 30 ? 36 : 18                                        // mesas
+            if (zone == 2) hh = 16 + ((Math.idiv(i, 10) * 29) % 26)                      // skyline
+            if (zone == 3) hh = Math.floor(18 + 22 * Math.abs(Math.sin(a * 3)))          // peaks
+            near.fillRect(i, 50 - hh, 1, hh, 8)
+            if (zone == 0 && (i >> 3) % 2 == 0) near.setPixel(i, 50 - hh + 4, 7)
+            if (zone == 3 && hh > 30) near.fillRect(i, 50 - hh, 1, 3, 1)
+            if (zone == 2 && i % 10 == 4) for (let w = 50 - hh + 3; w < 48; w += 5) near.setPixel(i, w, (i + w) % 3 == 0 ? 3 : 7)
+        }
+    }
+
+    // ---------- player ----------
+    function pop(s: string, px: number, py: number) { popS = s; popX = px; popY = py; popT = 0.8 }
+
+    function hurt(fromX: number) {
+        if (inv > 0 || dead || clearT > 0 || starT > 0) return
+        if (shield) {
+            shield = false
+            inv = 1.2
+            vx = (x < fromX ? -1 : 1) * 110; vy = -200
+            onGround = false; onPlat = -1; rolling = false
+            OS.blip(300, 80)
+            return
+        }
+        if (sparks <= 0) { die(); return }
+        const n = Math.min(sparks, 12)
+        for (let k = 0; k < n; k++) {
+            const s = new Thing(K_LOST, x, y - 10)
+            const a = -Math.PI / 2 + (k - n / 2) * 0.35
+            s.vx = Math.cos(a) * 140
+            s.vy = Math.sin(a) * 160 - 40
+            things.push(s)
+        }
+        sparks = 0
+        inv = 2
+        onGround = false
+        onPlat = -1
+        rolling = false
+        vx = (x < fromX ? -1 : 1) * 110
+        vy = -220
+        music.zapped.play()
+    }
+    function die() {
+        dead = true
+        deadT = 0
+        vy = -300
+        shield = false
+        music.wawawawaa.play()
+    }
+    function respawn() {
+        lives--
+        if (lives < 0) {
+            over = true
+            isNew = OS.submitScore(11, score)
+            best = OS.hiScore(11)
+            return
+        }
+        dead = false
+        x = checkX
+        y = surf(x)
+        gs = 0; vx = 0; vy = 0
+        onGround = true; onPlat = -1; rolling = false; crouch = false
+        inv = 1.5
+        sparks = 0
+        for (let i = things.length - 1; i >= 0; i--) if (things[i].kind == K_LOST || things[i].kind == K_BOMB) things.removeAt(i)
+        camX = Math.max(0, checkX - 60)
+        if (boss && boss.alive) { boss.a = Math.max(boss.a, 3); bSt = 0; bT = 0 }
+    }
+
+    function land() {
+        const a = angleAt(x)
+        gs = vx * Math.cos(a) + vy * Math.sin(a)
+        y = surf(x)
+        ang = a
+        onGround = true
+        onPlat = -1
+        chain = 0
+        if (!controller.down.isPressed()) rolling = false
+    }
+
+    function updatePlayer(dt: number) {
+        if (dead) {
+            deadT += dt
+            vy += GRAV * dt
+            y += vy * dt
+            if (deadT > 1.6) respawn()
+            return
+        }
+        const l = controller.left.isPressed()
+        const r = controller.right.isPressed()
+        const dn = controller.down.isPressed()
+        const jumpDown = controller.A.isPressed()
+        const h = (r ? 1 : 0) - (l ? 1 : 0)
+        const ice = zone == 3
+        const runMax = shoesT > 0 ? 300 : 215
+        const acc = shoesT > 0 ? ACC * 1.5 : ACC
+        const dec = ice ? 420 : 950
+        const fric = ice ? 70 : 260
+
+        if (onGround) {
+            crouch = dn && Math.abs(gs) < 25 && !rolling
+            if (dn && Math.abs(gs) >= 60) rolling = true
+            if (!dn && charge > 0) {
+                gs = face * (240 + charge * 26)
+                rolling = true
+                charge = 0
+                OS.blip(900, 80)
+            }
+            if (!rolling && !crouch) {
+                if (h != 0) {
+                    if (gs * h < 0) gs += h * dec * dt
+                    else if (Math.abs(gs) < runMax) gs += h * acc * dt
+                    face = h
+                } else gs -= OS.sgn(gs) * Math.min(Math.abs(gs), fric * dt)
+            } else if (rolling) {
+                gs -= OS.sgn(gs) * Math.min(Math.abs(gs), (ice ? 30 : 70) * dt)
+                if (Math.abs(gs) < 30) rolling = false
+            } else gs -= OS.sgn(gs) * Math.min(Math.abs(gs), fric * 2 * dt)
+            if (onPlat < 0) {
+                ang = angleAt(x)
+                gs += SLOPE * Math.sin(ang) * dt * (rolling ? 1.4 : 1)
+            } else ang = 0
+            gs = Math.max(-MAX, Math.min(MAX, gs))
+            if (gs != 0) face = gs > 0 ? 1 : -1
+            let nx = x + gs * Math.cos(ang) * dt
+            if (boss && boss.alive && x > arenaL && nx < arenaL) nx = arenaL
+            if (nx < 4) { gs = 0 } else if (onPlat >= 0) {
+                const p = onPlat * 4
+                x = nx + platDX
+                const px0 = platX(p)
+                if (x < px0 || x > px0 + plats[p + 2]) { onGround = false; onPlat = -1; vx = gs; vy = 0 }
+            } else {
+                const ny = surf(nx)
+                if (ny == PIT || ny - y > 8 + Math.abs(gs * dt)) {
+                    onGround = false
+                    vx = gs * Math.cos(ang)
+                    vy = gs * Math.sin(ang)
+                    x = nx
+                } else if (y - ny > 10 + Math.abs(gs * dt) * 1.5) {
+                    gs = 0
+                } else { x = nx; y = ny }
+            }
+            runT += Math.abs(gs) * dt / 30
+        } else {
+            if (h != 0) { vx += h * AIR_ACC * dt; face = h }
+            vx = Math.max(-MAX, Math.min(MAX, vx))
+            if (!jumpDown && jumpHeld && vy < -150) vy = -150
+            vy = Math.min(420, vy + GRAV * dt)
+            const oy = y
+            x += vx * dt
+            y += vy * dt
+            if (x < 4) { x = 4; vx = 0 }
+            if (boss && boss.alive && x < arenaL && camX >= arenaL - 6) { x = arenaL; vx = 0 }
+            spinA += dt * 18
+            if (vy >= 0) {
+                for (let p = 0; p < plats.length; p += 4) {
+                    const px0 = platX(p)
+                    if (x >= px0 && x <= px0 + plats[p + 2] && oy <= plats[p + 1] && y >= plats[p + 1]) {
+                        y = plats[p + 1]; onGround = true; onPlat = p / 4; gs = vx; ang = 0; chain = 0
+                        if (!dn) rolling = false
+                        break
+                    }
+                }
+                const s = surf(x)
+                if (!onGround && s != PIT && y >= s) land()
+            }
+            if (y > 270) die()
+        }
+        if (jumpDown && !jumpHeld) {
+            if (crouch) { charge = Math.min(8, charge + 1); OS.blip(300 + charge * 60, 30) }
+            else if (onGround) {
+                vx = gs * Math.cos(ang) + JUMP * Math.sin(ang)
+                vy = gs * Math.sin(ang) - JUMP * Math.cos(ang)
+                onGround = false
+                onPlat = -1
+                rolling = true
+                OS.blip(600, 40)
+            }
+        }
+        jumpHeld = jumpDown
+        if (inv > 0) inv -= dt
+        if (shoesT > 0) shoesT -= dt
+    }
+
+    function attacking(): boolean { return rolling || !onGround }
+
+    function smash(t: Thing) {
+        t.alive = false
+        const pts = Math.min(1600, 100 << chain)
+        if (!onGround) chain++
+        score += pts
+        pop("" + pts, t.x, t.y - 14)
+        if (!onGround) vy = Math.min(vy, -240)
+        OS.blip(200 + chain * 80, 60)
+    }
+
+    function updateThings(dt: number) {
+        const left = camX - 40
+        const right = camX + 200
+        // moving platforms carry the player
+        platDX = 0
+        if (onPlat >= 0) {
+            const p = onPlat * 4
+            platDX = plats[p + 3] * (Math.sin((time + dt) * 1.4 + p) - Math.sin(time * 1.4 + p))
+        }
+        for (let i = things.length - 1; i >= 0; i--) {
+            const t = things[i]
+            if (!t.alive) { things.removeAt(i); continue }
+            if ((t.x < left || t.x > right) && t.kind != K_BOSS) { if (t.kind == K_LOST || t.kind == K_BOMB || t.kind == K_WAVE) things.removeAt(i); continue }
+            t.t += dt
+            const dx = t.x - x
+            const dy = t.y - (y - 6)
+            const nearP = Math.abs(dx) < 9 && Math.abs(dy) < 12
+            const k = t.kind
+            if (k == K_SPARK || k == K_LOST) {
+                if (k == K_LOST) {
+                    t.vy += 300 * dt
+                    t.x += t.vx * dt
+                    t.y += t.vy * dt
+                    const s = surf(t.x)
+                    if (s != PIT && t.y > s - 3) { t.y = s - 3; t.vy = -Math.abs(t.vy) * 0.6 }
+                    if (t.t > 4) { t.alive = false; continue }
+                }
+                if (nearP && !dead && (k == K_SPARK || t.t > 0.6)) {
+                    t.alive = false
+                    sparks++
+                    score += 10
+                    if (sparks % 100 == 0) { lives++; music.powerUp.play() }
+                    else OS.blip(1500 + (sparks % 4) * 120, 25)
+                }
+            } else if (k == K_SPRING) {
+                if (nearP && vy >= 0 && !dead) { vy = -470; onGround = false; onPlat = -1; t.t = 0; rolling = false; OS.blip(800, 60) }
+            } else if (k == K_PAD) {
+                if (nearP && onGround && !dead) { gs = Math.max(Math.abs(gs), 340) * (face > 0 ? 1 : -1); rolling = false; OS.blip(1000, 50) }
+            } else if (k == K_SPIKES) {
+                if (Math.abs(dx) < 9 && y > t.y - 6 && y <= t.y + 2) hurt(t.x)
+            } else if (k == K_ZAP) {
+                const on = Math.floor(t.t / 1.2) % 2 == 0
+                if (on && Math.abs(dx) < 5 && y > t.y - 26) hurt(t.x)
+            } else if (k == K_BOX) {
+                if (Math.abs(dx) < 9 && Math.abs(t.y - 6 - (y - 6)) < 11 && !dead) {
+                    if (attacking()) {
+                        t.alive = false
+                        const r = t.a
+                        if (r == 0) sparks += 10
+                        else if (r == 1) shield = true
+                        else if (r == 2) shoesT = 10
+                        else if (r == 3) { starT = 8; music.powerUp.play() }
+                        else lives++
+                        pop(["+10", "SHIELD", "SPEED UP", "INVINCIBLE!", "1-UP"][r], t.x, t.y - 16)
+                        if (!onGround) vy = Math.min(vy, -200)
+                        music.baDing.play()
+                    } else if (onGround && Math.abs(dx) < 10) { gs = 0; x = t.x - OS.sgn(dx) * 10 }
+                }
+            } else if (k == K_CRAWL || k == K_FLY || k == K_ROLLER) {
+                if (k == K_CRAWL || k == K_ROLLER) {
+                    const sp = (k == K_ROLLER ? 70 : 25) + Math.min(25, stage * 4)
+                    if (t.vx == 0) t.vx = -sp
+                    t.x += t.vx * dt
+                    const s = surf(t.x)
+                    if (s == PIT || Math.abs(s - t.y) > 10) { t.vx = -t.vx; t.x += t.vx * dt * 2 } else t.y = s
+                    if (k == K_ROLLER) t.a += t.vx * dt * 0.2
+                } else {
+                    // flyers swoop at you when you get close
+                    if (Math.abs(dx) < 60) t.a += ((y - 14) - t.a) * dt * 0.9
+                    t.y = t.a + Math.sin(t.t * 3) * 10
+                }
+                if (Math.abs(dx) < 10 && Math.abs(dy) < 11 && !dead) {
+                    if (starT > 0) smash(t)
+                    else if (k == K_ROLLER && !(!onGround && vy > 0)) hurt(t.x)        // spikes: only a stomp from above works
+                    else if (attacking()) smash(t)
+                    else hurt(t.x)
+                }
+            } else if (k == K_CHECK) {
+                if (x > t.x && checkX < t.x) { checkX = t.x; OS.blip(1100, 100) }
+            } else if (k == K_GOAL) {
+                if (x > t.x && clearT <= 0 && !(boss && boss.alive)) {
+                    clearT = 3
+                    const tb = time < 60 ? 5000 : (time < 90 ? 3000 : (time < 150 ? 1000 : 0))
+                    score += tb + sparks * 100
+                    music.powerUp.play()
+                }
+            } else if (k == K_BOSS) {
+                if (camX < arenaL - 6) continue
+                bossAI(t, dt, dx)
+            } else if (k == K_BOMB) {
+                t.vy += 400 * dt
+                t.y += t.vy * dt
+                if (t.y > surf(t.x) - 3) { t.alive = false; continue }
+                if (Math.abs(dx) < 6 && Math.abs(dy) < 8) { t.alive = false; hurt(t.x) }
+            } else if (k == K_WAVE) {
+                t.x += t.vx * dt
+                t.y = surf(t.x)
+                if (t.t > 1.8 || t.x < arenaL - 4 || t.x > arenaL + 156) { t.alive = false; continue }
+                if (Math.abs(dx) < 6 && y > t.y - 9 && !dead) hurt(t.x)
+            }
+        }
+    }
+
+    // the boss fights in telegraphed patterns, and rests (open to a bounce) after each one
+    function bossAI(t: Thing, dt: number, dx: number) {
+        let bx = t.x
+        let by = t.y
+        const k = t.a <= 2 ? 1.35 : 1                       // faster when it is nearly beaten
+        bT += dt * k
+        if (bHit > 0) bHit -= dt
+        let ty = bGY - 56
+        let go = 0                                           // where it wants to be (0 = stay)
+        if (bSt == 0) {                               // hover to the middle, then pick the next move
+            go = arenaL + 80
+            if (bT > 1.1) { bSt = PSEQ[bN % 6]; bN++; bT = 0; bTX = x; t.vx = bx < x ? -1 : 1 }
+        } else if (bSt == 1) {                               // bomb run: sweep across the arena dropping bombs
+            go = t.vx > 0 ? arenaL + 142 : arenaL + 18
+            ty = bGY - 64
+            if (bT > 0.5) { bT = 0; things.push(new Thing(K_BOMB, bx, by + 12)) }
+            if (Math.abs(go - bx) < 6) { bSt = 4; bT = 0 }
+        } else if (bSt == 2) {                               // dive slam: track you, flash, drop, shockwaves
+            ty = bGY - 84
+            if (bT < 1) { bTX = x; go = x }
+            else if (bT > 1.4) {
+                t.vy = Math.min(320, t.vy + 900 * dt)
+                by += t.vy * dt
+                ty = by
+                if (by >= bGY - 11) {
+                    by = bGY - 11; t.vy = 0; shake = 0.35; music.bigCrash.play()
+                    for (let s = -1; s <= 1; s += 2) { const w = new Thing(K_WAVE, bx + s * 14, bGY); w.vx = s * 95; things.push(w) }
+                    bSt = 4; bT = -0.6                              // dazed on the ground a little longer
+                }
+            }
+        } else {                                             // rest: low and slow, the core glows
+            ty = bGY - 30
+            if (bT > 1.5) { bSt = 0; bT = 0 }
+        }
+        if (go) bx += (go - bx) * dt * 2.4 * k
+        if (bSt != 2 || bT < 1.4) by += (ty + Math.sin(t.t * 3) * 3 - by) * dt * 4
+        t.x = bx
+        t.y = by
+        // contact: bounce on it from above to hit it, touching it any other way hurts
+        if (Math.abs(dx) < 15 && Math.abs(by - (y - 6)) < 13 && !dead && bSt != 5) {
+            if (!onGround && vy > -50 && y < by + 2 && bHit <= 0) {
+                t.a--
+                bHit = 0.8
+                vy = -340
+                chain = 0
+                score += 500
+                shake = 0.2
+                pop(t.a > 0 ? "HIT!" : "BOOM!", bx, by - 18)
+                OS.blip(150, 120)
+                if (t.a <= 0) { t.alive = false; shake = 0.5; music.bigCrash.play(); score += 5000; for (const o of things) if (o.kind == K_BOMB || o.kind == K_WAVE) o.alive = false }
+                else if (bSt != 4) bSt = 0
+                bT = 0
+            } else if (bHit <= 0) hurt(bx)
+        }
+    }
+
+    function update() {
+        const dt = clock.tick(0.033)
+        if (over) return
+        if (clearT > 0) {
+            clearT -= dt
+            gs *= 0.97
+            x += gs * dt
+            y = surf(x)
+            if (clearT <= 0) {
+                OS.submitScore(11, score)
+                stage++
+                newStage()
+                OS.saveLabel = "STAGE " + stage
+                OS.save(true)
+            }
+        } else {
+            time += dt
+            updatePlayer(dt)
+        }
+        updateThings(dt)
+        if (popT > 0) popT -= dt
+        // the screen only scrolls forward: what you leave behind is gone
+        const lead = Math.max(0, Math.min(40, (onGround ? gs : vx) * 0.25))
+        camX = Math.max(camX, camX + (x - 70 + lead - camX) * Math.min(1, dt * 6))
+        camY += (y - 72 - camY) * Math.min(1, dt * 4)
+        // boss arena: the camera locks on one screen until the boss is beaten
+        if (boss && boss.alive && x > arenaL) {
+            camX = arenaL - 5
+            if (x > arenaL + 150) { x = arenaL + 150; gs = Math.min(gs, 0); vx = Math.min(vx, 0) }
+        }
+        camX = Math.max(0, Math.min(LW - 160, camX))
+        camY = Math.max(0, Math.min(130, camY))
+        if (x < camX + 6 && !dead) { x = camX + 6; if (gs < 0) gs = 0; if (vx < 0) vx = 0 }
+        if (shake > 0) shake -= dt
+        if (starT > 0) starT -= dt
+    }
+
+    // ---------- drawing ----------
+    function drawZip(t: Image, px: number, py: number) {
+        if (crouch && charge > 0) { t.drawTransparentImage(ballImg[Math.floor(control.millis() / 40) % 4], px - 7, py - 13); return }
+        if (attacking() && !dead) {
+            const fr = Math.floor(spinA + x * 0.08) % 4
+            t.drawTransparentImage(ballImg[fr < 0 ? 0 : fr], px - 7, py - 14)
+            return
+        }
+        let fr = 0
+        if (dead) fr = 2
+        else if (Math.abs(gs) > 250) fr = 4
+        else if (Math.abs(gs) > 8) fr = 1 + Math.floor(runT) % 3
+        const im = face > 0 ? pR[fr] : pL[fr]
+        if (crouch) { t.drawTransparentImage(im, px - 8, py - 13); return }
+        t.drawTransparentImage(im, px - 8, py - 16)
+    }
+
+    function render(t: Image) {
+        const cx = Math.floor(camX) + (shake > 0 ? randint(-2, 2) : 0)
+        const cy = Math.floor(camY) + (shake > 0 ? randint(-2, 2) : 0)
+        t.fillRect(0, 0, 160, 26, 6)
+        t.fillRect(0, 26, 160, 24, 5)
+        t.fillRect(0, 50, 160, 70, 5)
+        const co = Math.floor(cx * 0.1) % 160
+        t.drawTransparentImage(far, -co, 6 - Math.floor(cy * 0.05))
+        t.drawTransparentImage(far, 160 - co, 6 - Math.floor(cy * 0.05))
+        const ho = Math.floor(cx * 0.35) % 160
+        const hy = 70 - Math.floor(cy * 0.2)
+        t.drawTransparentImage(near, -ho, hy)
+        t.drawTransparentImage(near, 160 - ho, hy)
+        t.fillRect(0, hy + 50, 160, 120, 8)
+        // terrain: 2 px top strip, body in 16 px pattern blocks per 4 px column
+        for (let sx = 0; sx < 160; sx += 4) {
+            const wx = cx + sx
+            const h0 = surf(wx)
+            const h1 = surf(wx + 2)
+            for (let k = 0; k < 2; k++) {
+                const hk = k == 0 ? h0 : h1
+                if (hk == PIT) continue
+                const tp = hk - cy
+                if (tp >= 120) continue
+                t.fillRect(sx + k * 2, tp, 2, 4, 7)
+                if (zone == 0 && (((wx >> 1) + k) & 3) == 0) t.fillRect(sx + k * 2, tp - 1, 1, 1, 7)
+                t.fillRect(sx + k * 2, tp + 3, 2, 1, 8)
+            }
+            if (h0 == PIT && h1 == PIT) continue
+            const hgt = h0 == PIT ? h1 : (h1 == PIT ? h0 : Math.max(h0, h1))
+            const top = hgt - cy
+            if (top >= 120) continue
+            const bx = h0 == PIT ? sx + 2 : sx
+            const bw = h0 == PIT || h1 == PIT ? 2 : 4
+            // the higher neighbour's dirt fills the step between the two halves
+            if (h0 != PIT && h1 != PIT && h0 != h1) {
+                const up = Math.min(h0, h1)
+                t.fillRect(h0 < h1 ? sx : sx + 2, up + 4 - cy, 2, Math.abs(h0 - h1), 9)
+            }
+            let wy = (hgt + 4) & ~15
+            while (wy - cy < 120) {
+                const y0 = Math.max(top + 4, wy - cy)
+                const y1 = wy + 16 - cy
+                let c = 9
+                if (zone == 0) c = (((wx >> 4) + (wy >> 4)) & 1) == 0 ? 9 : 10
+                else if (zone == 1) c = (((wy + ((wx >> 5) & 3) * 4) >> 4) & 1) == 0 ? 9 : 10
+                else if (zone == 2) c = ((wx & 15) < 4 || (wy >> 4) % 3 == 0) ? 10 : 9
+                else c = ((wy >> 4) & 1) == 0 ? 9 : 10
+                if (y1 > y0) t.fillRect(bx, y0, bw, y1 - y0, c)
+                if (zone == 2 && y0 == wy - cy) t.fillRect(bx, y0, bw, 1, 8)
+                wy += 16
+            }
+        }
+        for (let p = 0; p < plats.length; p += 4) {
+            const px = Math.floor(platX(p)) - cx
+            if (px > 160 || px + plats[p + 2] < 0) continue
+            const py = plats[p + 1] - cy
+            t.fillRect(px, py, plats[p + 2], 8, 9)
+            t.fillRect(px, py, plats[p + 2], 3, 7)
+            t.fillRect(px, py + 7, plats[p + 2], 1, 10)
+            if (plats[p + 3] != 0) { t.fillRect(px + 2, py + 3, 3, 3, 14); t.fillRect(px + plats[p + 2] - 5, py + 3, 3, 3, 14) }
+        }
+        const blink = Math.floor(control.millis() / 120) % 2
+        for (const th of things) {
+            const tx = Math.floor(th.x) - cx
+            if (tx < -24 || tx > 184) continue
+            const ty = Math.floor(th.y) - cy
+            const k = th.kind
+            if (k == K_SPARK || k == K_LOST) {
+                if (k == K_LOST && th.t > 3 && blink) continue
+                if (blink) { t.fillCircle(tx, ty, 2, 3); t.setPixel(tx - 1, ty - 1, 1) } else { t.fillRect(tx - 1, ty - 2, 2, 5, 3); t.setPixel(tx - 1, ty - 1, 1) }
+            } else if (k == K_SPRING) {
+                t.drawTransparentImage(SPRING, tx - 5, ty - (th.t < 0.2 ? 4 : 6))
+            } else if (k == K_PAD) {
+                t.drawTransparentImage(PAD, tx - 6, ty - 6)
+            } else if (k == K_SPIKES) {
+                t.drawTransparentImage(SPIKE, tx - 8, ty - 6)
+            } else if (k == K_ZAP) {
+                t.fillRect(tx - 1, ty - 28, 3, 28, 14)
+                t.fillRect(tx - 2, ty - 30, 5, 3, 14)
+                if (Math.floor(th.t / 1.2) % 2 == 0)
+                    for (let j = 0; j < 6; j++) t.setPixel(tx + randint(-3, 3), ty - 4 - j * 4, j % 2 ? 7 : 1)
+            } else if (k == K_CRAWL) {
+                t.drawTransparentImage(CRAWL, tx - 7, ty - 8)
+            } else if (k == K_FLY) {
+                t.drawTransparentImage(FLY[blink], tx - 6, ty - 4)
+            } else if (k == K_ROLLER) {
+                t.fillCircle(tx, ty - 6, 5, 14)
+                t.fillCircle(tx - 1, ty - 7, 2, 1)
+                for (let j = 0; j < 6; j++) {
+                    const a = th.a + j * 1.047
+                    t.drawLine(tx + Math.round(Math.cos(a) * 5), ty - 6 + Math.round(Math.sin(a) * 5), tx + Math.round(Math.cos(a) * 8), ty - 6 + Math.round(Math.sin(a) * 8), 12)
+                }
+            } else if (k == K_BOX) {
+                t.drawTransparentImage(BOXI, tx - 6, ty - 11)
+                if (th.a == 0) t.fillCircle(tx, ty - 7, 2, blink ? 3 : 1)
+                else t.print(ITEM.charAt(th.a), tx - 2, ty - 9, th.a == 3 && blink ? 2 : 3, image.font5)
+            } else if (k == K_CHECK) {
+                t.fillRect(tx, ty - 24, 2, 24, 14)
+                t.fillCircle(tx + 1, ty - 26, 3, checkX >= th.x ? 2 : 6)
+            } else if (k == K_GOAL) {
+                t.fillRect(tx, ty - 30, 2, 30, 14)
+                const w = Math.abs(Math.floor(Math.cos(th.t * (clearT > 0 ? 12 : 2)) * 10)) + 1
+                t.fillRect(tx + 1 - w, ty - 44, w * 2, 14, boss && boss.alive ? 14 : 3)
+                t.drawRect(tx + 1 - w, ty - 44, w * 2, 14, 1)
+            } else if (k == K_BOSS) {
+                if (bSt == 2 && bT < 1.4) {                    // where the slam will land
+                    const mx = Math.floor(bTX) - cx
+                    const gy = bGY - cy
+                    t.drawLine(mx - 4, gy - 4, mx + 4, gy + 2, 2); t.drawLine(mx - 4, gy + 2, mx + 4, gy - 4, 2)
+                }
+                if (!(bHit > 0 && blink) || bSt == 5) t.drawTransparentImage(th.a <= 2 || (bSt == 2 && bT > 1) ? BOSSA : BOSSI, tx - 15, ty - 11)
+                if (bSt == 4) t.fillCircle(tx, ty + 6, 3 + blink, 3)              // open: the core glows
+                if (bSt != 5) for (let j = 0; j < 5; j++) t.fillRect(56 + j * 10, 30, 8, 3, j < th.a ? 2 : 14)
+            } else if (k == K_WAVE) {
+                t.fillRect(tx - 4, ty - 4, 8, 4, 4); t.fillRect(tx - 2, ty - 6, 4, 2, 3); t.setPixel(tx, ty - 7, 1)
+            } else if (k == K_BOMB) {
+                t.fillCircle(tx, ty, 3, 15)
+                t.setPixel(tx + 1, ty - 4, blink ? 4 : 2)
+            }
+        }
+        const zx = Math.floor(x) - cx
+        const zy = Math.floor(y) - cy
+        if (!(inv > 0 && blink) && !over) drawZip(t, zx, zy)
+        if (shield && !dead) t.drawCircle(zx, zy - 7, 10, blink ? 5 : 1)
+        if (starT > 0 && !dead) for (let j = 0; j < 4; j++) t.setPixel(zx + randint(-10, 10), zy - 7 + randint(-10, 10), hex`0103040b`[j])
+        if (onGround && Math.abs(gs) > 300 && !dead) {
+            for (let j = 0; j < 3; j++) t.drawLine(zx - face * (10 + j * 6), zy - 4 - j * 3, zx - face * (18 + j * 6), zy - 4 - j * 3, shoesT > 0 ? 3 : 1)
+        }
+        if (charge > 0) t.fillRect(zx - 8, zy + 2, charge * 2, 2, 4)
+        if (popT > 0) OS.shadow(t, popS, Math.floor(popX) - cx - popS.length * 3, Math.floor(popY) - cy - Math.floor((0.8 - popT) * 20), 1, 15, image.font5)
+        // HUD
+        OS.shadow(t, "SCORE " + score, 3, 3, 3, 15, image.font5)
+        const sec = Math.floor(time)
+        OS.shadow(t, "TIME " + Math.idiv(sec, 60) + ":" + (sec % 60 < 10 ? "0" : "") + (sec % 60), 3, 11, 3, 15, image.font5)
+        OS.shadow(t, "SPARKS " + sparks, 3, 19, sparks == 0 && blink ? 2 : 3, 15, image.font5)
+        t.drawTransparentImage(ballImg[0], 128, 2)
+        OS.shadow(t, "x" + Math.max(0, lives), 144, 6, 1, 15, image.font5)
+        if (shoesT > 0) OS.shadow(t, "F", 128, 18, blink ? 3 : 4, 15, image.font5)
+        if (starT > 0) OS.shadow(t, "I", 136, 18, blink ? 1 : 3, 15, image.font5)
+        if (time < 2.5 && clearT <= 0) {
+            t.fillRect(30, 40, 100, 26, 15)
+            t.drawRect(30, 40, 100, 26, 3)
+            OS.center(t, ZNAME[zone], 44, 3, image.font8)
+            OS.center(t, "STAGE " + stage + (bossOn ? "  BOSS!" : ""), 56, 1, image.font5)
+        }
+        if (clearT > 0) {
+            t.fillRect(20, 40, 120, 30, 15)
+            OS.center(t, "STAGE " + stage + " CLEAR!", 44, 3, image.font8)
+            OS.center(t, "SPARK BONUS " + sparks * 100, 58, 1, image.font5)
+        }
+        if (over) OS.endCard(t, "GAME OVER", score, best, isNew, 15, 1, 3)
+    }
+
+    function newStage() {
+        generate()
+        OS.palette(PALS[zone])
+        buildZoneArt()
+        x = 40
+        y = surf(x)
+        gs = 0; vx = 0; vy = 0
+        onGround = true; onPlat = -1; rolling = false; crouch = false; charge = 0
+        checkX = 40
+        time = 0
+        clearT = 0
+        camX = 0
+        camY = y - 72
+    }
+
+    function newGame(st: number[]) {
+        stage = st ? st[0] : 1
+        lives = st ? st[1] : 3
+        sparks = 0
+        score = st ? st[2] : 0
+        shield = false
+        shoesT = 0
+        over = false
+        dead = false
+        isNew = false
+        best = OS.hiScore(11)
+        newStage()
+    }
+
+    export function start() {
+        scene.setBackgroundColor(5)
+        buildArt()
+        newGame(OS.loadState())
+        OS.onSave(function () {
+            OS.saveLabel = "STAGE " + stage
+            return [stage, Math.max(0, lives), score]
+        })
+        clock = new OS.Clock()
+        controller.A.onEvent(ControllerButtonEvent.Pressed, function () { if (over) newGame(null) })
+        controller.B.onEvent(ControllerButtonEvent.Pressed, function () { if (over) OS.toMenu() })
+        game.onUpdate(update)
+        scene.createRenderable(0, function (t: Image, c: scene.Camera) { render(t) })
+    }
+
+    export function icon(): Image {
+        return img`
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 1 5 5 9 9
+9 9 9 9 9 9 9 9 9 7 7 7 7 7 7 7 9 9 9 5 5 5 9 9
+9 1 1 1 1 1 9 9 7 7 7 7 7 7 7 7 7 9 9 5 5 5 9 9
+9 9 9 9 9 9 9 9 6 6 7 7 7 1 1 1 7 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 7 7 6 6 7 1 1 1 7 9 9 9 9 9 9 9
+9 1 1 1 1 1 9 9 7 7 7 7 6 6 7 7 7 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 7 7 7 7 7 7 6 6 7 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 7 7 7 7 7 7 7 7 6 9 9 9 9 9 9 9
+9 1 1 1 1 1 9 9 7 7 7 7 7 7 7 7 7 9 9 9 9 9 9 9
+9 9 9 9 9 9 9 9 9 7 7 7 7 7 7 7 9 9 9 9 9 9 9 9
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7 7
+e e e e e e e e e e e e e e e e e e e e e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+4 4 4 4 e e e e 4 4 4 4 e e e e 4 4 4 4 e e e e
+        `
+    }
+
+    OS.register(11, "DASH RUSH", "Speed runner, 4 zones", "SPEED", start, icon,
+        "LEFT/RT=RUN;A=JUMP (HOLD);DOWN+RUN=ROLL ATTACK;STILL+DN=CROUCH;CROUCH+A=REV SPIN DASH;RELEASE=LAUNCH DASH;SPIN=SMASH ROBOTS;CHAIN=DOUBLE POINTS;BOX S=SHIELD;BOX F=SPEED SHOES;BOX I=INVINCIBLE;ROLLERS=STOMP ONLY;BOSS=STOMP AT REST;X MARK=JUMP THE WAVE;SPARKS=100 = 1-UP")
+}
+
 
 // ============================================================
 //  GAME 8: FIST CLASH - 1-on-1 fighting
@@ -5769,6 +3824,7 @@ namespace Fist {
             OS.center(t, banner, 47, banner == "FIGHT!" ? 2 : 5, image.font8)
         }
         if (rstate == 0 && round == 1) {
+            t.fillRect(0, 60, 160, ladder == 1 ? 27 : 18, 15)
             OS.center(t, NAMES[p1.def] + " VS " + NAMES[p2.def] + "  (" + ladder + "/" + order.length + ")", 62, 1, image.font5)
             OS.center(t, SNAMES[stage], 71, 5, image.font5)
             if (ladder == 1) OS.center(t, "MENU: MOVE LIST", 80, 9, image.font5)

@@ -1,4 +1,4 @@
-import sys; import os; sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools')); sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sys; sys.path.insert(0,'/home/claude/v4/tools')
 from art import C, hexpal, sheet
 from saga_people import face, shoulders
 T = {

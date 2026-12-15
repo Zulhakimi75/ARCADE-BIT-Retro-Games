@@ -80,16 +80,22 @@ function buildCamX() {
     for (let c = 0; c < COLS; c++) CAMX.push(Math.floor((2 * c / COLS - 1) * ONE))
 }
 
-// ---------- maps (24 x 24, one string per level) ----------
+// ---------- maps (24 x 24, run-length packed: edit tools/maps/hellbit.txt, then tools/pack_maps.py) ----------
 // S stone  # brick  T tech  R hell rock  D door  X switch panel  P player
 // g grunt  f fiend  b brute  K baron (boss)
 // h medkit  a clip  s shells  c cells  r armor  G shotgun  C chaingun  Z plasma rifle
 const MAPS = [
-    "RRRRRRRRRRRRRRRRRRRRRRRRRF....a.FR......g...h.sRR.P......R.............RR........D....TTTTT....RR...g....R....TTXTT....RR........R.....f.......RRRRRDRRRRR.............R#F.....#...#####D#####.R#..G...#...#F.......F#.R#......D...#..g...f..#.R#..h...#...#.........#.R####D###...###...#####.R#......#...............R#.g..a.#...TTT...TTT...R#......D...T.....r.T.g.R#.f....#...T..f....T...R#......#...TTT...TTT...R#####.###..............R#F.s....F#....g....a...R#.......f#.............R#..g.....D...f......h..R#.....h..#...........s.R#..a.....#....r..g.....R########################",
-    "TTTTTTTTTTTTTTTTTTTTTTTTT......T.......g.......TT.P....D...............TT......T...TTTDTTT..f..TTTTDTTTT...T.....T.....TT......T...T..s..T.....TT..g...T...T..C..T..g..TT......D...TTTTTTT.....TT..a...T...............TTTTTTTTT...SSSSDSSSS...TT..........S......S....TT..f.......S..g...S..h.TT..........S......S....TT.....TTT..SSSSSSSS....TT.g...TcT..............TT.....TDT....g.....b...TT..............TTDTT...TTTTDTTTTTTT....T...T...TT.........T....T.c.T...TT..b...g..D....T...T.g.TT.........T....TTTTT...TT..h...s..T...........aTT.....r...T....f.......TTTTTTTTTTTTTTTTTTTTTTTTT",
-    "SSSSSSSSSSSSSSSSSSSSSSSSS..........S...........SS.P........D.....g.....SS..........S...........SS...####...S..#######..SS...#.h#...S..#..f..#..SS...#..D...S..#.....#..SS...####...S..###D###..SS.g........S...........SSSSSSDSSSSSSSSSSSDSSSSSSS.........b............SS..####.......####..g..SS..#.s#..f....#.c#.....SS..#..D.......D..#.....SS..####...b...####.....SS........RRRR..........SS..g.....RssR.....f....SSSSSDSSSSRRDRSSSSSSSDSSSS.......#.....#........SS.f.....D..Z..D....g...SS.......#.....#........SS..h....#######....b...SS..a......g.........h..SSSSSSSSSSSSSSSSSSSSSSSSS",
-    "RRRRRRRRRRRRRRRRRRRRRRRRR......R.........R..c..RR.P....R...f.....R..f..RR......D.........D.....RR..h...R...RRRRR.R.....RRRRDRRRR...R.s.R.RRRDRRRR..........R...R.......RR...f......RRDRR...b...RR.....................gRR..g....b........f.....RRRRRRRRRRRRDDRRRRRRRRRRRR......................RR..RR..............RR..RR..RR......f.......RR..RR......................RR..h.......K........c..RR......................RR..RR..............RR..RR..RR..b........b..RR..RR......................RR.s..a..............h..RR...r..........c....a..RR......................RRRRRRRRRRRRRRRRRRRRRRRRR"
+    hex`19520146042e0161012e01460152062e0167032e0168012e01730252012e0150062e01520d2e0252082e0144042e0554042e0252032e0167042e0152042e025401580254042e0252082e0152052e0166072e0552014405520d2e015201230146052e0123032e052301440523012e01520123022e0147032e0123032e01230146072e01460123012e01520123062e0144032e0123022e0167032e0166022e0123012e01520123022e0168032e0123032e0123092e0123012e0152042301440323032e0323032e0523012e01520123062e01230f2e01520123012e0167022e0161012e0123032e0354032e0354032e01520123062e0144032e0154052e0172012e0154012e0167012e01520123012e0166042e0123032e0154022e0166042e0154032e01520123062e0123032e0354032e0354032e01520523012e03230e2e015201230146012e0173042e01460123042e0167042e0161032e01520123072e016601230d2e01520123022e0167052e0144032e0166062e0168022e01520123052e0168022e01230b2e0173012e01520123022e0161052e0123042e0172022e0167052e01521823`,
+    hex`1954062e0154072e0167072e0254012e0150042e01440f2e0254062e0154032e035401440354022e0166022e045401440454032e0154052e0154052e0254062e0154032e0154022e0173022e0154052e0254022e0167032e0154032e0154022e0143022e0154022e0167022e0254062e0144032e0754052e0254022e0161032e01540f2e0954032e045301440453032e02540a2e0153062e0153042e0254022e0166072e0153022e0167032e0153022e0168012e02540a2e0153062e0153042e0254052e0354022e0853042e0254012e0167032e0154016301540e2e0254052e015401440154042e0167052e0162032e02540e2e025401440254032e045401440754042e0154032e0154032e0254092e0154042e0154012e0163012e0154032e0254022e0162032e0167022e0144042e0154032e0154012e0167012e0254092e0154042e0554032e0254022e0168032e0173022e01540b2e01610254052e0172032e0154042e0166072e1954`,
+    hex`19530a2e01530b2e0253012e0150082e0144052e0167052e02530a2e01530b2e0253032e0423032e0153022e0723022e0253032e0123012e01680123032e0153022e0123022e0166022e0123022e0253032e0123022e0144032e0153022e0123052e0123022e0253032e0423032e0153022e032301440323022e0253012e0167082e01530b2e065301440b5301440753092e01620c2e0253022e0423072e0423022e0167022e0253022e0123012e01730123022e0166042e0123012e01630123052e0253022e0123022e0144072e0144022e0123052e0253022e0423032e0162032e0423052e0253082e04520a2e0253022e0167052e015202730152052e0166042e055301440453025201440152075301440453072e0123052e0123082e0253012e0166052e0144022e015a022e0144042e0167032e0253072e0123052e0123082e0253022e0168042e0723042e0162032e0253022e0161062e0167092e0168022e1953`,
+    hex`1952062e0152092e0152022e0163022e0252012e0150042e0152032e0166052e0152022e0166022e0252062e0144092e0144052e0252022e0168032e0152032e0552012e0152052e045201440452032e0152012e0173012e0152012e0352014404520a2e0152032e0152072e0252032e0166062e025201440252032e0162032e0252152e01670252022e0167042e0162082e0166052e0c5202440c52162e0252022e02520e2e0252022e0252022e0252062e0166072e0252022e0252162e0252022e0168072e014b082e0163022e0252162e0252022e02520e2e0252022e0252022e0252022e0162082e0162022e0252022e0252162e0252012e0173022e01610e2e0168022e0252032e01720a2e0163042e0161022e0252162e1952`
 ]
+// count, character pairs back into the map string
+function unpack(b: Buffer): string {
+    let s = ""
+    for (let i = 0; i < b.length; i += 2) for (let k = 0; k < b[i]; k++) s += String.fromCharCode(b[i + 1])
+    return s
+}
 const LNAME = ["HELL'S GATE", "TECH BASE", "STONE KEEP", "INFERNO"]
 // ceiling / floor colour bands per level (top to bottom)
 const CEIL = hex`0f0d0e020f080e020f0d0e030d0e0203`
@@ -1350,7 +1356,7 @@ function newRun() {
 
 function loadLevel(n: number) {
     level = n
-    const map = MAPS[n]
+    const map = unpack(MAPS[n])
     grid = []
     doorAmt = []
     openingDoors = []
@@ -2214,13 +2220,13 @@ function drawCrosshair(t: Image) {
 function drawPrompts(t: Image) {
     if (reloadT > 0) {
         const p = 1 - reloadT / reloadDur
-        t.print("RELOADING", 53, 4, 4, image.font5)
-        t.fillRect(56, 12, 48, 3, 15)
-        t.fillRect(57, 13, Math.floor(46 * p), 1, 4)
+        t.print("RELOADING", 53, 14, 4, image.font5)
+        t.fillRect(56, 22, 48, 3, 15)
+        t.fillRect(57, 23, Math.floor(46 * p), 1, 4)
     } else if (switchT == 0 && magNow() == 0) {
         if (Math.floor(control.millis() / 300) % 2 == 0) {
-            if (reserveNow() > 0) t.print("TAP B: RELOAD", 41, 4, 4, image.font5)
-            else t.print("NO AMMO", 59, 4, 2, image.font5)
+            if (reserveNow() > 0) t.print("TAP B: RELOAD", 41, 14, 4, image.font5)
+            else t.print("NO AMMO", 59, 14, 2, image.font5)
         }
     }
 }

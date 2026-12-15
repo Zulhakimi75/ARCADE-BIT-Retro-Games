@@ -1,6 +1,54 @@
 # Changelog
 
-## v7.0 · Gloombound grows up (current)
+## v8.0 · Hallowed Bound, a cartridge of its own (current)
+
+**Console**
+- **Four cartridges.** Gloombound became **Hallowed Bound** and moved to **Volume 4**, a
+  **standalone cartridge**: the home screen shows it alone and it has the whole cartridge's flash.
+- **Dash Rush is back** on Volume 2 (Iron Storm, Dash Rush, Fist Clash). The console has 12 games.
+- **Three save slots per game.** Left / Right on NEW GAME or CONTINUE picks slot 1, 2 or 3. A
+  new game on a used slot asks "OVERWRITE?" first. Slot 1 keeps the old save key, so existing
+  saves still load.
+- The move-list header prints the game's name only when it fits beside "MOVE LIST".
+- Hellbit: the RELOADING text no longer overlaps the HUD. Fist Clash: the round-1 text has a
+  backing band so it reads over any stage.
+- Free flash: volume 1 160 bytes, volume 2 58 000 bytes, volume 3 128 bytes, volume 4 80 bytes.
+- The two-console radio fighter **Hallowed Bladework** lives in its own repository,
+  [Multiplayer-ArcadeBit](https://github.com/Zulhakimi75/Multiplayer-ArcadeBit).
+
+**Hallowed Bound** (was Gloombound)
+- **Dark fantasy** in the spirit of Dark Souls: the Lantern Flame is guttering, the Hollow King
+  drinks what is left, and beasts go Hollow. Wren's soul lantern binds the beasts she beats.
+- **16 areas** (was 8): Ashfall, the Whispering Woods, the Sunken Marsh, the Bone Crag, the Ruined
+  Chapel, the Sunken Crypt, the Crystal Deeps, the Blighted Bastion, Frostfell, the Drowned
+  Cathedral, the Ashen Forge, the Gloamwood, the Catacombs, the Night Market, the Hollow and the
+  Throne of Ash. Each has its own palette, lore stone and wild beasts. Dark places are lit only by
+  Wren's lantern. A faint wind points to the next objective, found by a search over the area links.
+- **Story:** beat Vesper, then claim the four Lord Embers (the Pale Lich, the Colossus, the
+  Drowned Saint, the Rime Wyrm) to open the Hollow. Optional bosses: the Goblin King, Bog Mother,
+  Bone Tyrant, Ashen Knight, Forge Titan, Moonlit Beast, Dungeon Lord and Sir Calder. **Three endings.**
+- **Shrines:**
+  - rest, which heals and saves;
+  - level Wren up with embers (VIGOR, WILL, MIGHT, SKILL, ARCANA);
+  - travel between every shrine you have lit.
+- **Wren's kit:**
+  - 12 weapons with their own effects, upgraded by Grisk with emberstones;
+  - 10 charms, two worn at a time;
+  - 8 spells (LIGHT, MEND, SEAL, FLAME, FROST, DRAIN, WARD, SUNBURST);
+  - 4 skills (GUARD, CLEAVE, RALLY, WHIRL);
+  - 9 kinds of item.
+- **Binding:** a beaten wild beast may linger (30%, more with a bell, binding ash or a soul
+  gem). Bind it, or let it rest.
+- **80 species** (65 can be bound), 51 moves. New starters (Cinderling, Frost and Barrow lines),
+  plus monsters converted from licensed packs; credits are in the README.
+- **Four shops** (Tallow, the Crow's Hoard, Grisk's Forge, the Coin-Eater) and **the Hearth**, where
+  beasts you aren't carrying wait.
+- **Fix:** bosses block every tile their picture covers, so Wren never stands on top of a boss
+  (`tools/build_hb.py` works out each boss's footprint from its sprite).
+- Source: `src/07_gloom.ts` is now assembled by `tools/build_hb.py` from `parts/hb_*.ts` and the
+  `art/hb_*.ts` outputs.
+
+## v7.0 · Gloombound grows up
 
 **Console**
 - **Dash Rush is removed** so that Gloombound can take about half of volume 2. Volume 2 is now

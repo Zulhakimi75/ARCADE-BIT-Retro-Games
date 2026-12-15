@@ -51,7 +51,7 @@ The full walkthrough, with troubleshooting, is in **[FLASHING.md](FLASHING.md)**
 | A + B held 0.6 s | opens the game menu too, in games that don't use hold-B |
 | B on the home screen | battery type: alkaline / rechargeable |
 
-## Flash budget: three cartridges
+## Flash budget: four cartridges
 
 Measured from real micro:bit V2 (N3) builds:
 
@@ -67,14 +67,17 @@ The free space below is what remains after that reserve: what you can still add.
 
 | Cartridge | Games | Free flash |
 |---|---|---|
-| `bit_os_volume1.ts` · ACTION | Hellbit, Dead Night, Nitro Run, Block Drop | **240 bytes** |
-| `bit_os_volume2.ts` · ARCADE | Gloombound, Iron Storm, Fist Clash | **64 bytes** |
-| `bit_os_volume3.ts` · RPG | Pip's Quest, Night Hunter, Crystal Saga, Maze Munch | **64 bytes** |
+| `bit_os_volume1.ts` · ACTION | Hellbit, Dead Night, Nitro Run, Block Drop | **160 bytes** |
+| `bit_os_volume2.ts` · ARCADE | Iron Storm, Dash Rush, Fist Clash | **58 000 bytes** |
+| `bit_os_volume3.ts` · RPG | Pip's Quest, Night Hunter, Crystal Saga, Maze Munch | **128 bytes** |
+| `bit_os_volume4.ts` · HALLOWED BOUND | Hallowed Bound (standalone) | **80 bytes** |
 
-All three are full: anything new has to save its own space first. As a guide, one line of game logic costs about 80 bytes once compiled,
+Volumes 1, 3 and 4 are full: anything new there has to save its own space first. Volume 2 has
+room for another game since Hallowed Bound moved to its own cartridge. As a guide, one line of game logic costs about 80 bytes once compiled,
 while art stored as `img` literals costs half a byte per pixel. Iron Storm and Nitro Run swapped
-cartridges in version 5 so that the story games fit, and in version 7 Dash Rush left volume 2
-so that Gloombound could grow to about half a cartridge.
+cartridges in version 5 so that the story games fit; in version 7 Dash Rush left volume 2 so
+that Gloombound could grow to about half a cartridge; and in version 8 Gloombound became
+Hallowed Bound, filling volume 4 on its own, and Dash Rush returned to volume 2.
 
 ## RAM
 

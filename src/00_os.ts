@@ -199,8 +199,14 @@ namespace OS {
     let loaded: number[] = null
     export let saveLabel = ""
 
+    // three save slots per game: slot 0 keeps the old key, so older saves still load
+    let slot = 0
+    function sk(p: string, id: number, n: number): string { return p + id + (n ? "s" + n : "") }
     export function onSave(f: () => number[]) { saveHook = f }
-    export function hasSave(id: number): boolean { return settings.exists("sv" + id) }
+    export function hasSave(id: number): boolean {
+        for (let n = 0; n < 3; n++) if (settings.exists(sk("sv", id, n))) return true
+        return false
+    }
     // the saved state when the player chose CONTINUE, otherwise null (only returned once)
     export function loadState(): number[] {
         const l = loaded
@@ -213,15 +219,15 @@ namespace OS {
         const a = saveHook()
         if (!a) { if (!quiet) toast("CAN'T SAVE HERE"); return false }
         const id = games[curGame].id
-        settings.writeNumberArray("sv" + id, a)
-        settings.writeString("sl" + id, saveLabel)
+        settings.writeNumberArray(sk("sv", id, slot), a)
+        settings.writeString(sk("sl", id, slot), saveLabel)
         toast(quiet ? "AUTOSAVED" : "GAME SAVED")
         return true
     }
     export function clearSave() {
         const id = games[curGame].id
-        settings.remove("sv" + id)
-        settings.remove("sl" + id)
+        settings.remove(sk("sv", id, slot))
+        settings.remove(sk("sl", id, slot))
     }
 
     // ---------- story dialogue (shared by the story games) ----------
@@ -280,20 +286,19 @@ namespace OS {
         tkWho = ln.charCodeAt(0) - 48
         let txt = ln.substr(2)
         // greedy word wrap, 19 characters a row beside the face
+        // (the box holds four rows; whatever is left, even a short last row, goes on a new page)
         tkRows = []
-        while (txt.length > 19) {
-            if (tkRows.length == 4) {                  // too long for the box: continue on a new page
-                tkLines.insertAt(tkI + 1, ln.substr(0, 2) + txt)
-                txt = ""
-                break
+        while (txt.length > 0) {
+            if (tkRows.length == 4) { tkLines.insertAt(tkI + 1, ln.substr(0, 2) + txt); break }
+            let cut = txt.length
+            if (cut > 19) {
+                cut = 19
+                while (cut > 0 && txt.charAt(cut) != " ") cut--
+                if (cut == 0) cut = 19
             }
-            let cut = 19
-            while (cut > 0 && txt.charAt(cut) != " ") cut--
-            if (cut == 0) cut = 19
             tkRows.push(txt.substr(0, cut))
-            txt = txt.substr(cut + 1)
+            txt = txt.substr(txt.charAt(cut) == " " ? cut + 1 : cut)
         }
-        if (txt.length > 0) tkRows.push(txt)
         tkN = 0
     }
 
@@ -309,7 +314,7 @@ namespace OS {
     }
 
     export function talk(lines: string[], names: string[], faces: Image[], col: number[], done: () => void) {
-        tkLines = lines; tkNames = names; tkFaces = faces; tkCol = col; tkDone = done
+        tkLines = lines.slice(); tkNames = names; tkFaces = faces; tkCol = col; tkDone = done
         tkI = 0
         tkLoad()
         tkBg = screen.clone()
@@ -386,7 +391,7 @@ namespace OS {
         panel(t, 8, 8, 144, 104, 15, 8, 12)
         t.fillRect(9, 9, 142, 14, 8)
         shadow(t, "MOVE LIST", 12, 12, 1, 12, image.font8)
-        t.print(name, 148 - name.length * 6, 13, 9, image.font5)
+        if (name.length < 11) t.print(name, 148 - name.length * 6, 13, 9, image.font5)    // only when it clears the title
         const rows = 8
         for (let i = 0; i < rows; i++) {
             const k = i + mvScroll
@@ -427,7 +432,6 @@ namespace OS {
     // game, and the frozen frame is shown dimmed grey behind it.
     let exitHeld = 0
     let exitLast = 0
-    let hintLeft = 4
     let menuOn = false
     let menuBg: Image = null
     let curGame = 0
@@ -453,7 +457,7 @@ namespace OS {
         mItems.push("EXIT TO BIT-OS")
     }
 
-    function closeMenu() {
+    export function closeMenu() {
         if (!menuOn) return
         menuOn = false
         menuBg = null
@@ -551,7 +555,6 @@ namespace OS {
             const now = control.millis()
             const dt = Math.max(0, Math.min(0.1, (now - exitLast) / 1000))
             exitLast = now
-            if (hintLeft > 0) hintLeft -= dt
             readBattery(false)
             if (!battWarned && battPct >= 0 && battPct <= 10) {
                 battWarned = true                      // once per game: time to save
@@ -563,7 +566,7 @@ namespace OS {
             } else exitHeld = 0
         })
         controller.menu.onEvent(ControllerButtonEvent.Pressed, openMenu)
-        // first seconds of every game: where the menu is; then banners
+        // banners (autosaved, low battery) along the top
         scene.createRenderable(1000, function (t: Image, c: scene.Camera) {
             if (menuOn) return
             if (toastT > control.millis()) {
@@ -571,10 +574,6 @@ namespace OS {
                 t.fillRect(0, 10, 160, 1, 1)
                 center(t, toastMsg, 2, 1, image.font5)
             }
-            if (hintLeft <= 0) return
-            if (hintLeft < 0.5 && Math.floor(hintLeft * 10) % 2 == 0) return
-            t.fillRect(0, 111, 160, 9, 15)
-            center(t, "MENU: PAUSE, MOVES, SAVE", 113, 1, image.font5)
         })
     }
 
@@ -585,14 +584,26 @@ namespace OS {
     let tIcon: Image = null
     let tHas = false
     let tLabel = ""
+    let tAsk = false                // asking before a new game overwrites a used slot
+    // left / right on NEW GAME or CONTINUE: the save slot
+    function slotTap() {
+        if (tView == 1 || tSel > 1) return
+        slot = (slot + (controller.right.isPressed() ? 1 : 2)) % 3; tAsk = false; readSlot(); blip(880, 20)
+    }
+    function readSlot() {
+        const id = games[curGame].id
+        tHas = settings.exists(sk("sv", id, slot))
+        tLabel = tHas && settings.exists(sk("sl", id, slot)) ? settings.readString(sk("sl", id, slot)) : ""
+    }
 
     function startGame(cont: boolean) {
         const g = games[curGame]
         loaded = null
         if (cont) {
-            const a = settings.readNumberArray("sv" + g.id)
+            const a = settings.readNumberArray(sk("sv", g.id, slot))
             if (a && a.length > 0) loaded = a
         }
+        settings.writeNumber("ls" + g.id, slot)
         tIcon = null
         game.popScene()
         installExit()
@@ -603,6 +614,7 @@ namespace OS {
         if (tView == 1) return
         const it = tItems[tSel]
         if (it == "CONTINUE" && !tHas) { blip(220, 60); return }
+        if (it == "NEW GAME" && tHas && !tAsk) { tAsk = true; blip(330, 60); return }
         music.powerUp.play()
         if (it == "NEW GAME") startGame(false)
         else if (it == "CONTINUE") startGame(true)
@@ -613,8 +625,9 @@ namespace OS {
     function title() {
         const g = games[curGame]
         loadMoves(g)
-        tHas = hasSave(g.id)
-        tLabel = tHas && settings.exists("sl" + g.id) ? settings.readString("sl" + g.id) : ""
+        slot = settings.exists("ls" + g.id) ? settings.readNumber("ls" + g.id) : 0
+        tAsk = false
+        readSlot()
         tItems = ["NEW GAME", "CONTINUE", "MOVE LIST", "BIT-OS HOME"]
         tSel = tHas ? 1 : 0
         tIcon = g.icon().doubled()
@@ -623,13 +636,15 @@ namespace OS {
         game.pushScene()
         scene.setBackgroundColor(15)
         controller.up.onEvent(ControllerButtonEvent.Pressed, function () {
-            if (tView == 1) scrollMoves(-1); else { tSel = (tSel + 3) % 4; blip(660, 20) }
+            if (tView == 1) scrollMoves(-1); else { tSel = (tSel + 3) % 4; tAsk = false; blip(660, 20) }
         })
         controller.down.onEvent(ControllerButtonEvent.Pressed, function () {
-            if (tView == 1) scrollMoves(1); else { tSel = (tSel + 1) % 4; blip(660, 20) }
+            if (tView == 1) scrollMoves(1); else { tSel = (tSel + 1) % 4; tAsk = false; blip(660, 20) }
         })
+        controller.left.onEvent(ControllerButtonEvent.Pressed, slotTap)
+        controller.right.onEvent(ControllerButtonEvent.Pressed, slotTap)
         controller.A.onEvent(ControllerButtonEvent.Pressed, titlePick)
-        const back = function () { if (tView == 1) tView = 0; else toMenu() }
+        const back = function () { if (tView == 1) tView = 0; else if (tAsk) tAsk = false; else toMenu() }
         controller.B.onEvent(ControllerButtonEvent.Pressed, back)
         controller.menu.onEvent(ControllerButtonEvent.Pressed, back)
         scene.createRenderable(0, function (t: Image, c: scene.Camera) {
@@ -662,8 +677,8 @@ namespace OS {
             t.fillRect(0, 96, 160, 1, 8)
             t.print("BEST " + hs, 6, 101, 5, image.font5)
             t.print(g.tag, 154 - g.tag.length * 6, 101, 11, image.font5)
-            t.print(tHas ? "SAVE: " + tLabel : "NO SAVED GAME", 6, 111, tHas ? 7 : 12, image.font5)
-            if (Math.floor(ms / 400) % 2 == 0) t.print("A OK", 130, 111, 1, image.font5)
+            t.print(tAsk ? "OVERWRITE? A:YES B:NO" : "<" + (slot + 1) + "> " + (tHas ? tLabel.substr(0, 14) : "EMPTY"), 6, 111, tAsk ? 2 : (tHas ? 7 : 12), image.font5)
+            if (!tAsk && Math.floor(ms / 400) % 2 == 0) t.print("A OK", 130, 111, 1, image.font5)
         })
     }
 
@@ -882,7 +897,6 @@ namespace OS {
             shadow(s, "BIT-OS", 4, 3, 1, 12, image.font5)
             s.print(volShort, 46, 3, 5, image.font5)
             const n = games.length
-            drawBattery(s)
 
             // carousel: selected game in the middle, neighbours at the sides
             const sh = Math.floor(slide * 44)

@@ -1,4 +1,4 @@
-import sys; import os; sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools')); sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sys; sys.path.insert(0,'/home/claude/v4/tools')
 from art import C, hexpal, sheet
 B, S = 3, 6          # body / shade placeholders (recoloured per monster in game)
 K, W, R, Y, O, BR, BN = 15, 1, 2, 5, 4, 14, 13   # black white red yellow orange brown bone/tan

@@ -694,6 +694,7 @@ namespace Fist {
             OS.center(t, banner, 47, banner == "FIGHT!" ? 2 : 5, image.font8)
         }
         if (rstate == 0 && round == 1) {
+            t.fillRect(0, 60, 160, ladder == 1 ? 27 : 18, 15)
             OS.center(t, NAMES[p1.def] + " VS " + NAMES[p2.def] + "  (" + ladder + "/" + order.length + ")", 62, 1, image.font5)
             OS.center(t, SNAMES[stage], 71, 5, image.font5)
             if (ladder == 1) OS.center(t, "MENU: MOVE LIST", 80, 9, image.font5)

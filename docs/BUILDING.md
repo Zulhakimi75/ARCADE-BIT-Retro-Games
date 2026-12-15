@@ -51,7 +51,7 @@ If MakeCode says **"program too big by N bytes"**, that is exactly how much has 
   outlines) that prints sprites as MakeCode `img` literals and saves preview sheets to `/tmp`.
   The scripts in `art/` drew the story portraits, Crystal Saga's monsters, heroes and tiles,
   Night Hunter's and Dead Night's characters, and the newer art for Hellbit, Iron Storm,
-  Pip's Quest and Gloombound:
+  Pip's Quest and Gloombound (the base Hallowed Bound builds on):
 
   ```
   python3 art/gen_saga.py      # writes art/saga_art.ts
@@ -67,7 +67,23 @@ If MakeCode says **"program too big by N bytes"**, that is exactly how much has 
   python3 art/gloom_data.py    # Gloombound's 54 species, evolutions, 30 moves and wild tables
   ```
 
-  Three Gloombound scripts convert third-party or supplied images, so they need those files,
+  **Hallowed Bound** (volume 4) builds on the Gloombound scripts above and adds its own. Its
+  module `src/07_gloom.ts` is assembled from parts, so don't edit it directly:
+
+  ```
+  python3 art/hb_art.py        # new original tiles, beasts, people, portraits, area palettes
+  python3 art/hb_maps.py       # the 16 areas, links, people, chests, lore; checks every map
+  python3 art/hb_data.py       # 80 species, 51 moves, weapons, charms, spells, shops, wild tables
+  python3 art/hb_assets.py MONSTERS NIGHTCAT_ICONS NIGHTCAT_TILES REFORGED_ICONS NIGHTCAT_FX FUNGAL FR19
+                               # converts the licensed packs (not in this repository) -> art/hb_assets.ts
+  python3 tools/build_hb.py    # parts/hb_*.ts + art/hb_*.ts -> src/07_gloom.ts, and each boss's
+                               # footprint so Wren never walks over a boss
+  python3 tools/build_volumes.py 4
+  ```
+
+  Edit the game logic in `parts/hb_logic.ts` and the header notes in `parts/hb_head.ts`.
+
+  Three of the older scripts convert third-party or supplied images, so they need those files,
   which are not in this repository:
 
   ```
@@ -76,10 +92,9 @@ If MakeCode says **"program too big by N bytes"**, that is exactly how much has 
   python3 art/gloom_refs.py PHOENIX.png WOLF.png DRAGON.png                 # art/gloom_refs.ts
   ```
 
-  `art/bundle/bundle.ts` holds the Gloombound creatures converted from the Roguelike Dungeon
-  asset bundle (see the licence note in the README). Gloombound draws them at 2×, and evolved
-  forms at 2.5×. The generated `art/*.ts` files are pasted into `src/07_gloom.ts`, which already
-  holds the current output.
+  `art/bundle/bundle.ts` holds the creatures converted from the Roguelike Dungeon asset bundle
+  (see the licence note in the README). The generated `art/*.ts` files are committed, and
+  `tools/build_hb.py` assembles them into `src/07_gloom.ts`.
 
   Paste the output into the game module. Crystal Saga's game module uses the first 14 of the
   generated map tiles (the last two belonged to a removed island).

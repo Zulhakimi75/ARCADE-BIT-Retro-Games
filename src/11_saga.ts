@@ -20,12 +20,12 @@
 //  day/night is one palette swap; dialogue is the shared OS.talk box.
 // ============================================================
 namespace Saga {
-    // four 24 x 18 islands, row by row
+    // four 24 x 18 islands, row by row, run-length packed (edit tools/maps/saga.txt, then tools/pack_maps.py)
     const MAPS = [
-        "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^~~~~~~~^^^^~~~~~~~^^ff..^^~~~^^ffC^~~~~~~^ff....f^^~^^f...^^~~~~~^f..T.....^^f.....^~~~~~^f..:.....::::....^~~~~~^ff.:::::::...ff..^~~~~~~^f.:..ff.......^^~~~~~~~^..:..fff.....^~~~~~~~~~~^.:.........^~~~~~~~~~~~^.:.....ff..^~~~~~~~~~~~~^:.......^^~~~~~~~~~~~~~~^:.....^~~~~~~~~~~~~~~~~~^:..^^~~~~~~~~~~~~~~~~~~~^:.^~~~~~~~~~~~~~~~~~~~~~D~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
-        "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^~~~~~~~~~~~~~~~~~^^sssPs^^~~~~~~~~~~~~~~^ssssssssC^~~~~~~~~~~~~^sssPss:::s^~~~~~~~~~~~^ssssss:sssss^~~~~~~~~~^ssPsss:ssPsss^~~~~~~~~~^sssss:sssssss^~~~~~~~~^ssT:::::sssPss^~~~~~~~~^ssssssss:sssss^~~~~~~~~^sPssssss:ssss^~~~~~~~~~~^ssssPss:sss^~~~~~~~~~~~~^ssssss:ss^~~~~~~~~~~~~~~^sssss:s^~~~~~~~~~~~~~~~~^^ssss^~~~~~~~~~~~~~~~~~~~^Ds^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
-        "~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^~~~~~~~~~~~~~~~~~~^NNiiN^^~~~~~~~~~~~~~~~~^NiCiiii^^^~~~~~~~~~~~~~^Nii:iiNiii^^~~~~~~~~~~~~^ii:iiiiiNii^~~~~~~~~~~~^Ni:::::iiiii^~~~~~~~~~~~^iiiNi:iiNiii^~~~~~~~~~~^iiiii::::iTi^~~~~~~~~~~~^iNiiiiii:ii^~~~~~~~~~~~^iiiiNiii:iN^~~~~~~~~~~~~^iiiiiii:i^~~~~~~~~~~~~~~^^iiNii:^~~~~~~~~~~~~~~~~~^iiii:^~~~~~~~~~~~~~~~~~~^^ii:^~~~~~~~~~~~~~~~~~~~~^^D~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
-        "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^~~~~~~~~~~~~~~~~~~~^^fXf^^~~~~~~~~~~~~~~~~^ff.:.ff^~~~~~~~~~~~~~~^ff..:..ff^~~~~~~~~~~~~^ff...:...f^~~~~~~~~~~~~^f.ff.:.ff.^~~~~~~~~~~~~^f....:...f^~~~~~~~~~~~~^ff.f.:.f.f^~~~~~~~~~~~~~^f...:..f^~~~~~~~~~~~~~~^ff..:.ff^~~~~~~~~~~~~~~~^f..:.f^~~~~~~~~~~~~~~~~~^f.:f^~~~~~~~~~~~~~~~~~~~^.:^~~~~~~~~~~~~~~~~~~~~~^:^~~~~~~~~~~~~~~~~~~~~~~D~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"
+        hex`1d7e045e077e045e077e025e0266022e025e037e025e02660143015e067e015e0266042e0166025e017e025e0166032e025e057e015e0166022e0154052e025e0166052e015e057e015e0166022e013a052e043a042e015e057e015e0266012e073a032e0266022e015e067e015e0166012e013a022e0266072e025e077e015e022e013a022e0366052e015e0a7e015e012e013a092e015e0b7e015e012e013a052e0266022e015e0c7e015e013a072e025e0e7e015e013a052e015e117e015e013a022e025e137e015e013a012e015e157e01443e7e`,
+        hex`227e055e117e025e037301500173025e0e7e015e08730143015e0c7e015e037301500273033a0173015e0b7e015e0673013a0573015e097e015e027301500373013a027301500373015e097e015e0573013a0773015e087e015e02730154053a037301500273015e087e015e0873013a0573015e087e015e017301500673013a0473015e0a7e015e047301500273013a0373015e0c7e015e0673013a0273015e0e7e015e0573013a0173015e107e025e0473015e137e015e01440173015e3b7e`,
+        hex`1b7e055e127e015e024e0269014e025e107e015e014e016901430469035e0d7e015e014e0269013a0269014e0369025e0c7e015e0269013a0569014e0269015e0b7e015e014e0169053a0569015e0b7e015e0369014e0169013a0269014e0369015e0a7e015e0569043a016901540169015e0b7e015e0169014e0669013a0269015e0b7e015e0469014e0369013a0169014e015e0c7e015e0769013a0169015e0e7e025e0269014e0269013a015e117e015e0469013a015e127e025e0269013a015e147e025e0144397e`,
+        hex`237e035e137e025e016601580166025e107e015e0266012e013a012e0266015e0e7e015e0266022e013a022e0266015e0c7e015e0266032e013a032e0166015e0c7e015e0166012e0266012e013a012e0266012e015e0c7e015e0166042e013a032e0166015e0c7e015e0266012e0166012e013a012e0166012e0166015e0d7e015e0166032e013a022e0166015e0e7e015e0266022e013a012e0266015e0f7e015e0166022e013a012e0166015e117e015e0166012e013a0166015e137e015e012e013a015e157e015e013a015e167e01443b7e`
     ]
     const MW = 24
     const MH = 18
@@ -1019,15 +1019,26 @@ namespace Saga {
         for (let i = 0; i < 10; i++) { popX.push(0); popY.push(0); popS.push(""); popC.push(1); popT.push(9) }
     }
 
+    let mapS = ""
+    let mapI = -1
+    function isleMap(): string {
+        if (mapI != isle) {
+            mapS = ""
+            const b = MAPS[isle]
+            for (let i = 0; i < b.length; i += 2) for (let k = 0; k < b[i]; k++) mapS += String.fromCharCode(b[i + 1])
+            mapI = isle
+        }
+        return mapS
+    }
     function tileAt(x: number, y: number): number {
         if (x < 0 || y < 0 || x >= MW || y >= MH) return 0
-        return TILECH.indexOf(MAPS[isle].charAt(y * MW + x))
+        return TILECH.indexOf(isleMap().charAt(y * MW + x))
     }
     function walkable(t: number): boolean { return t != 0 && t != 3 }
     function isNight(): boolean { return tod >= 70 && tod < 110 }
     function findTile(t: number): number {
         const ch = TILECH.charAt(t)
-        return MAPS[isle].indexOf(ch)
+        return isleMap().indexOf(ch)
     }
     function placeAtDock() {
         const i = findTile(9)
@@ -1189,14 +1200,14 @@ namespace Saga {
     function bossLines(): string[] {
         if (isle == 0) return [
             "5:(A VOICE ECHOES) THE ELDER SENDS CHILDREN?",
-            "5:MY WYRM WILL MAKE A MEAL OF YOU. LEAVE THE CRYSTAL TO ME.",
+            "5:MY WYRM WILL MAKE A MEAL OF YOU.",
             "1:THEN LET'S GIVE HIM A SHOW. ARIN, UP FRONT!"]
         if (isle == 1) return [
             "5:THE SUN CRYSTAL FEEDS MY TITAN. YOU WALK IN ITS SHADOW.",
             "2:SHADOWS FADE AT NOON, KING. AND WE BROUGHT THE SUN."
 ]
         if (isle == 2) return [
-            "5:CLEVER LITTLE HEROES. YOU BRING ME THE CRYSTALS ONE BY ONE.",
+            "5:CLEVER HEROES. YOU BRING ME THE CRYSTALS.",
             "1:BRING THEM TO HIM? WHAT DOES HE MEAN?",
             "5:EVERY CRYSTAL YOU WAKE CALLS TO ME. DRAKE - FREEZE THEM.",
             "0:IT DOESN'T MATTER WHAT HE WANTS. WE FINISH THIS!"]
@@ -1212,7 +1223,7 @@ namespace Saga {
             story([
                 "6:HALT! GENERAL MORG GUARDS THESE STAIRS. NONE PASS.",
                 "0:WE'VE COME TOO FAR TO TURN BACK NOW.",
-                "6:THE KING PROMISED MY PEOPLE A NEW SUN. YOU WON'T TAKE IT!",
+                "6:THE KING PROMISED US A NEW SUN!",
                 "2:HE TRULY BELIEVES IT... HE'S BEEN LIED TO."
             ], function () { startBattle([34], isle + 1, false); bMorg = true })
             return
@@ -1579,13 +1590,13 @@ namespace Saga {
         const first = !(flags & (F_MET << isle))
         flags |= F_MET << isle
         if (isle == 0) {
-            if (crystals == 0) return ["3:THE CAVE IS NORTH-EAST, PAST THE FOREST. REST AT THE INN FIRST."]
-            if (crystals < 3) return ["3:EACH CRYSTAL YOU FREE MAKES THE SKY A LITTLE BRIGHTER."]
-            return ["3:THE TOWER... I SEE IT FROM HERE. GO, AND COME HOME SAFE."]
+            if (crystals == 0) return ["3:THE CAVE IS NORTH-EAST. REST AT THE INN FIRST."]
+            if (crystals < 3) return ["3:EACH CRYSTAL YOU FREE BRIGHTENS THE SKY."]
+            return ["3:I SEE THE TOWER FROM HERE. COME HOME SAFE."]
         }
         if (isle == 1) {
             if (crystals < 2) return first ? [
-                "7:STRANGERS FROM ELM? THE VOID KING'S TITAN HAS TAKEN MY PYRAMID.",
+                "7:THE VOID KING'S TITAN HAS TAKEN MY PYRAMID.",
                 "7:BRING IT DOWN AND THE SUN CRYSTAL IS YOURS."
             ] : ["7:THE PYRAMID IS NORTH. HIT THE TITAN WITH ICE MAGIC."]
             return ["7:THE SUN SHINES ON DUNE AGAIN. GO WELL, HEROES."]
@@ -1595,7 +1606,7 @@ namespace Saga {
                 "8:HAH! SOUTHERNERS IN THE SNOW. YOU'LL FREEZE FIRST.",
                 "8:THE FROST DRAKE SLEEPS IN THE ICE CAVE, NORTH-WEST. FIRE MELTS IT."
             ] : ["8:FIRE, FRIENDS. THE DRAKE FEARS FIRE."]
-            return ["8:THE SAGAS WILL SING OF YOU THREE. NOW GO AND FINISH HIM."]
+            return ["8:THE SAGAS WILL SING OF YOU. GO FINISH HIM."]
         }
         return []
     }
@@ -1604,14 +1615,14 @@ namespace Saga {
         if (isle == 1) return ["1:DUNE IS WEST OF THE DOCK. LET'S FIND THE QUEEN."]
         if (isle == 2) return ["2:THE TOWN OF RIME IS EAST. STAY CLOSE."]
         return [
-            "5:WELCOME TO MY ISLE, HEROES. I WAIT AT THE TOP OF MY TOWER.",
+            "5:WELCOME, HEROES. I WAIT ATOP MY TOWER.",
             "2:HE KNOWS WE'RE HERE. SEVEN FLOORS... STAY SHARP."]
     }
 
     function crystalLines(): string[] {
         if (crystals == 1) return [
             "1:THE EARTH CRYSTAL... IT'S WARM, LIKE A HEARTBEAT.",
-            "2:THE ELDER SAID A SHIP WAITS AT THE DOCK. SAND ISLE IS NEXT."]
+            "2:A SHIP WAITS AT THE DOCK. SAND ISLE IS NEXT."]
         if (crystals == 2) return [
             "2:THE SUN CRYSTAL. IT BURNS WITHOUT ANY HEAT.",
             "1:FROST ISLE IS NEXT. PACK SOMETHING WARM."]
@@ -2139,5 +2150,5 @@ namespace Saga {
     }
 
     OS.register(10, "CRYSTAL SAGA", "Island-hopping RPG", "RPG", start, icon,
-        "D-PAD=WALK;B (MAP)=PARTY STATUS;DOCK=SAIL ISLANDS;TOWN=INN/SHOP/TALK;CRYSTALS=3 DUNGEONS;DIALOGUE=A NEXT/B SKIP;NIGHT=UNDEAD +25% XP;BATTLE=UP/DN + A;B FIGHT=BACK;POISON=HP DRAIN/TURN;SLEEP=WAKES WHEN HIT;ANTIDOTE=CURES BOTH;WEAKNESS=YELLOW DAMAGE;HASTE=ALLY ACTS NOW")
+        "D-PAD=WALK;B (MAP)=PARTY;DOCK=SAIL;TOWN=INN/SHOP/TALK;CRYSTALS=3 DUNGEONS;NIGHT=UNDEAD +25% XP;BATTLE=UP/DN + A;B FIGHT=BACK;POISON=HP DRAIN;ANTIDOTE=CURES ALL;WEAK=YELLOW DAMAGE")
 }

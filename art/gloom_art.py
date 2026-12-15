@@ -90,8 +90,12 @@ def t_crystal():
     c.poly([(3, 15), (5, 4), (8, 15)], VI); c.poly([(8, 15), (11, 2), (14, 15)], DV); c.line(11, 3, 11, 14, VI)
     c.px(5, 6, BN); c.px(11, 4, BN); return c
 def t_shrine():
-    c = t_floor(); c.rect(3, 6, 10, 10, K); c.rect(4, 7, 8, 9, GR); c.rect(2, 4, 12, 3, BR); c.rect(1, 3, 14, 1, K)
-    c.ell(8, 11, 2.5, 3, SP); c.px(8, 9, BN); return c
+    # the save shrine: a glowing blue crystal on a stone plinth, the brightest thing on any map
+    c = t_floor()
+    for x, y in ((1, 3), (14, 2), (2, 10), (13, 9), (11, 0), (4, 0)): c.px(x, y, SP)
+    c.rect(3, 12, 10, 4, K); c.rect(4, 12, 8, 3, GR); c.rect(4, 15, 8, 1, SL)
+    c.poly([(8, 0), (12, 6), (8, 12), (4, 6)], DT); c.poly([(8, 1), (11, 6), (8, 11), (5, 6)], SP)
+    c.line(7, 3, 7, 8, BN); c.px(8, 2, BN); c.px(9, 6, BN); return c
 def t_lamp():
     c = t_grass(); c.rect(7, 4, 2, 12, K); c.rect(5, 1, 6, 5, K); c.rect(6, 2, 4, 3, GD); c.px(7, 3, BN); c.ell(8, 15, 3, 1, K)
     return c
