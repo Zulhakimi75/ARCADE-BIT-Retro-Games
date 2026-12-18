@@ -7,7 +7,7 @@
 Each volume = src/00_os.ts + its game modules + src/99_boot.ts.
 Output: bit_os_volume1.ts ... bit_os_volume4.ts in the repository root.
 Volume 4 is Hallowed Bound alone (a standalone cartridge). The two-console fighter
-Hallowed Bladework (volumes 5/6) lives in Zulhakimi75/Multiplayer-ArcadeBit.
+Hallowed Bladework (volumes 5/6) lives in Zulhakimi75/ARCADE-BIT-Multiplayer.
 """
 import os, sys
 

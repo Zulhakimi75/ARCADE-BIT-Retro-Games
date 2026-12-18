@@ -12,6 +12,19 @@ move list and **three save slots**, and four of them tell full stories with port
 <img src="docs/screenshots/home_volume1.png" width="320" alt="Home screen, volume 1">
 </p>
 
+## Get the code
+
+**To play**, open a cartridge file, click **Copy raw file** (or **Raw**), and paste it into MakeCode Arcade (see the [Quick start](#quick-start)). Each one is a complete program.
+
+| Cartridge (ready to paste) | Games on it | Each game's source |
+|---|---|---|
+| [`bit_os_volume1.ts`](bit_os_volume1.ts): ACTION | Hellbit, Dead Night, Nitro Run, Block Drop | [`01_hellbit.ts`](src/01_hellbit.ts), [`03_zombie.ts`](src/03_zombie.ts), [`02_racer.ts`](src/02_racer.ts), [`05_blocks.ts`](src/05_blocks.ts) |
+| [`bit_os_volume2.ts`](bit_os_volume2.ts): ARCADE | Iron Storm, Dash Rush, Fist Clash | [`09_iron.ts`](src/09_iron.ts), [`12_dash.ts`](src/12_dash.ts), [`08_fist.ts`](src/08_fist.ts) |
+| [`bit_os_volume3.ts`](bit_os_volume3.ts): RPG | Pip's Quest, Night Hunter, Crystal Saga, Maze Munch | [`06_pip.ts`](src/06_pip.ts), [`10_night.ts`](src/10_night.ts), [`11_saga.ts`](src/11_saga.ts), [`04_maze.ts`](src/04_maze.ts) |
+| [`bit_os_volume4.ts`](bit_os_volume4.ts): HALLOWED BOUND | Hallowed Bound | [`07_gloom.ts`](src/07_gloom.ts), built from [`parts/hb_logic.ts`](parts/hb_logic.ts), [`hb_head.ts`](parts/hb_head.ts) and [`hb_legacy_art.ts`](parts/hb_legacy_art.ts) |
+
+**To change a game**, edit its file in [`src/`](src/). For Hallowed Bound, edit [`parts/`](parts/) instead, because `src/07_gloom.ts` is generated from it. Then rebuild the cartridges with `python3 tools/build_volumes.py` (see [docs/BUILDING.md](docs/BUILDING.md)). The home screen, title screen, menus and save slots shared by every cartridge are in [`src/00_os.ts`](src/00_os.ts).
+
 ## Quick start
 
 1. Open <https://arcade.makecode.com> and create a new project.
@@ -97,7 +110,7 @@ Every game, with its full move list, options and tips: **[docs/GAMES.md](docs/GA
 
 A separate two-cartridge fighting game, **Hallowed Bladework**, links two consoles over the
 micro:bit radio. It lives in its own repository:
-[Zulhakimi75/Multiplayer-ArcadeBit](https://github.com/Zulhakimi75/Multiplayer-ArcadeBit).
+[Zulhakimi75/ARCADE-BIT-Multiplayer](https://github.com/Zulhakimi75/ARCADE-BIT-Multiplayer).
 
 ## Using the console
 
